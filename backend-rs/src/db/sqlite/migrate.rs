@@ -59,6 +59,9 @@ const V23_LINXEA_SIDECAR_SESSION: &str = include_str!("migrations/V23__linxea_si
 const V24_BALANCE_SNAPSHOT_CARRIED_BACK: &str =
     include_str!("migrations/V24__balance_snapshot_carried_back.sql");
 
+const V25_EXTERNAL_CONNECTOR_SESSION: &str =
+    include_str!("migrations/V25__external_connector_session.sql");
+
 /// Metadata table tracking applied SQLite schema migrations.
 pub const HISTORY_TABLE: &str = "picsou_sqlite_migrations";
 
@@ -291,6 +294,13 @@ pub fn migrations() -> Vec<SqliteMigration> {
             sql: V24_BALANCE_SNAPSHOT_CARRIED_BACK,
             checksum: sha256_checksum(V24_BALANCE_SNAPSHOT_CARRIED_BACK),
             mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "25",
+            description: "external connector session",
+            sql: V25_EXTERNAL_CONNECTOR_SESSION,
+            checksum: sha256_checksum(V25_EXTERNAL_CONNECTOR_SESSION),
+            mode: MigrationMode::TableRebuild,
         },
     ]
 }
