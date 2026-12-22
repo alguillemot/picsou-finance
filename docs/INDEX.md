@@ -114,6 +114,7 @@
 | 2026-12-14 | [La Première Brique loans as the lines of one account](./decisions/2026-12-14-premiere-brique-one-account.md) | Proposed |
 | 2026-12-14 | [Crowdfunding loans stored per account, read under `/api/accounts/{id}`](./decisions/2026-12-14-crowdfunding-loans.md) | Proposed |
 | 2026-12-16 | [Redesign the interface on Astryx, with Hubot Sans and Libre Franklin](./decisions/2026-12-16-astryx-redesign.md) | Active |
+| 2026-12-22 | [The snapshot contract, version 1](./decisions/2026-12-22-snapshot-contract-v1.md) | Proposed |
 
 ## Feature notes
 
@@ -130,6 +131,7 @@
 | Scheduler catch-up after a missed slot | 2026-12-14 | [scheduler-catch-up.md](./features/scheduler-catch-up.md) |
 | MCP server + scoped access-keys | 2026-12-15 | [mcp-server.md](./features/mcp-server.md) |
 | Transaction hook for automations | 2026-12-03 | [transaction-hook.md](./features/transaction-hook.md) |
+| The snapshot contract (version 1) | 2026-12-22 | [snapshot-contract.md](./features/snapshot-contract.md) |
 | Budget + OAuth2 tools in MCP | 2026-07-06 | [mcp-budget-oauth2.md](./features/mcp-budget-oauth2.md) |
 | Remote-MCP OAuth (claude.ai connector) | 2026-11-30 | [mcp-oauth-remote.md](./features/mcp-oauth-remote.md) |
 | Internationalization (FR/EN/DE/ES) | 2026-12-16 | [i18n.md](./features/i18n.md) |
