@@ -1,0 +1,26 @@
+{
+  "contractVersion": 1,
+  "name": "Example Club",
+  "version": "0.1.0",
+  "description": {
+    "en": "A reference connector with invented data, to copy from.",
+    "fr": "Un connecteur de référence aux données inventées, à copier."
+  },
+  "category": "investing",
+  "keywords": ["example", "reference"],
+  "color": "#0f766e",
+  "accountTypes": ["BROKERAGE", "CHECKING"],
+  "login": {
+    "type": "form",
+    "notice": { "en": "Any e-mail works; the password is \"example\"." },
+    "fields": [
+      { "id": "email", "type": "email", "label": { "en": "E-mail", "fr": "E-mail" }, "required": true, "maxLength": 254 },
+      { "id": "password", "type": "password", "label": { "en": "Password", "fr": "Mot de passe" }, "required": true, "maxLength": 200 }
+    ],
+    "secondFactors": [
+      { "id": "OTP", "type": "code", "label": { "en": "Code received by e-mail", "fr": "Code reçu par e-mail" }, "length": 6, "numeric": true }
+    ]
+  },
+  "capabilities": { "transactions": true, "logout": true, "unattendedSync": true },
+  "timeouts": { "initiateSeconds": 30, "completeSeconds": 30, "syncSeconds": 60 }
+}
