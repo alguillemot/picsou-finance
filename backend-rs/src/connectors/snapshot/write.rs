@@ -1,0 +1,150 @@
+//! The one write of a checked snapshot: each account upserted under its source's prefix, its
+//! positions replaced and the day's balance point, through `sidecar::portfolio` as the built-in
+//! connectors do. The caller's transaction makes it all or nothing.
+
+use chrono::{DateTime, Utc};
+use serde::Serialize;
+
+use super::model::SnapshotHolding;
+use super::source::Target;
+use super::validate::{Checked, CheckedAccount, Refusal};
+use crate::AppState;
+use crate::connectors::sidecar::portfolio::{self, PortfolioAccount};
+use crate::connectors::sidecar::{JobError, JobResult};
+use crate::db::DbHandle;
+use crate::error::AppError;
+use crate::ledger::model::HoldingDraft;
+use crate::ledger::{accounts, holdings, members};
+
+/// A new account's colour, until its member picks one.
+const COLOR: &str = "#6b7280";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum Outcome {
+    Created,
+    Updated,
+    /// The member deleted the account: a snapshot never brings it back.
+    SkippedDeleted,
+    /// The member made the account a manual one (a conversion to an SCPI or a peer loan keeps
+    /// its key): it is theirs to keep by hand, and a snapshot leaves it as it is.
+    SkippedManual,
+}
+
+/// What became of one account of the snapshot.
+#[serde_with::skip_serializing_none]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Written {
+    /// The account's id in the snapshot.
+    pub id: String,
+    /// Its id in Picsou, unless the member deleted it.
+    pub account_id: Option<i64>,
+    pub status: Outcome,
+}
+
+/// Writes every account of the snapshot inside the caller's transaction, in the document's
+/// order. The member is locked first, so two snapshots of one member never interleave: the
+/// second one finds the accounts the first one created.
+pub async fn write(
+    state: &AppState,
+    conn: &mut DbHandle<'_>,
+    target: Target<'_>,
+    snapshot: &Checked<'_>,
+    synced_at: DateTime<Utc>,
+) -> JobResult<Vec<Written>> {
+    members::lock_or_throw(&mut *conn, target.member_id).await?;
+    let mut written = Vec::with_capacity(snapshot.accounts().len());
+    for checked in snapshot.accounts() {
+        written.push(write_account(state, conn, target, checked, synced_at).await?);
+    }
+    Ok(written)
+}
+
+async fn write_account(
+    state: &AppState,
+    conn: &mut DbHandle<'_>,
+    target: Target<'_>,
+    checked: &CheckedAccount<'_>,
+    synced_at: DateTime<Utc>,
+) -> JobResult<Written> {
+    let account = checked.account();
+    let external_id = format!("{}{}", target.id_prefix, account.id);
+    let stored =
+        accounts::find_by_external_id_and_member(&mut *conn, &external_id, target.member_id)
+            .await?;
+    if let Some(stored) = &stored {
+        if stored.is_manual {
+            // The shared upsert would turn the member's own account into a synced one.
+            return Ok(Written {
+                id: account.id.clone(),
+                account_id: Some(stored.id),
+                status: Outcome::SkippedManual,
+            });
+        }
+        // A new balance beside the positions of an earlier snapshot would show a wrong total.
+        if account.holdings.is_none()
+            && !holdings::find_by_account(&mut *conn, stored.id)
+                .await?
+                .is_empty()
+        {
+            return Err(refused(
+                checked,
+                "holdings",
+                "is required: the account has stored positions ([] when it holds none any more)",
+            ));
+        }
+    }
+    let balance = account.balance.0;
+    let data = PortfolioAccount {
+        external_id: &external_id,
+        name: account.name.trim(),
+        account_type: checked.kind(),
+        provider: target.provider,
+        color: COLOR,
+        balance_eur: balance,
+        cash_balance: account.cash.map(|cash| cash.0),
+        invested_eur: checked.invested(),
+    };
+    let drafts: Vec<HoldingDraft> = account
+        .holdings
+        .iter()
+        .flatten()
+        .map(|holding| draft(holding, &external_id, synced_at))
+        .collect();
+    let saved = portfolio::write(state, conn, target.member_id, &data, &drafts, synced_at).await?;
+    Ok(Written {
+        id: account.id.clone(),
+        account_id: saved.as_ref().map(|saved| saved.id),
+        status: match (&saved, &stored) {
+            (None, _) => Outcome::SkippedDeleted,
+            (Some(_), Some(_)) => Outcome::Updated,
+            (Some(_), None) => Outcome::Created,
+        },
+    })
+}
+
+fn refused(checked: &CheckedAccount<'_>, field: &str, message: &str) -> JobError {
+    AppError::from(Refusal::field(
+        format!("{}.{field}", checked.path()),
+        message,
+    ))
+    .into()
+}
+
+fn draft(holding: &SnapshotHolding, account_key: &str, synced_at: DateTime<Utc>) -> HoldingDraft {
+    HoldingDraft {
+        ticker: holding.stored_ticker(account_key),
+        isin: holding.stored_isin(),
+        name: Some(holding.name.trim().to_owned()),
+        quantity: holding.quantity.0,
+        average_buy_in: holding.average_buy_in.map(|average| average.0),
+        current_price: holding.unit_price.map(|price| price.0),
+        quote_currency: holding.quote_currency.clone(),
+        provider_value_eur: Some(holding.value.0),
+        provider_price_date: holding.price_date,
+        provider_pnl_eur: holding.pnl.map(|pnl| pnl.0),
+        last_synced_at: Some(synced_at),
+        provider_wealth_tier: None,
+    }
+}

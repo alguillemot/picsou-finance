@@ -2838,6 +2838,8 @@ async fn tools_call_enforces_timeout() {
     );
 }
 
+mod snapshot_hook;
+
 // ─── 6. Transaction hook (POST /mcp/hooks/transactions, #721) ───────────────
 
 mod hook {
