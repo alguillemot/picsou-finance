@@ -86,8 +86,9 @@ Not used: list endpoints return full arrays (household-scale data).
 - Field names are camelCase (`#[serde(rename_all = "camelCase")]`).
 - Unknown properties in a request body are ignored, except in a body declared with
   `strict_body!` and read with `parse_strict` (`backend-rs/src/http/json.rs`). There an
-  unknown, missing or mistyped field is a 422 whose `errors` key is its path in the document
-  (`accounts[0].iban`; `body` at the top), with a message in English.
+  unknown or mistyped field is a 422 whose `errors` key is its path in the document
+  (`accounts[0].iban`; `body` for the document itself), and a missing one a 422 keyed by the
+  object it is missing from, with a message in English. Text that is not JSON stays a 400.
 
 ### A nullable field arrives as `undefined`, never as `null`
 

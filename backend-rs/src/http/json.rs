@@ -315,8 +315,8 @@ where
     }
 }
 
-/// The key serde_json gives a number it carries at arbitrary precision.
-const NUMBER_TOKEN: &str = "$serde_json::private::Number";
+/// The path segment of the key serde_json gives a number it carries at arbitrary precision.
+const NUMBER_SEGMENT: &str = ".$serde_json::private::Number";
 /// The longest path and the longest message a refused field answers: serde quotes the name or
 /// the value it refused.
 const STRICT_TEXT_MAX: usize = 200;
@@ -341,7 +341,9 @@ macro_rules! strict_body {
         $vis struct $name { $($fields)* }
 
         impl<'de> serde::Deserialize<'de> for $name {
-            fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+            fn deserialize<__D: serde::Deserializer<'de>>(
+                deserializer: __D,
+            ) -> Result<Self, __D::Error> {
                 struct __StrictBodyVisitor;
                 impl<'de> serde::de::Visitor<'de> for __StrictBodyVisitor {
                     type Value = $name;
@@ -350,10 +352,10 @@ macro_rules! strict_body {
                         f.write_str("an object")
                     }
 
-                    fn visit_map<A: serde::de::MapAccess<'de>>(
+                    fn visit_map<__A: serde::de::MapAccess<'de>>(
                         self,
-                        map: A,
-                    ) -> Result<$name, A::Error> {
+                        map: __A,
+                    ) -> Result<$name, __A::Error> {
                         <$name>::deserialize(serde::de::value::MapAccessDeserializer::new(map))
                     }
                 }
@@ -369,9 +371,19 @@ macro_rules! strict_body {
 /// unknown, missing or of the wrong type a 422 whose errors map says where (`accounts[0].iban`;
 /// the object a missing field belongs to, `body` at the top) and what.
 pub fn parse_strict<T: StrictDocument>(body: &[u8]) -> Result<T, AppError> {
-    let mut deserializer = serde_json::Deserializer::from_slice(body);
+    let not_json = || AppError::BadRequest("Failed to read request".into());
+    // JSON is UTF-8: checked once here, since a reader that skips a value skips its bytes.
+    let text = std::str::from_utf8(body).map_err(|_| not_json())?;
+    let mut deserializer = serde_json::Deserializer::from_str(text);
     let parsed = serde_path_to_error::deserialize(&mut deserializer)
-        .map_err(|error| (error.path().to_string(), error.into_inner()))
+        .map_err(|error| {
+            // The document itself has no segment; its rendering would read as a field's name.
+            let path = match error.path().iter().next() {
+                Some(_) => error.path().to_string(),
+                None => String::new(),
+            };
+            (path, error.into_inner())
+        })
         .and_then(|value: T| match deserializer.end() {
             Ok(()) => Ok(value),
             Err(error) => Err((String::new(), error)),
@@ -380,15 +392,21 @@ pub fn parse_strict<T: StrictDocument>(body: &[u8]) -> Result<T, AppError> {
         // The strict read stops at the first field it refuses, and serde_json reports a number
         // too large for its field as a syntax error: whether the text is JSON at all is asked
         // of a reader that refuses nothing else.
-        if serde_json::from_slice::<serde::de::IgnoredAny>(body).is_err() {
-            return AppError::BadRequest("Failed to read request".into());
+        if serde_json::from_str::<serde::de::IgnoredAny>(text).is_err() {
+            return not_json();
         }
-        // A number travels as a one-key object under serde_json's arbitrary precision.
-        let path = path.trim_end_matches(NUMBER_TOKEN).trim_end_matches('.');
+        let message = error.to_string();
+        // A number travels as a one-key object under serde_json's arbitrary precision: that
+        // key is no part of the document, unless it is a field the sender wrote and the
+        // contract does not know.
+        let path = match path.strip_suffix(NUMBER_SEGMENT) {
+            Some(field) if !message.starts_with("unknown field") => field,
+            _ => path.as_str(),
+        };
         let field = if path.is_empty() { "body" } else { path };
         AppError::Validation(FieldErrors::from([(
             field.chars().take(STRICT_TEXT_MAX).collect(),
-            strict_message(&error.to_string()),
+            strict_message(&message),
         )]))
     })
 }
@@ -597,6 +615,50 @@ mod tests {
         let (path, message) = errors.iter().next().expect("one error");
         assert_eq!(path.chars().count(), STRICT_TEXT_MAX);
         assert_eq!(message.chars().count(), STRICT_TEXT_MAX);
+    }
+
+    #[test]
+    fn a_field_name_is_answered_as_it_was_sent() {
+        for name in ["note.", ".", "$serde_json::private::Number"] {
+            let body = format!(r#"{{"id": "a", "lines": [], "{name}": 1}}"#);
+            let errors = refusal(&body).expect(&body);
+            assert!(errors.contains_key(name), "{errors:?}");
+            // In a nested object too, where serde_json's own key for a number would sit.
+            let body = format!(r#"{{"id": "a", "lines": [{{"quantity": 1, "{name}": 1}}]}}"#);
+            let errors = refusal(&body).expect(&body);
+            assert!(
+                errors.contains_key(&format!("lines[0].{name}")),
+                "{errors:?}"
+            );
+        }
+    }
+
+    crate::strict_body! {
+        /// Named like the macro's own generic parameters once were.
+        #[derive(Debug)]
+        struct A {
+            d: D,
+        }
+
+        #[derive(Debug)]
+        struct D {
+            x: u32,
+        }
+    }
+
+    #[test]
+    fn a_body_struct_may_take_any_name() {
+        let a: A = parse_strict(br#"{"d": {"x": 7}}"#).expect("a body");
+        assert_eq!(a.d.x, 7);
+    }
+
+    #[test]
+    fn bytes_that_are_not_utf8_are_a_bad_request() {
+        let body = b"{\"id\": \"\xff\", \"lines\": []}";
+        let status = parse_strict::<Order>(body)
+            .err()
+            .map(|error| error.problem().status);
+        assert_eq!(status, Some(StatusCode::BAD_REQUEST));
     }
 
     #[test]
