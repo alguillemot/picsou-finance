@@ -16,6 +16,7 @@ mod cic;
 mod cmes;
 mod corum;
 mod degiro;
+mod external;
 mod fortuneo;
 mod lbp;
 mod natixis;

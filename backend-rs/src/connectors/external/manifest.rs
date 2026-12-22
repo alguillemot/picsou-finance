@@ -1,0 +1,348 @@
+//! What a connector says of itself at `GET /manifest`: its name, the form its member signs in
+//! with, the account types its snapshots may hold. A strict document, like the snapshot: every
+//! string is plain text Picsou renders with its own components, bounded here.
+
+use std::sync::LazyLock;
+
+use regex::Regex;
+
+use crate::connectors::snapshot::validate::ACCOUNT_TYPES;
+use crate::connectors::snapshot::{CONTRACT_VERSION, ExternalSource, Refusal};
+use crate::error::FieldErrors;
+use crate::ledger::model::AccountType;
+
+pub const MAX_FIELDS: usize = 6;
+pub const MAX_SECOND_FACTORS: usize = 4;
+pub const MAX_KEYWORDS: usize = 10;
+pub const MAX_OPTIONS: usize = 30;
+const NAME_MAX: usize = 40;
+const VERSION_MAX: usize = 20;
+const DESCRIPTION_MAX: usize = 200;
+const NOTICE_MAX: usize = 500;
+const LABEL_MAX: usize = 60;
+const KEYWORD_MAX: usize = 30;
+/// The longest each call may be allowed to last, in seconds.
+const INITIATE_CAP: u32 = 180;
+const COMPLETE_CAP: u32 = 300;
+const SYNC_CAP: u32 = 600;
+
+static FIELD_ID: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new("^[a-z][a-zA-Z0-9]{0,29}$").expect("regex"));
+static FACTOR_ID: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new("^[A-Z][A-Z0-9_]{0,29}$").expect("regex"));
+static COLOR: LazyLock<Regex> = LazyLock::new(|| Regex::new("^#[0-9a-fA-F]{6}$").expect("regex"));
+
+const CATEGORIES: [&str; 3] = ["banks", "investing", "cryptoAndWealth"];
+const FIELD_TYPES: [&str; 6] = ["text", "email", "password", "tel", "numeric", "select"];
+const FACTOR_TYPES: [&str; 2] = ["code", "app"];
+
+crate::strict_body! {
+    #[derive(Debug, Clone)]
+    #[serde(rename_all = "camelCase")]
+    pub struct Manifest {
+        pub contract_version: u32,
+        /// Shown in the app and on the accounts (`account.provider`).
+        pub name: String,
+        /// The connector's own version, shown to the administrator.
+        pub version: Option<String>,
+        pub description: Option<Localized>,
+        pub category: String,
+        pub keywords: Option<Vec<String>>,
+        /// The colour of a new account, which its member may change.
+        pub color: Option<String>,
+        /// The types its snapshots may hold.
+        pub account_types: Vec<String>,
+        pub login: Login,
+        pub capabilities: Option<Capabilities>,
+        pub timeouts: Option<Timeouts>,
+    }
+
+    /// A text in the member's language, English when theirs is missing.
+    #[derive(Debug, Clone)]
+    pub struct Localized {
+        pub en: String,
+        pub fr: Option<String>,
+        pub de: Option<String>,
+        pub es: Option<String>,
+    }
+
+    #[derive(Debug, Clone)]
+    #[serde(rename_all = "camelCase")]
+    pub struct Login {
+        /// `form`, the only way to sign in this version drives.
+        #[serde(rename = "type")]
+        pub login_type: String,
+        pub notice: Option<Localized>,
+        pub fields: Vec<Field>,
+        pub second_factors: Option<Vec<SecondFactor>>,
+    }
+
+    #[derive(Debug, Clone)]
+    #[serde(rename_all = "camelCase")]
+    pub struct Field {
+        pub id: String,
+        #[serde(rename = "type")]
+        pub field_type: String,
+        pub label: Localized,
+        pub hint: Option<Localized>,
+        pub required: Option<bool>,
+        pub min_length: Option<u32>,
+        pub max_length: Option<u32>,
+        /// The choices of a `select`.
+        pub options: Option<Vec<FieldOption>>,
+    }
+
+    #[derive(Debug, Clone)]
+    pub struct FieldOption {
+        pub value: String,
+        pub label: Localized,
+    }
+
+    #[derive(Debug, Clone)]
+    #[serde(rename_all = "camelCase")]
+    pub struct SecondFactor {
+        /// What `/initiate` answers as `mfaType` when this factor is asked.
+        pub id: String,
+        #[serde(rename = "type")]
+        pub factor_type: String,
+        pub label: Localized,
+        pub hint: Option<Localized>,
+        /// For a code: how many characters, and whether digits only.
+        pub length: Option<u32>,
+        pub numeric: Option<bool>,
+    }
+
+    #[derive(Debug, Clone, Copy, Default)]
+    #[serde(rename_all = "camelCase")]
+    pub struct Capabilities {
+        pub transactions: Option<bool>,
+        pub logout: Option<bool>,
+        /// Whether a scheduled sync may run with the stored session, nobody present.
+        pub unattended_sync: Option<bool>,
+    }
+
+    #[derive(Debug, Clone, Copy, Default)]
+    #[serde(rename_all = "camelCase")]
+    pub struct Timeouts {
+        pub initiate_seconds: Option<u32>,
+        pub complete_seconds: Option<u32>,
+        pub sync_seconds: Option<u32>,
+    }
+}
+
+impl Manifest {
+    /// The account types the connector declared, once [`validate`] accepted them.
+    pub fn account_kinds(&self) -> Vec<AccountType> {
+        self.account_types
+            .iter()
+            .filter_map(|name| name.parse().ok())
+            .collect()
+    }
+
+    pub fn can_logout(&self) -> bool {
+        self.capabilities.and_then(|c| c.logout).unwrap_or(false)
+    }
+
+    pub fn syncs_unattended(&self) -> bool {
+        self.capabilities
+            .and_then(|c| c.unattended_sync)
+            .unwrap_or(false)
+    }
+}
+
+#[derive(Default)]
+struct Found(FieldErrors);
+
+impl Found {
+    fn add(&mut self, path: impl Into<String>, message: impl Into<String>) {
+        self.0.entry(path.into()).or_insert_with(|| message.into());
+    }
+
+    fn text(&mut self, path: &str, value: &str, max: usize) {
+        if value.trim().is_empty()
+            || value.chars().count() > max
+            || value.chars().any(char::is_control)
+        {
+            self.add(path, format!("must be 1 to {max} printable characters"));
+        }
+    }
+
+    fn localized(&mut self, path: &str, text: &Localized, max: usize) {
+        self.text(&format!("{path}.en"), &text.en, max);
+        for (lang, value) in [("fr", &text.fr), ("de", &text.de), ("es", &text.es)] {
+            if let Some(value) = value {
+                self.text(&format!("{path}.{lang}"), value, max);
+            }
+        }
+    }
+
+    fn one_of(&mut self, path: &str, value: &str, accepted: &[&str]) {
+        if !accepted.contains(&value) {
+            self.add(path, format!("must be one of {}", accepted.join(", ")));
+        }
+    }
+
+    fn at_most(&mut self, path: &str, value: Option<u32>, cap: u32) {
+        if value.is_some_and(|seconds| seconds == 0 || seconds > cap) {
+            self.add(path, format!("must be between 1 and {cap}"));
+        }
+    }
+}
+
+/// Checks a manifest of a version this Picsou speaks, for the connector declared as `id`. Every
+/// broken field is reported at once, by its path.
+pub fn validate(id: &str, manifest: &Manifest) -> Result<(), FieldErrors> {
+    let mut found = Found::default();
+    if manifest.contract_version != CONTRACT_VERSION {
+        found.add("contractVersion", format!("must be {CONTRACT_VERSION}"));
+    }
+    found.text("name", &manifest.name, NAME_MAX);
+    // The same rule as a pushed snapshot: never the name of a built-in connector.
+    if let Err(Refusal::Invalid(errors)) = ExternalSource::new(id, &manifest.name)
+        && let Some(message) = errors.get("provider")
+    {
+        found.add("name", message.clone());
+    }
+    if let Some(version) = &manifest.version {
+        found.text("version", version, VERSION_MAX);
+    }
+    if let Some(description) = &manifest.description {
+        found.localized("description", description, DESCRIPTION_MAX);
+    }
+    found.one_of("category", &manifest.category, &CATEGORIES);
+    let keywords = manifest.keywords.as_deref().unwrap_or_default();
+    if keywords.len() > MAX_KEYWORDS {
+        found.add(
+            "keywords",
+            format!("must hold at most {MAX_KEYWORDS} keywords"),
+        );
+    }
+    for (index, keyword) in keywords.iter().enumerate() {
+        found.text(&format!("keywords[{index}]"), keyword, KEYWORD_MAX);
+    }
+    if manifest
+        .color
+        .as_deref()
+        .is_some_and(|c| !COLOR.is_match(c))
+    {
+        found.add("color", "must be a colour such as #0f766e");
+    }
+    if manifest.account_types.is_empty() {
+        found.add("accountTypes", "must name at least one account type");
+    }
+    for (index, name) in manifest.account_types.iter().enumerate() {
+        let known = name
+            .parse::<AccountType>()
+            .is_ok_and(|kind| ACCOUNT_TYPES.contains(&kind));
+        if !known {
+            let accepted: Vec<&str> = ACCOUNT_TYPES.iter().map(|t| t.as_str()).collect();
+            found.add(
+                format!("accountTypes[{index}]"),
+                format!("must be one of {}", accepted.join(", ")),
+            );
+        }
+    }
+    check_login(&mut found, &manifest.login);
+    if let Some(timeouts) = manifest.timeouts {
+        found.at_most(
+            "timeouts.initiateSeconds",
+            timeouts.initiate_seconds,
+            INITIATE_CAP,
+        );
+        found.at_most(
+            "timeouts.completeSeconds",
+            timeouts.complete_seconds,
+            COMPLETE_CAP,
+        );
+        found.at_most("timeouts.syncSeconds", timeouts.sync_seconds, SYNC_CAP);
+    }
+    if found.0.is_empty() {
+        Ok(())
+    } else {
+        Err(found.0)
+    }
+}
+
+fn check_login(found: &mut Found, login: &Login) {
+    found.one_of("login.type", &login.login_type, &["form"]);
+    if let Some(notice) = &login.notice {
+        found.localized("login.notice", notice, NOTICE_MAX);
+    }
+    if login.fields.is_empty() || login.fields.len() > MAX_FIELDS {
+        found.add(
+            "login.fields",
+            format!("must hold 1 to {MAX_FIELDS} fields"),
+        );
+    }
+    let mut ids = std::collections::HashSet::new();
+    for (index, field) in login.fields.iter().enumerate() {
+        let path = format!("login.fields[{index}]");
+        if !FIELD_ID.is_match(&field.id) {
+            found.add(
+                format!("{path}.id"),
+                "must be 1 to 30 letters or digits, starting with a lowercase letter",
+            );
+        } else if !ids.insert(field.id.as_str()) {
+            found.add(format!("{path}.id"), "must be unique in the form");
+        }
+        found.one_of(&format!("{path}.type"), &field.field_type, &FIELD_TYPES);
+        found.localized(&format!("{path}.label"), &field.label, LABEL_MAX);
+        if let Some(hint) = &field.hint {
+            found.localized(&format!("{path}.hint"), hint, DESCRIPTION_MAX);
+        }
+        if let (Some(min), Some(max)) = (field.min_length, field.max_length)
+            && min > max
+        {
+            found.add(format!("{path}.minLength"), "must not exceed maxLength");
+        }
+        let options = field.options.as_deref().unwrap_or_default();
+        if (field.field_type == "select") == options.is_empty() || options.len() > MAX_OPTIONS {
+            found.add(
+                format!("{path}.options"),
+                format!("must hold 1 to {MAX_OPTIONS} choices for a select, and none otherwise"),
+            );
+        }
+        for (choice, option) in options.iter().enumerate() {
+            found.text(
+                &format!("{path}.options[{choice}].value"),
+                &option.value,
+                LABEL_MAX,
+            );
+            found.localized(
+                &format!("{path}.options[{choice}].label"),
+                &option.label,
+                LABEL_MAX,
+            );
+        }
+    }
+    let factors = login.second_factors.as_deref().unwrap_or_default();
+    if factors.len() > MAX_SECOND_FACTORS {
+        found.add(
+            "login.secondFactors",
+            format!("must hold at most {MAX_SECOND_FACTORS} second factors"),
+        );
+    }
+    let mut ids = std::collections::HashSet::new();
+    for (index, factor) in factors.iter().enumerate() {
+        let path = format!("login.secondFactors[{index}]");
+        if !FACTOR_ID.is_match(&factor.id) {
+            found.add(
+                format!("{path}.id"),
+                "must be 1 to 30 capital letters, digits or underscores, starting with a letter",
+            );
+        } else if !ids.insert(factor.id.as_str()) {
+            found.add(format!("{path}.id"), "must be unique in the manifest");
+        }
+        found.one_of(&format!("{path}.type"), &factor.factor_type, &FACTOR_TYPES);
+        found.localized(&format!("{path}.label"), &factor.label, LABEL_MAX);
+        if let Some(hint) = &factor.hint {
+            found.localized(&format!("{path}.hint"), hint, DESCRIPTION_MAX);
+        }
+        if factor
+            .length
+            .is_some_and(|length| length == 0 || length > 12)
+        {
+            found.add(format!("{path}.length"), "must be between 1 and 12");
+        }
+    }
+}
