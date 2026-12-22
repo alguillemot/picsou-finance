@@ -84,7 +84,10 @@ Not used: list endpoints return full arrays (household-scale data).
 - Dates and timestamps are ISO-8601 strings.
 - A `None` field is omitted (`#[serde_with::skip_serializing_none]` on response types).
 - Field names are camelCase (`#[serde(rename_all = "camelCase")]`).
-- Unknown properties in a request body are ignored.
+- Unknown properties in a request body are ignored, except in a body declared with
+  `strict_body!` and read with `parse_strict` (`backend-rs/src/http/json.rs`). There an
+  unknown, missing or mistyped field is a 422 whose `errors` key is its path in the document
+  (`accounts[0].iban`; `body` at the top), with a message in English.
 
 ### A nullable field arrives as `undefined`, never as `null`
 
