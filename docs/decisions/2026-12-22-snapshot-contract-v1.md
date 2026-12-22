@@ -57,8 +57,22 @@ here; the rest is listed and left out.
    snapshot job recompute the cost from the stored positions, so a stated total would hold for
    the day of the snapshot and be replaced the next. It can come back, as an optional field,
    when the valuation reads a cost declared for an account.
-10. **Sections named but not written yet are refused.** `transactions` and `loans` answer a 422
-   until the pull request that writes them: their shape is decided there, not here.
+10. **An operation has a closed, required type, and its sign is its amount's.** `TRANSFER`,
+    `INVESTMENT`, `INTEREST`, `DIVIDEND`, `TAX`, `FEE`, `OTHER`: the type settles how the
+    operation counts, with no rule per connector. `INVESTMENT` is cash going to or coming back
+    from a position of the same source, which no account can pair. `OTHER` leaves the member's
+    rules to decide, by choice. The list covers what La Première Brique's wallet sends today:
+    `TOP_UP` and `WITHDRAWAL` are `TRANSFER`; `SUBSCRIPTION` and `SUBSCRIPTION_CANCELLED` are
+    `INVESTMENT`; `CSG_CRDS` and `INCOME_TAX` are `TAX`; `WALLET_INTEREST` is `INTEREST`;
+    `GIFT_CODE` is `OTHER`; a `REPAYMENT` is two operations, its capital (`INVESTMENT`) and its
+    interest (`INTEREST`), which the sender splits since a receiver cannot.
+11. **An operation is its id.** `externalId` is required. Sent again with other figures, the
+    stored operation is corrected in place and the answer counts it; it is never booked twice
+    and never ignored in silence. What the member set by hand stays, and an operation a peer
+    loan is built on keeps its figures (counted apart). Nothing is removed.
+12. **Sections named but not written yet are refused.** `loans` answers a 422 until the pull
+    request that writes it: its shape is decided there, not here. `BUY` and `SELL` are reserved
+    types, refused until a trade can carry its quantity, price, fees and instrument together.
 
 ## Alternatives considered
 
@@ -119,13 +133,15 @@ Each is an optional field, an accepted value or a new envelope:
 - **Other ways to connect** (a remote browser, a stored token, OAuth): the manifest and the
   session storage, never the snapshot.
 - **Other currencies**: more values of `currency`, and a rate on an operation.
-- **Operations**: the section, its closed list of types and its required stable id come with the
-  pull request that writes them; then quantity, unit price and fees for a securities account, a
-  "complete since" date that allows removing what the source no longer lists, and a pending
-  state.
+- **Operations**: trades on a securities account (`BUY`, `SELL`, with quantity, unit price, fees
+  and instrument), a "complete since" date that allows removing what the source no longer lists,
+  a pending state, the way an operation was paid (card, direct debit, cheque), and past balance
+  points drawn from the operations.
 - **Loans**: the section of #1264, with the id of the position a loan is shown as, a closed
   state for an instalment and a provider that is not a Rust enum.
 - **A cost stated for the whole account** (`invested`), once the valuation can keep it.
+- **The regulated savings accounts** (`LIVRET_A`, `LDDS`, `LEP`, `PEL`, …), which the built-in
+  connectors write: more accepted values of `type`, read like `SAVINGS` (a balance, operations).
 - **More account types** (credit card, loan, SCPI) and their own fields, completeness per
   account, the date a snapshot was read at, past balance points, sub-accounts.
 - **A source declared as a connector**: once connectors are declared by configuration, the hook

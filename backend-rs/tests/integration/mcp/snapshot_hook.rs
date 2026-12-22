@@ -31,7 +31,7 @@ async fn fixture() -> Fixture {
     }
 }
 
-fn d(value: &str) -> Decimal {
+pub(super) fn d(value: &str) -> Decimal {
     value.parse().unwrap()
 }
 
@@ -46,13 +46,13 @@ async fn post(app: &TestApp, bearer: Option<&str>, body: &Value) -> reqwest::Res
 }
 
 /// Posts and reads the answer: its status and its JSON body.
-async fn push(app: &TestApp, key: &str, body: &Value) -> (StatusCode, Value) {
+pub(super) async fn push(app: &TestApp, key: &str, body: &Value) -> (StatusCode, Value) {
     let response = post(app, Some(key), body).await;
     let status = response.status();
     (status, response.json().await.unwrap_or(Value::Null))
 }
 
-fn envelope(accounts: Value) -> Value {
+pub(super) fn envelope(accounts: Value) -> Value {
     json!({
         "source": "my-club",
         "provider": "My Club",
@@ -110,7 +110,7 @@ async fn positions(app: &TestApp, account_id: i64) -> Vec<(String, Decimal, Opti
     .unwrap()
 }
 
-async fn points(app: &TestApp, account_id: i64) -> Vec<(Decimal, Decimal)> {
+pub(super) async fn points(app: &TestApp, account_id: i64) -> Vec<(Decimal, Decimal)> {
     picsou::db::query_as(
         "SELECT balance, invested_amount FROM balance_snapshot WHERE account_id = $1 ORDER BY date",
     )
@@ -671,12 +671,7 @@ async fn a_field_the_contract_does_not_know_is_refused_by_name() {
             "snapshot.accounts[0].balance",
             "decimal string",
         ),
-        // Sections of the contract this version does not write are not swallowed.
-        (
-            club_with("/snapshot/accounts/1/transactions", json!([])),
-            "snapshot.accounts[1].transactions",
-            "not read",
-        ),
+        // A section of the contract this version does not write is not swallowed.
         (
             club_with(&format!("{portfolio}/loans"), json!([])),
             "snapshot.accounts[0].loans",
