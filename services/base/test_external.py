@@ -1,0 +1,359 @@
+"""The external connector contract in Python: what the models accept, and what they refuse.
+
+The refusals mirror the backend's own tests (`connectors/snapshot/validate.rs`,
+`connectors/snapshot/model.rs`, `connectors/external/manifest.rs`).
+"""
+
+import base64
+import copy
+import json
+import logging
+import os
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from fastapi import HTTPException
+from fastapi.testclient import TestClient
+from pydantic import BaseModel, ValidationError
+
+from picsou_sidecar import external
+from picsou_sidecar.app import KEY_ENV, KEY_HEADER
+from picsou_sidecar.external import Account, Manifest, Snapshot, SyncAnswer
+
+KEY = "external-kit-test-key"
+HOLDING = {"id": "a", "name": "A", "quantity": "1", "value": "100.00"}
+PORTFOLIO = {"id": "portfolio", "name": "Portfolio", "type": "BROKERAGE", "currency": "EUR",
+             "balance": "100.00", "holdings": [HOLDING]}
+CASH = {"id": "cash", "name": "Cash", "type": "CHECKING", "currency": "EUR", "balance": "-5.00"}
+OPERATION = {"externalId": "op-1", "date": "2026-01-15", "description": "Top-up", "amount": "50.00",
+             "type": "TRANSFER"}
+MANIFEST = {
+    "contractVersion": 1,
+    "name": "Sample Source",
+    "category": "investing",
+    "accountTypes": ["BROKERAGE"],
+    "login": {"type": "form", "fields": [{"id": "email", "type": "email", "label": {"en": "E-mail"}}]},
+}
+
+
+def portfolio(account=None, holding=None) -> dict:
+    document = {**PORTFOLIO, **(account or {})}
+    if "holdings" not in (account or {}):
+        document["holdings"] = [{**HOLDING, **(holding or {})}]
+    return document
+
+
+def snapshot(*accounts) -> dict:
+    return {"contractVersion": 1, "snapshotComplete": True, "accounts": list(accounts)}
+
+
+def changed(document: dict, path: str, value) -> dict:
+    """A copy of `document` with the field at `path` (dots, list indexes) set, or removed for ...."""
+    document = copy.deepcopy(document)
+    *parents, last = path.split(".")
+    target = document
+    for key in parents:
+        target = target[int(key)] if key.isdigit() else target[key]
+    key = int(last) if last.isdigit() else last
+    if value is ...:
+        del target[key]
+    else:
+        target[key] = value
+    return document
+
+
+class ContractCase(unittest.TestCase):
+    def assert_refused(self, model: type[BaseModel], document: dict, says: str):
+        with self.assertRaises(ValidationError, msg=says) as refused:
+            model.model_validate(document)
+        self.assertIn(says, str(refused.exception))
+
+
+class SnapshotTest(ContractCase):
+    def test_a_snapshot_is_read_and_written_back_as_it_was(self):
+        document = snapshot(
+            portfolio({"cash": "0"}, {"isin": "FR0019990001", "pnl": "-20.00", "priceDate": "2026-09-30"}),
+            {**CASH, "transactions": [OPERATION]},
+        )
+        read = Snapshot.model_validate(document)
+        self.assertEqual(read.document(), document)
+        self.assertIsNone(read.refusal())
+        # Built in Python, by field name, it is the same document.
+        built = Snapshot(contract_version=1, snapshot_complete=True, accounts=read.accounts)
+        self.assertEqual(built.document(), document)
+
+    def test_an_amount_is_a_plain_decimal_string_and_nothing_else(self):
+        for accepted in ("1234.56", "-12", "0.50", "999999999999.99999999", "10.000000000"):
+            Snapshot.model_validate(snapshot({**CASH, "balance": accepted}))
+        # The last four: a Decimal would round them into range, the backend reads every digit.
+        for refused in (1234.56, 12, "+1", " 1", "1 ", "1_000", ".5", "1.", "1e3", "1,5", "", None, True,
+                        "1000000000000", "0.000000001", "١٢", "1\n", "1.0000000000000000000000000001",
+                        "123456789012.00000000000000001", "8.0000000000000000000000000000",
+                        "999999999999.12345678000000000"):
+            with self.subTest(refused=refused):
+                self.assert_refused(Snapshot, snapshot({**CASH, "balance": refused}), "accounts.0.balance")
+
+    def test_a_field_the_contract_does_not_name_is_refused_at_every_level(self):
+        for document in (
+            {**snapshot(), "currency": "EUR"},
+            snapshot({**CASH, "invested": "1"}),
+            snapshot({**CASH, "loans": []}),
+            snapshot(portfolio(holding={"kind": "share"})),
+            snapshot({**CASH, "transactions": [{**OPERATION, "pending": False}]}),
+        ):
+            self.assert_refused(Snapshot, document, "Extra inputs are not permitted")
+
+    def test_nothing_is_coerced_and_the_version_and_currency_are_the_ones_read(self):
+        for path, value in (("contractVersion", 2), ("contractVersion", "1"), ("contractVersion", True),
+                            ("contractVersion", 1.0), ("contractVersion", ...), ("snapshotComplete", "true"),
+                            ("snapshotComplete", 1),
+                            ("snapshotComplete", ...), ("accounts", {}), ("accounts.0.currency", "USD"),
+                            ("accounts.0.currency", ...), ("accounts.0.type", "LIVRET_A"),
+                            ("accounts.0.id", "a b"), ("accounts.0.id", "x" * 65), ("accounts.0.name", " "),
+                            ("accounts.0.name", "x" * 101), ("accounts.0.name", "a\nb")):
+            with self.subTest(path=path, value=value):
+                with self.assertRaises(ValidationError):
+                    Snapshot.model_validate(changed(snapshot(CASH), path, value))
+
+    def test_each_rule_of_an_account_is_the_backend_s(self):
+        for account, says in (
+            ({**CASH, "type": "SAVINGS"}, "only a CHECKING account is overdrawn"),
+            ({**CASH, "cash": "1.00"}, "cash is only read with holdings"),
+            ({**CASH, "holdings": [HOLDING]}, "holdings must be empty on this account type"),
+            (portfolio({"holdings": None}), "holdings is required on this account type"),
+            (changed(PORTFOLIO, "holdings", ...), "holdings is required on this account type"),
+            (portfolio({"transactions": []}), "transactions is only read on a CHECKING or SAVINGS account"),
+            (portfolio({"cash": "-1"}), "must be greater than or equal to 0"),
+            (portfolio({"type": "CRYPTO"}), "ticker is required on a CRYPTO account"),
+            ({**CASH, "transactions": [OPERATION, OPERATION]}, "externalId must be unique"),
+        ):
+            with self.subTest(says=says):
+                self.assert_refused(Snapshot, snapshot(account), says)
+        # An empty list is read on every type; absent is read where an account is its balance.
+        for account in ({**CASH, "holdings": []}, CASH, {**CASH, "type": "CROWDFUNDING", "balance": "5"}):
+            Snapshot.model_validate(snapshot(account))
+
+    def test_holdings_absent_is_not_holdings_empty(self):
+        absent = Account.model_validate(CASH)
+        empty = Account.model_validate({**CASH, "holdings": []})
+        self.assertIsNone(absent.holdings)
+        self.assertEqual(empty.holdings, [])
+        self.assertNotIn("holdings", absent.document())
+        self.assertEqual(empty.document()["holdings"], [])
+
+    def test_each_rule_of_a_position_is_the_backend_s(self):
+        for holding, says in (
+            ({"name": ""}, "must be 1 to 255 printable characters"),
+            ({"ticker": "A B"}, "must be 1 to 30 letters"),
+            ({"ticker": "ACME\x1f"}, "must be 1 to 30 letters"),
+            ({"isin": "FR001999000"}, "must be a 12-character ISIN"),
+            ({"isin": "FR0019990001\x1f"}, "must be a 12-character ISIN"),
+            ({"isin": "ß0019990001"}, "must be a 12-character ISIN"),
+            ({"isin": "XF0001990001"}, "must be a 12-character ISIN"),
+            ({"quantity": "600000", "averageBuyIn": "2000000"}, "cost more than 10^12 together"),
+            ({"pnl": "-999999999999"}, "cost more than 10^12 together"),
+            ({"quoteCurrency": "eur"}, "three-letter ISO 4217 code"),
+            ({"pnl": "100.01"}, "pnl must not exceed value"),
+            ({"pnl": "10.00", "averageBuyIn": "90"}, "a position states its cost once"),
+            ({"priceDate": "1800-01-01"}, "must be a date between 1900 and 2100"),
+            ({"priceDate": "2026-02-30"}, "must be a date between 1900 and 2100"),
+            ({"priceDate": 20260101}, "Input should be a valid string"),
+            ({"quantity": "-1"}, "must be greater than or equal to 0"),
+            ({"value": ...}, "Field required"),
+        ):
+            with self.subTest(holding=holding):
+                position = {key: value for key, value in {**HOLDING, **holding}.items() if value is not ...}
+                self.assert_refused(Snapshot, snapshot(portfolio({"holdings": [position]})), says)
+        # A ticker that is also the ISIN is one instrument, named once.
+        for holding in ({"pnl": "-250.00", "ticker": "ACME"}, {"ticker": "FR0019990001", "isin": "fr0019990001"}):
+            Snapshot.model_validate(snapshot(portfolio(holding=holding)))
+
+    def test_an_instrument_and_an_id_appear_once_in_an_account(self):
+        def two(first, second):
+            other = {"id": "b", "name": "B", "quantity": "1", "value": "0", **second}
+            return snapshot(portfolio({"holdings": [{**HOLDING, **first}, other]}))
+
+        isin = {"isin": "FR0019990001"}
+        for first, second in ((isin, isin), (isin, {"isin": "fr0019990001", "ticker": "ACME"}),
+                              ({"ticker": "acme"}, {"ticker": "ACME"})):
+            self.assert_refused(Snapshot, two(first, second), "name the same instrument")
+        self.assert_refused(Snapshot, two({}, {"id": "a"}), "a position id must be unique")
+        self.assert_refused(Snapshot, snapshot(CASH, CASH), "an account id must be unique")
+        Snapshot.model_validate(two({}, {}))
+        # A ticker spelled like another position's ISIN is stored apart from it, as in Picsou.
+        Snapshot.model_validate(two({"ticker": "FR0019990001"}, {"ticker": "ACME", "isin": "FR0019990001"}))
+
+    def test_each_rule_of_an_operation_is_the_backend_s(self):
+        for operation, says in (
+            ({"externalId": "op 1"}, "printable ASCII characters without spaces"),
+            ({"externalId": "x" * 97}, "printable ASCII characters without spaces"),
+            ({"amount": "0.00"}, "amount must not be zero"),
+            ({"type": "BUY"}, "Input should be 'TRANSFER'"),
+            ({"type": ...}, "Field required"),
+            ({"date": "2026-1-5"}, "must be a date between 1900 and 2100"),
+            ({"counterparty": ""}, "must be 1 to 255 printable characters"),
+        ):
+            with self.subTest(operation=operation):
+                sent = {key: value for key, value in {**OPERATION, **operation}.items() if value is not ...}
+                self.assert_refused(Snapshot, snapshot({**CASH, "transactions": [sent]}), says)
+
+    def test_the_lists_are_capped(self):
+        many = [{**CASH, "id": f"a{i}"} for i in range(external.MAX_ACCOUNTS + 1)]
+        self.assert_refused(Snapshot, snapshot(*many), "at most 50 items")
+        loans = [{**HOLDING, "id": f"loan-{i}"} for i in range(external.MAX_HOLDINGS + 1)]
+        self.assert_refused(Snapshot, snapshot(portfolio({"holdings": loans})), "at most 2000 items")
+
+    def test_a_snapshot_picsou_would_not_write_says_why(self):
+        def loans(count: int, balance: str) -> Snapshot:
+            holdings = [{"id": f"loan-{i}", "name": "Loan", "quantity": "1", "value": "10.00"} for i in range(count)]
+            return Snapshot.model_validate(snapshot({"id": "loans", "name": "Loans", "type": "CROWDFUNDING",
+                                                     "currency": "EUR", "balance": balance, "holdings": holdings}))
+
+        # A cent a position, and never more than one unit over the account.
+        for count, balance, written in ((3, "30.03", True), (3, "29.97", True), (3, "30.04", False),
+                                        (0, "0.01", True), (0, "0.02", False), (500, "5001.00", True),
+                                        (500, "5001.01", False)):
+            with self.subTest(count=count, balance=balance):
+                self.assertEqual(loans(count, balance).refusal() is None, written)
+        self.assertIn("'loans' do not add up", loans(3, "31.00").refusal())
+        partial = Snapshot.model_validate({**snapshot(CASH), "snapshotComplete": False})
+        self.assertEqual(partial.refusal(), "the snapshot says it is incomplete")
+        cash = Snapshot.model_validate(snapshot(portfolio({"balance": "150.00", "cash": "50.00"})))
+        self.assertIsNone(cash.refusal())
+
+    def test_a_refusal_never_repeats_the_value_it_refuses(self):
+        with self.assertRaises(ValidationError) as refused:
+            Snapshot.model_validate(snapshot({**CASH, "balance": "12 345,67", "name": "Marker name\n"}))
+        self.assertNotIn("12 345,67", str(refused.exception))
+        self.assertNotIn("Marker name", str(refused.exception))
+
+    def test_a_sync_answers_the_snapshot_beside_the_session_to_store(self):
+        answer = SyncAnswer.model_validate({"sessionState": "opaque", "snapshot": snapshot(CASH)})
+        self.assertEqual(answer.document(), {"sessionState": "opaque", "snapshot": snapshot(CASH)})
+        self.assert_refused(SyncAnswer, {"sessionState": "", "snapshot": snapshot()}, "sessionState")
+        self.assert_refused(SyncAnswer, {"snapshot": snapshot()}, "sessionState")
+
+
+class ManifestTest(ContractCase):
+    def test_the_reference_manifest_is_inside_the_contract_and_unchanged_by_a_round_trip(self):
+        path = Path(__file__).resolve().parents[1] / "example-auth" / "manifest.json"
+        if not path.exists():  # the base image holds the kit alone
+            self.skipTest("services/example-auth is not beside the kit here")
+        document = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(Manifest.model_validate(document).document(), document)
+
+    def test_a_minimal_manifest_is_accepted(self):
+        self.assertEqual(Manifest.model_validate(MANIFEST).document(), MANIFEST)
+
+    def test_each_rule_of_a_manifest_is_the_backend_s(self):
+        select = {"id": "region", "type": "select", "label": {"en": "Region"}}
+        factor = {"id": "OTP", "type": "code", "label": {"en": "Code"}}
+        for path, value in (
+            ("contractVersion", 2), ("contractVersion", True), ("contractVersion", 1.0), ("contractVersion", ...),
+            ("logo", "data:"), ("name", " "), ("name", "x" * 41), ("name", ...),
+            ("version", "x" * 21), ("description", {"fr": "Sans anglais"}), ("description", {"en": "x" * 201}),
+            ("description", {"en": "ok", "it": "no"}), ("category", "insurance"), ("keywords", ["k"] * 11),
+            ("keywords", ["x" * 31]), ("color", "teal"), ("color", "#0f766"), ("accountTypes", []),
+            ("accountTypes", ["LIVRET_A"]), ("login.type", "browser"), ("login.fields", []),
+            ("login.fields", [MANIFEST["login"]["fields"][0]] * 2), ("login.fields.0.id", "Email"),
+            ("login.fields.0.id", "e-mail"), ("login.fields.0.type", "checkbox"),
+            ("login.fields.0.label", {"en": "x" * 61}), ("login.fields.0.required", "yes"),
+            ("login.fields.0.minLength", -1), ("login.fields.0.options", [{"value": "a", "label": {"en": "A"}}]),
+            ("login.fields.0", select), ("login.fields.0", {**select, "options": []}),
+            ("login.fields.0", {**MANIFEST["login"]["fields"][0], "minLength": 9, "maxLength": 8}),
+            ("login.notice", {"en": "x" * 501}), ("login.secondFactors", [factor] * 5),
+            ("login.secondFactors", [factor, factor]), ("login.secondFactors", [{**factor, "id": "otp"}]),
+            ("login.secondFactors", [{**factor, "type": "sms"}]), ("login.secondFactors", [{**factor, "length": 13}]),
+            ("capabilities", {"history": True}), ("capabilities", {"logout": 1}),
+            ("timeouts", {"initiateSeconds": 181}), ("timeouts", {"completeSeconds": 0}),
+            ("timeouts", {"syncSeconds": 601}),
+        ):
+            with self.subTest(path=path, value=value):
+                with self.assertRaises(ValidationError):
+                    Manifest.model_validate(changed(MANIFEST, path, value))
+        accepted = changed(MANIFEST, "login.fields.0", {**select, "options": [{"value": "a", "label": {"en": "A"}}]})
+        accepted = changed(accepted, "login.secondFactors", [factor, {"id": "APP", "type": "app", "label": {"en": "App"}}])
+        accepted = changed(accepted, "timeouts", {"initiateSeconds": 180, "completeSeconds": 300, "syncSeconds": 600})
+        self.assertEqual(Manifest.model_validate(accepted).document(), accepted)
+
+
+class SidecarSideTest(unittest.TestCase):
+    def setUp(self):
+        key = patch.dict(os.environ, {KEY_ENV: KEY})
+        key.start()
+        self.addCleanup(key.stop)
+        self.headers = {KEY_HEADER: KEY}
+
+    def test_the_codes_are_constants_named_after_themselves(self):
+        self.assertEqual(len(external.ERROR_CODES), 16)
+        for code in external.ERROR_CODES:
+            self.assertEqual(getattr(external, code), code)
+            self.assertIn(external.STATUS[code], range(400, 600))
+
+    def test_an_error_is_a_code_of_the_contract_with_its_usual_status(self):
+        refused = external.error(external.INVALID_CREDENTIALS)
+        self.assertIsInstance(refused, HTTPException)
+        self.assertEqual((refused.status_code, refused.detail), (401, "INVALID_CREDENTIALS"))
+        self.assertEqual(external.error(external.INVALID_DATA, 502).status_code, 502)
+        with self.assertRaises(ValueError):
+            external.error("The password is wrong")
+
+    def test_a_session_state_is_read_back_and_anything_else_is_invalid(self):
+        state = {"cookies": [{"name": "sid", "value": "é"}], "v": 1}
+        self.assertEqual(external.decode_session(external.encode_session(state)), state)
+        nested = base64.urlsafe_b64encode(b"[" * 100_000).decode()
+        for unreadable in ("", "not base64!", "bm90IGpzb24=", "WzFd", "e30", "é", "bnVsbA==", nested):
+            with self.subTest(unreadable=unreadable[:20]):
+                with self.assertRaises(HTTPException) as refused:
+                    external.decode_session(unreadable)
+                self.assertEqual((refused.exception.status_code, refused.exception.detail),
+                                 (400, "INVALID_SESSION_STATE"))
+
+    def _app(self, manifest=MANIFEST):
+        return external.create_connector_app(manifest, log=logging.getLogger("external-kit-test"))
+
+    def test_the_app_serves_its_manifest_to_the_key_holder_only(self):
+        with TestClient(self._app()) as client:
+            self.assertEqual(client.get("/manifest").status_code, 401)
+            served = client.get("/manifest", headers=self.headers)
+        self.assertEqual((served.status_code, served.json()), (200, MANIFEST))
+        self.assertEqual(self._app(Manifest.model_validate(MANIFEST)).routes[-1].path, "/manifest")
+
+    def test_a_manifest_outside_the_contract_stops_the_connector_at_startup(self):
+        with self.assertRaises(ValidationError):
+            self._app({**MANIFEST, "logo": "data:image/png;base64,AAAA"})
+        changed_since = Manifest.model_validate(MANIFEST)
+        changed_since.name = " "
+        with self.assertRaises(ValidationError):
+            self._app(changed_since)
+        # Inside every bound of a field, and larger than Picsou reads.
+        with self.assertRaisesRegex(ValueError, "at most 65536 bytes"):
+            self._app({**MANIFEST, "accountTypes": ["PEA"] * 12_000})
+
+    def test_a_malformed_body_and_an_unforeseen_failure_answer_a_code(self):
+        class Call(BaseModel):
+            sessionState: str
+
+        app = self._app()
+
+        @app.post("/sync")
+        async def sync(call: Call) -> dict:
+            raise RuntimeError("marker-secret in an exception")
+
+        # The exception never reaches the server, which would log its message whole.
+        with self.assertLogs("external-kit-test", level="ERROR") as logged:
+            with TestClient(app) as client:
+                malformed = [client.post("/sync", headers=self.headers, content=body)
+                             for body in (b"{", b"[]", b"{}", b'{"sessionState": 1}')]
+                failed = client.post("/sync", headers=self.headers, json={"sessionState": "x"})
+        for response in malformed:
+            self.assertEqual((response.status_code, response.json()), (400, {"detail": "INVALID_DATA"}))
+        self.assertEqual((failed.status_code, failed.json()), (500, {"detail": "INTERNAL_ERROR"}))
+        self.assertEqual(len(logged.output), 1)
+        self.assertIn("error_type=RuntimeError", logged.output[0])
+        self.assertNotIn("marker-secret", logged.output[0])
+
+
+if __name__ == "__main__":
+    unittest.main()

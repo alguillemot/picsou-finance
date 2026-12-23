@@ -1,0 +1,457 @@
+"""The contract of a connector that lives outside the repository (#1264), in Python.
+
+What such a connector says of itself (`Manifest`), what it answers to a sync
+(`Snapshot`, inside `SyncAnswer`) and the error codes it may answer with. The
+models follow the backend's rules (`backend-rs/src/connectors/external/manifest.rs`
+and `connectors/snapshot/`) and err on the strict side: no unknown field, no
+coercion, and a few forms Picsou tolerates are refused (spaces around a ticker, a
+date not written YYYY-MM-DD). What only Picsou can check stays its own: the accounts
+it already stores, the names of its built-in connectors. Picsou remains the
+authority: this is a convenience for the sender, and the contract itself is HTTP
+and JSON.
+"""
+
+import base64
+import binascii
+import json
+import logging
+import re
+import unicodedata
+from datetime import date
+from decimal import Decimal
+from pathlib import Path
+from typing import Annotated, Any, Literal
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, create_model, model_validator
+from pydantic.alias_generators import to_camel
+
+from .app import create_app
+
+CONTRACT_VERSION = 1
+REVISION = 1
+# Picsou says which contract it speaks on every call.
+VERSION_HEADER = "X-Picsou-Contract-Version"
+REVISION_HEADER = "X-Picsou-Contract-Revision"
+
+# Every answer that is not a success is {"detail": "<CODE>"}: a code of this list and
+# never a sentence, since Picsou shows its own words. The status is the usual one.
+STATUS = {
+    "INVALID_CREDENTIALS": 401,  # the provider refused the login
+    "INVALID_OTP": 401,  # wrong code: the same processId can try again
+    "AUTH_ATTEMPT_EXPIRED": 410,  # the processId is unknown, used or too old
+    "APP_VALIDATION_TIMEOUT": 408,  # nobody approved in the provider's app
+    "APP_VALIDATION_CANCELLED": 403,  # the approval was refused
+    "MFA_TYPE_UNSUPPORTED": 422,  # a second factor the connector cannot drive
+    "ACTION_REQUIRED": 409,  # something only the member can accept on the provider's site
+    "CAPTCHA_BLOCKED": 403,  # never retried by itself
+    "RATE_LIMITED": 429,  # never retried by itself
+    "SESSION_EXPIRED": 401,  # the provider no longer accepts the stored session
+    "INVALID_SESSION_STATE": 400,  # the sessionState is not one this connector wrote
+    "PORTFOLIO_INCOMPLETE": 502,  # the read was partial: nothing must be written
+    "UPSTREAM_FORMAT_CHANGED": 502,  # the provider changed a page or an answer
+    "UPSTREAM_UNAVAILABLE": 502,  # the provider is down or unreachable
+    "INVALID_DATA": 400,  # a malformed call (400), or data that cannot be trusted (502)
+    "INTERNAL_ERROR": 500,  # an unexpected failure of the connector
+}
+ERROR_CODES = frozenset(STATUS)
+(INVALID_CREDENTIALS, INVALID_OTP, AUTH_ATTEMPT_EXPIRED, APP_VALIDATION_TIMEOUT, APP_VALIDATION_CANCELLED,
+ MFA_TYPE_UNSUPPORTED, ACTION_REQUIRED, CAPTCHA_BLOCKED, RATE_LIMITED, SESSION_EXPIRED, INVALID_SESSION_STATE,
+ PORTFOLIO_INCOMPLETE, UPSTREAM_FORMAT_CHANGED, UPSTREAM_UNAVAILABLE, INVALID_DATA, INTERNAL_ERROR) = STATUS
+
+
+def error(code: str, status_code: int | None = None) -> HTTPException:
+    """The answer for a failure: `raise error(INVALID_CREDENTIALS)`."""
+    if code not in ERROR_CODES:
+        raise ValueError(f"{code!r} is not an error code of contract version {CONTRACT_VERSION}")
+    return HTTPException(status_code=status_code or STATUS[code], detail=code)
+
+
+class Strict(BaseModel):
+    """A document of the contract: camelCase on the wire, no unknown field, no coercion."""
+
+    # Inputs are left out of an error's message: they are balances and logins, and errors get
+    # logged. `errors()` still holds them: log `str(error)`, or nothing.
+    model_config = ConfigDict(extra="forbid", strict=True, alias_generator=to_camel, populate_by_name=True,
+                              hide_input_in_errors=True)
+
+    def document(self) -> dict[str, Any]:
+        """The JSON to answer: fields left out when they have no value, as Picsou reads them."""
+        return self.model_dump(by_alias=True, exclude_none=True)
+
+
+def _matching(pattern: str, says: str):
+    compiled = re.compile(pattern)
+
+    def check(value: str) -> str:
+        if not compiled.fullmatch(value):
+            raise ValueError(says)
+        return value
+
+    return Annotated[str, AfterValidator(check)]
+
+
+def _text(limit: int, *, utf16: bool = False):
+    """1 to `limit` printable characters. The snapshot counts in UTF-16 units, as its columns do."""
+
+    def check(value: str) -> str:
+        length = len(value.encode("utf-16-le")) // 2 if utf16 else len(value)
+        if not value.strip() or length > limit or any(unicodedata.category(c) == "Cc" for c in value):
+            raise ValueError(f"must be 1 to {limit} printable characters")
+        return value
+
+    return Annotated[str, AfterValidator(check)]
+
+
+def _this_version(value: int) -> int:
+    if value != CONTRACT_VERSION:
+        raise ValueError(f"must be {CONTRACT_VERSION}")
+    return value
+
+
+# An integer and nothing else: `Literal[1]` would read `true` and `1.0` as 1.
+Version = Annotated[int, AfterValidator(_this_version)]
+
+
+def _unique(values: list, says: str) -> None:
+    if len(set(values)) != len(values):
+        raise ValueError(says)
+
+
+# --- the snapshot -------------------------------------------------------------
+
+MAX_ACCOUNTS, MAX_HOLDINGS, MAX_OPERATIONS = 50, 2_000, 5_000
+MAX_MANIFEST_BYTES = 64 * 1024  # Picsou reads no manifest larger than this
+_AMOUNT = re.compile(r"-?(?P<whole>[0-9]+)(\.(?P<fraction>[0-9]+))?")
+
+
+def _amount(value: str) -> str:
+    written = _AMOUNT.fullmatch(value)
+    if not written:
+        raise ValueError('must be a decimal string such as "1234.56"')
+    # Counted on the text: a Decimal would round what the backend reads digit for digit.
+    whole, fraction = written["whole"].lstrip("0"), written["fraction"] or ""
+    if len(whole) > 12 or len(fraction.rstrip("0")) > 8 or len(whole) + len(fraction) > 28:
+        raise ValueError("must be below 10^12 with at most 8 decimals")
+    return value
+
+
+def _not_negative(value: str) -> str:
+    if Decimal(value) < 0:
+        raise ValueError("must be greater than or equal to 0")
+    return value
+
+
+def _dated(value: str) -> str:
+    try:
+        year = date.fromisoformat(value).year if re.fullmatch(r"\d{4}-\d{2}-\d{2}", value) else 0
+    except ValueError:
+        year = 0
+    if not 1900 <= year <= 2100:
+        raise ValueError("must be a date between 1900 and 2100, as YYYY-MM-DD")
+    return value
+
+
+def _isin(value: str) -> str:
+    # As written: Picsou trims spaces around an ISIN and a ticker, a connector sends none.
+    if not re.fullmatch(r"[A-Za-z]{2}[A-Za-z0-9]{9}[0-9]", value) or value.upper().startswith("XF000"):
+        raise ValueError("must be a 12-character ISIN")
+    return value
+
+
+# A decimal string, never a JSON number: a float would have rounded it already.
+Amount = Annotated[str, AfterValidator(_amount)]
+Unsigned = Annotated[Amount, AfterValidator(_not_negative)]
+IsoDate = Annotated[str, AfterValidator(_dated)]
+Id = _matching(r"[A-Za-z0-9._-]{1,64}", "must be 1 to 64 letters, digits, dots, dashes or underscores")
+AccountType = Literal["BROKERAGE", "COMPTE_TITRES", "PEA", "ASSURANCE_VIE", "PER", "CRYPTO", "CROWDFUNDING",
+                      "CHECKING", "SAVINGS", "OTHER"]
+OperationType = Literal["TRANSFER", "INVESTMENT", "INTEREST", "DIVIDEND", "TAX", "FEE", "OTHER"]
+# The types whose value is their positions: `holdings` is required there, `[]` when empty.
+INVESTMENT_TYPES = frozenset({"BROKERAGE", "COMPTE_TITRES", "PEA", "ASSURANCE_VIE", "PER", "CRYPTO"})
+CASH_TYPES = frozenset({"CHECKING", "SAVINGS"})
+
+
+class Holding(Strict):
+    """One position. It states what it cost once: `pnl` or `average_buy_in`, never both."""
+
+    id: Id
+    name: _text(255, utf16=True)
+    isin: Annotated[str, AfterValidator(_isin)] | None = None
+    # A market symbol, trusted as one: leave it out for a position no market quotes.
+    ticker: _matching("[A-Za-z0-9.=^-]{1,30}", "must be 1 to 30 letters, digits, dots, dashes, = or ^") | None = None
+    quantity: Unsigned
+    average_buy_in: Unsigned | None = None  # per unit, in the account's currency
+    unit_price: Unsigned | None = None  # per unit, in quote_currency
+    quote_currency: _matching("[A-Z]{3}", "must be a three-letter ISO 4217 code in capitals") | None = None
+    value: Unsigned  # the provider's own valuation, in the account's currency
+    pnl: Amount | None = None
+    price_date: IsoDate | None = None
+
+    @model_validator(mode="after")
+    def _states_its_cost_once(self):
+        if self.pnl is not None and self.average_buy_in is not None:
+            raise ValueError("averageBuyIn must be left out when pnl is given: a position states its cost once")
+        if self.pnl is not None and Decimal(self.pnl) > Decimal(self.value):
+            raise ValueError("pnl must not exceed value")
+        return self
+
+
+class Operation(Strict):
+    """One posted operation of a cash account, known by its `external_id`."""
+
+    external_id: _matching("[!-~]{1,96}", "must be 1 to 96 printable ASCII characters without spaces")
+    date: IsoDate
+    description: _text(255, utf16=True)
+    amount: Amount  # signed: money leaving the account is negative, whatever the type
+    type: OperationType
+    counterparty: _text(255, utf16=True) | None = None
+
+    @model_validator(mode="after")
+    def _moves_money(self):
+        if Decimal(self.amount) == 0:
+            raise ValueError("amount must not be zero")
+        return self
+
+
+class Account(Strict):
+    """One account, its amounts in its own currency.
+
+    `holdings=None` and `holdings=[]` are two things: None says the snapshot carries no
+    positions for the account, `[]` that the account holds none any more and is emptied.
+    """
+
+    id: Id
+    name: _text(100, utf16=True)
+    type: AccountType
+    currency: Literal["EUR"]
+    balance: Amount
+    cash: Unsigned | None = None
+    holdings: list[Holding] | None = Field(default=None, max_length=MAX_HOLDINGS)
+    transactions: list[Operation] | None = Field(default=None, max_length=MAX_OPERATIONS)
+
+    @model_validator(mode="after")
+    def _fits_its_type(self):
+        if self.type != "CHECKING" and Decimal(self.balance) < 0:
+            raise ValueError("balance must be greater than or equal to 0: only a CHECKING account is overdrawn")
+        if self.transactions is not None and self.type not in CASH_TYPES:
+            raise ValueError("transactions is only read on a CHECKING or SAVINGS account")
+        _unique([o.external_id for o in self.transactions or []], "externalId must be unique in the account")
+        if self.holdings is None:
+            if self.type in INVESTMENT_TYPES:
+                raise ValueError("holdings is required on this account type ([] when it holds nothing)")
+            if self.cash is not None:
+                raise ValueError("cash is only read with holdings")
+            return self
+        if self.holdings and self.type not in INVESTMENT_TYPES | {"CROWDFUNDING"}:
+            raise ValueError("holdings must be empty on this account type, which holds no positions")
+        if self.type == "CRYPTO" and any(h.ticker is None for h in self.holdings):
+            raise ValueError("ticker is required on a CRYPTO account")
+        _unique([h.id for h in self.holdings], "a position id must be unique in the account")
+        # One line per instrument: a position is stored under its ticker, else its ISIN.
+        stored = [(h.ticker or h.isin).upper() for h in self.holdings if h.ticker or h.isin]
+        _unique(stored, "two positions of the account name the same instrument")
+        _unique([h.isin.upper() for h in self.holdings if h.isin], "two positions of the account name the same instrument")
+        if abs(self._cost()) >= 10**12:
+            raise ValueError("holdings cost more than 10^12 together: check averageBuyIn, quantity and pnl")
+        return self
+
+    def _cost(self) -> Decimal:
+        """What the content cost, as Picsou works it out: the balance once a position gives no cost."""
+        total = Decimal(self.cash or "0")
+        for holding in self.holdings or []:
+            if holding.pnl is not None:
+                total += Decimal(holding.value) - Decimal(holding.pnl)
+            elif holding.average_buy_in is not None:
+                total += Decimal(holding.average_buy_in) * Decimal(holding.quantity)
+            else:
+                return Decimal(self.balance)
+        return total
+
+    def adds_up(self) -> bool:
+        """Whether positions and cash make the balance, to a cent a position and 1.00 over the account."""
+        if self.holdings is None or self.type not in INVESTMENT_TYPES | {"CROWDFUNDING"}:
+            return True
+        total = sum((Decimal(h.value) for h in self.holdings), Decimal(self.cash or "0"))
+        tolerance = min(Decimal("0.01") * max(len(self.holdings), 1), Decimal(1))
+        return abs(total - Decimal(self.balance)) <= tolerance
+
+
+class Snapshot(Strict):
+    """What the connector read of a member's accounts, whole."""
+
+    contract_version: Version  # required, as every field Picsou requires: nothing is defaulted
+    # False when something could not be read: Picsou then writes nothing at all.
+    snapshot_complete: bool
+    accounts: list[Account] = Field(max_length=MAX_ACCOUNTS)
+
+    @model_validator(mode="after")
+    def _names_each_account_once(self):
+        _unique([account.id for account in self.accounts], "an account id must be unique in the snapshot")
+        return self
+
+    def refusal(self) -> str | None:
+        """Why Picsou would answer PORTFOLIO_INCOMPLETE and write nothing, None when it would write."""
+        if not self.snapshot_complete:
+            return "the snapshot says it is incomplete"
+        broken = next((account.id for account in self.accounts if not account.adds_up()), None)
+        return broken and f"the positions and cash of account '{broken}' do not add up to its balance"
+
+
+class SyncAnswer(Strict):
+    """What /sync answers: the snapshot, and the session to store from now on."""
+
+    session_state: Annotated[str, Field(min_length=1, max_length=256 * 1024)]
+    snapshot: Snapshot
+
+
+# --- the manifest ---------------------------------------------------------------
+
+
+def _localized(limit: int) -> type[Strict]:
+    """A text by language, English required: plain text, which Picsou renders itself."""
+    text = _text(limit)
+    others = {lang: (text | None, None) for lang in ("fr", "de", "es")}
+    return create_model(f"Localized{limit}", __base__=Strict, en=(text, ...), **others)
+
+
+Label, Description, Notice = _localized(60), _localized(200), _localized(500)
+_U32 = Annotated[int, Field(ge=0, le=2**32 - 1)]
+
+
+class FieldOption(Strict):
+    value: _text(60)
+    label: Label
+
+
+class LoginField(Strict):
+    """One field of the sign-in form. /initiate receives its value under `id`."""
+
+    id: _matching("[a-z][a-zA-Z0-9]{0,29}", "must be 1 to 30 letters or digits, starting with a lowercase letter")
+    type: Literal["text", "email", "password", "tel", "numeric", "select"]
+    label: Label
+    hint: Description | None = None
+    required: bool | None = None
+    min_length: _U32 | None = None
+    max_length: _U32 | None = None
+    options: list[FieldOption] | None = Field(default=None, max_length=30)
+
+    @model_validator(mode="after")
+    def _is_consistent(self):
+        if None not in (self.min_length, self.max_length) and self.min_length > self.max_length:
+            raise ValueError("minLength must not exceed maxLength")
+        if (self.type == "select") == (not self.options):
+            raise ValueError("options must hold 1 to 30 choices for a select, and none otherwise")
+        return self
+
+
+class SecondFactor(Strict):
+    """A second step of the sign-in. Its `id` is what /initiate answers as `mfaType`."""
+
+    id: _matching("[A-Z][A-Z0-9_]{0,29}", "must be 1 to 30 capital letters, digits or underscores")
+    type: Literal["code", "app"]
+    label: Label
+    hint: Description | None = None
+    length: Annotated[int, Field(ge=1, le=12)] | None = None
+    numeric: bool | None = None
+
+
+class Login(Strict):
+    type: Literal["form"]
+    notice: Notice | None = None
+    fields: list[LoginField] = Field(min_length=1, max_length=6)
+    second_factors: list[SecondFactor] | None = Field(default=None, max_length=4)
+
+    @model_validator(mode="after")
+    def _names_each_step_once(self):
+        _unique([field.id for field in self.fields], "a field id must be unique in the form")
+        _unique([factor.id for factor in self.second_factors or []], "a second factor id must be unique")
+        return self
+
+
+class Capabilities(Strict):
+    transactions: bool | None = None
+    logout: bool | None = None  # Picsou calls /logout when a member removes the connection
+    unattended_sync: bool | None = None  # a scheduled sync may run with the stored session
+
+
+class Timeouts(Strict):
+    """How long Picsou waits for each call, in seconds."""
+
+    initiate_seconds: Annotated[int, Field(ge=1, le=180)] | None = None
+    complete_seconds: Annotated[int, Field(ge=1, le=300)] | None = None
+    sync_seconds: Annotated[int, Field(ge=1, le=600)] | None = None
+
+
+class Manifest(Strict):
+    """What a connector says of itself at GET /manifest."""
+
+    contract_version: Version  # required, as every field Picsou requires: nothing is defaulted
+    name: _text(40)  # shown in the app and on the accounts; never the name of a built-in connector
+    version: _text(20) | None = None
+    description: Description | None = None
+    category: Literal["banks", "investing", "cryptoAndWealth"]
+    keywords: list[_text(30)] | None = Field(default=None, max_length=10)
+    color: _matching("#[0-9a-fA-F]{6}", "must be a colour such as #0f766e") | None = None
+    account_types: list[AccountType] = Field(min_length=1)
+    login: Login
+    capabilities: Capabilities | None = None
+    timeouts: Timeouts | None = None
+
+
+# --- the sidecar's side ---------------------------------------------------------
+
+
+def encode_session(state: dict[str, Any]) -> str:
+    """A `sessionState` for what the connector needs at the next call (cookies, a token).
+
+    Picsou stores it encrypted and hands it back as it is; it never reads it.
+    """
+    return base64.urlsafe_b64encode(json.dumps(state, separators=(",", ":")).encode()).decode()
+
+
+def decode_session(session_state: str) -> dict[str, Any]:
+    """The state `encode_session` wrote, or INVALID_SESSION_STATE for anything else."""
+    try:
+        state = json.loads(base64.b64decode(session_state, altchars=b"-_", validate=True))
+    except (binascii.Error, ValueError, RecursionError):
+        state = None
+    if not isinstance(state, dict):
+        raise error(INVALID_SESSION_STATE)
+    return state
+
+
+def create_connector_app(manifest: Manifest | dict | Path, *, log: logging.Logger, **create_app_kwargs) -> FastAPI:
+    """`create_app`, with what the contract asks of every external connector.
+
+    It serves `manifest` (a model, a dict, or the path of a JSON file) at GET /manifest,
+    and refuses to start on one outside the contract. A malformed body is answered
+    400 INVALID_DATA, and a failure the routes did not foresee 500 INTERNAL_ERROR.
+    """
+    if isinstance(manifest, Path):
+        manifest = json.loads(manifest.read_bytes())
+    elif isinstance(manifest, Manifest):
+        manifest = manifest.document()  # checked again: an instance can be changed after it was read
+    document = Manifest.model_validate(manifest).document()
+    if len(json.dumps(document).encode()) > MAX_MANIFEST_BYTES:
+        raise ValueError(f"the manifest must be at most {MAX_MANIFEST_BYTES} bytes")
+    create_app_kwargs.setdefault("validation_detail", INVALID_DATA)
+    create_app_kwargs.setdefault("request_log", (log, document["name"]))
+    app = create_app(docs_url=None, redoc_url=None, **create_app_kwargs)
+
+    @app.get("/manifest")
+    async def serve_manifest() -> dict:
+        return document
+
+    # A middleware and not an exception handler: after a handler the server still logs the
+    # exception whole, and its message may carry a URL, a login or a balance.
+    @app.middleware("http")
+    async def answer_an_unexpected_failure(request: Request, call_next):
+        try:
+            return await call_next(request)
+        except Exception as exc:
+            log.error("Unexpected failure error_type=%s", type(exc).__name__)
+            return JSONResponse(status_code=STATUS[INTERNAL_ERROR], content={"detail": INTERNAL_ERROR})
+
+    return app
