@@ -2580,6 +2580,7 @@
       "queued": "Sincronización en espera…",
       "syncing": "Sincronización en curso…",
       "onDemandOnly": "Este conector no se sincroniza solo: inicie usted la sincronización.",
+      "accountsLink": "Ver las cuentas",
       "clearSession": "Desconectar",
       "remove": "Eliminar la conexión",
       "removeConfirm": "¿Eliminar esta conexión? Las cuentas ya importadas se conservan, pero dejarán de actualizarse.",

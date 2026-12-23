@@ -265,7 +265,9 @@ function Panel({ connector, onConnected }: ExternalConnectorPanelProps) {
   const notice = localized(connector.login?.notice, language)
   const removal = t(connected && !unavailable ? 'sync.external.clearSession' : 'sync.external.remove')
   const attention = unavailable
-    ? { label: t('sync.external.unavailableLabel'), severity: 'warning' as const }
+    // An outage is an error, as a built-in connector's failed sync is; a session that ended
+    // waits for its member, as theirs do.
+    ? { label: t('sync.external.unavailableLabel'), severity: 'error' as const }
     : expired ? { label: t('sync.external.needsReconnect'), severity: 'warning' as const } : undefined
 
   return (
@@ -296,6 +298,10 @@ function Panel({ connector, onConnected }: ExternalConnectorPanelProps) {
               {formatSince(lastSuccess, t)}
             </time>
           </ConnectorNote>
+        )}
+        {/* The panel names no account: the page that lists them is where a sync shows. */}
+        {connected && !unavailable && lastSuccess && (
+          <Link href="/accounts" type="supporting">{t('sync.external.accountsLink')}</Link>
         )}
         {connected && !unavailable && syncsOnDemandOnly(connector) && (
           <ConnectorNote>{t('sync.external.onDemandOnly')}</ConnectorNote>

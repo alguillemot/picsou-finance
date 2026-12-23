@@ -2901,6 +2901,7 @@
       "queued": "Synchronisation en attente…",
       "syncing": "Synchronisation en cours…",
       "onDemandOnly": "Ce connecteur ne se synchronise pas tout seul : lancez la synchronisation vous-même.",
+      "accountsLink": "Voir les comptes",
       "clearSession": "Déconnecter",
       "remove": "Supprimer la connexion",
       "removeConfirm": "Supprimer cette connexion ? Les comptes déjà importés sont conservés, mais ne seront plus mis à jour.",

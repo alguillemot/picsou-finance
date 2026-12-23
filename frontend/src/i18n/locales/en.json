@@ -2901,6 +2901,7 @@
       "queued": "Sync queued…",
       "syncing": "Syncing…",
       "onDemandOnly": "This connector does not sync by itself: start the sync yourself.",
+      "accountsLink": "See the accounts",
       "clearSession": "Disconnect",
       "remove": "Remove the connection",
       "removeConfirm": "Remove this connection? The accounts already imported are kept, but will no longer be updated.",

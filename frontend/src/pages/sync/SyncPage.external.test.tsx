@@ -100,12 +100,13 @@ describe('SyncPage with external connectors', () => {
       .toHaveAttribute('href', '/sync?external=banks')
   })
 
-  it('draws the colour of its accounts in place of a logo, and no image', async () => {
+  it('draws its initials on the colour of its accounts in place of a logo, and no image', async () => {
     renderAt('/sync')
     const row = (await screen.findByRole('link', { name: /Demo Club/ })).closest('li')!
     const disc = row.querySelector('span.rounded-full')!
     expect(disc).toHaveStyle({ backgroundColor: '#0f766e' })
-    expect(disc).toBeEmptyDOMElement()
+    // An empty coloured disc read as a logo that had not loaded.
+    expect(disc).toHaveTextContent('DC')
     expect(row.querySelector('img')).toBeNull()
     // Without a colour, the neutral disc of the other rows, with a plug.
     const plain = screen.getByRole('link', { name: /Demo Bank/ }).closest('li')!.querySelector('span.rounded-full')!

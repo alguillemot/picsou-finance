@@ -590,6 +590,8 @@ describe('ExternalConnectorPanel', () => {
       render(<Harness connector={{ ...CLUB, session: ACTIVE }} />)
       expect(await screen.findByText('sync.external.active')).toBeInTheDocument()
       expect(screen.getByText(/sync\.all\.lastSuccess/).querySelector('time')).toHaveAttribute('datetime', ACTIVE.lastSuccessfulSyncAt)
+      // The panel names no account: it sends to the page that lists them.
+      expect(screen.getByRole('link', { name: 'sync.external.accountsLink' })).toHaveAttribute('href', '/accounts')
       expect(screen.queryByLabelText('Password')).not.toBeInTheDocument()
 
       fireEvent.click(screen.getByRole('button', { name: 'sync.external.sync' }))
@@ -701,6 +703,10 @@ describe('ExternalConnectorPanel', () => {
       })
       render(<Harness connector={GONE} />)
       expect(screen.getByText('sync.external.unavailableLabel')).toBeInTheDocument()
+      // An outage is drawn as an error, and sends to no list of accounts.
+      expect(screen.getByRole('img', { name: 'sync.external.unavailableLabel', hidden: true }))
+        .toHaveAttribute('data-variant', 'error')
+      expect(screen.queryByRole('link', { name: 'sync.external.accountsLink' })).not.toBeInTheDocument()
       expect(screen.getByText(/sync\.external\.unavailable sync\.external\.askAdmin/)).toBeInTheDocument()
       expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual(['sync.external.remove'])
       expect(document.querySelector('form')).toBeNull()

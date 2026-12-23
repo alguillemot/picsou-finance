@@ -2580,6 +2580,7 @@
       "queued": "Synchronisierung in der Warteschlange…",
       "syncing": "Synchronisierung läuft…",
       "onDemandOnly": "Dieser Konnektor synchronisiert nicht von selbst: Starten Sie die Synchronisierung selbst.",
+      "accountsLink": "Konten ansehen",
       "clearSession": "Trennen",
       "remove": "Verbindung entfernen",
       "removeConfirm": "Diese Verbindung entfernen? Die bereits importierten Konten bleiben erhalten, werden aber nicht mehr aktualisiert.",
