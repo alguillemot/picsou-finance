@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useInvalidatingMutation } from '@/hooks/use-invalidating-mutation'
 import { managedMemberId } from '@/lib/managed-member'
 import { externalConnectorsApi } from './api'
 import {
   completeWindowMs,
+  lastSuccessAt,
   type ExternalAuthResult,
   type ExternalConnector,
   type ExternalSession,
@@ -57,6 +58,16 @@ export function useExternalSession(connector: ExternalConnector) {
     PORTFOLIO_VIEWS,
   )
 
+  // The status learnt of a connection the list does not know (opened from another tab, or
+  // approved on the phone after this page stopped listening), or of its end: the list is what
+  // "Sync all" and the catalog read, so it is read again.
+  const queryClient = useQueryClient()
+  const listed = `${connector.session.connected}:${connector.session.isActive}`
+  const read = query.data ? `${query.data.connected}:${query.data.isActive}` : listed
+  useEffect(() => {
+    if (read !== listed) void queryClient.invalidateQueries({ queryKey: syncKeys.externalConnectors() })
+  }, [listed, queryClient, read])
+
   return { session, unread: query.isError && query.data === undefined, refetch: query.refetch }
 }
 
@@ -76,13 +87,14 @@ export function useExternalLogin(connector: ExternalConnector) {
   const queryClient = useQueryClient()
   const [pending, setPending] = useState<'initiate' | 'complete' | null>(null)
   const open = useRef<AbortController | null>(null)
+  const sentAt = useRef(0)
 
-  const cancel = () => {
+  const cancel = useCallback(() => {
     const controller = open.current
     open.current = null
     controller?.abort()
     setPending(null)
-  }
+  }, [])
   useEffect(() => () => {
     open.current?.abort()
     open.current = null
@@ -93,6 +105,7 @@ export function useExternalLogin(connector: ExternalConnector) {
     const controller = new AbortController()
     open.current = controller
     const sentFor = managedMemberId()
+    sentAt.current = Date.now()
     setPending(kind)
     const settle = (deliver: () => void) => {
       // Cancelled or replaced: nobody is waiting for it.
@@ -116,6 +129,8 @@ export function useExternalLogin(connector: ExternalConnector) {
   return {
     pending,
     cancel,
+    /** When the request under way, or the last one, left. */
+    sentAt: () => sentAt.current,
     initiate: (fields: Record<string, string>, handlers: Handlers<ExternalAuthResult>) =>
       run('initiate', (signal) => externalConnectorsApi.initiateAuth(id, fields, signal), {
         ...handlers,
@@ -195,15 +210,24 @@ export function useExternalSyncRows(): ExternalSyncRow[] {
           void queryClient.invalidateQueries({ queryKey: key })
           callbacks.onSuccess()
         },
-        (error: unknown) => callbacks.onError(error),
+        (error: unknown) => {
+          // A refusal says something the row does not know yet (a session that ended, a
+          // connector that went away): what it shows is read again.
+          void queryClient.invalidateQueries({ queryKey: key })
+          void queryClient.invalidateQueries({ queryKey: syncKeys.externalConnectors() })
+          callbacks.onError(error)
+        },
       ).finally(callbacks.onSettled)
     }) satisfies ExternalSyncRow['sync'],
   }))
 
-  // What each row's last completed sync was when last looked at: a new one refreshes the views.
+  // What each row's last successful sync was when its status was last read: a newer one
+  // refreshes the views. Only the status counts: the list may be older than the last sync.
   const seen = useRef(new Map<string, string | undefined>())
-  const completed = rows.map(({ connector, session }) =>
-    `${connector.id}=${session.syncStatus === 'SUCCESS' ? session.lastSyncCompletedAt ?? '' : ''}`).join('|')
+  const completed = connected.flatMap((connector, index) => {
+    const status = statuses[index]?.data
+    return status ? [`${connector.id}=${status.syncStatus === 'SUCCESS' ? lastSuccessAt(status) ?? '' : ''}`] : []
+  }).join('|')
   useEffect(() => {
     let refresh = false
     for (const entry of completed === '' ? [] : completed.split('|')) {

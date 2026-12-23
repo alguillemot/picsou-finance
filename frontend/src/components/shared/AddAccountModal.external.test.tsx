@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ExternalConnector } from '@/features/sync/external-connectors'
@@ -39,13 +39,19 @@ const CLUB: ExternalConnector = {
   login: { fields: [{ id: 'email', type: 'email', label: { en: 'E-mail' } }] },
   session: { connected: false, isActive: false, syncStatus: 'IDLE' },
 }
-/** A connection left on a connector that is gone: nothing there adds an account. */
+/**
+ * A connection left on a connector that is gone: nothing there adds an account. It carries a
+ * category, which the API does not give then, so that its status alone keeps it out.
+ */
 const GONE: ExternalConnector = {
-  id: 'old-broker', status: 'UNAVAILABLE', name: 'Old Broker', session: { connected: true, isActive: true, syncStatus: 'SUCCESS' },
+  id: 'old-broker', status: 'UNAVAILABLE', name: 'Old Broker', category: 'investing',
+  session: { connected: true, isActive: true, syncStatus: 'SUCCESS' },
 }
 
+let client: QueryClient
+
 function renderModal() {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <QueryClientProvider client={client}>
       <MemoryRouter>
@@ -89,6 +95,25 @@ describe('AddAccountModal with external connectors', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'connect demo-club' }))
     expect(await screen.findByRole('heading', { name: 'addAccount.chooseAccounts.title' })).toBeInTheDocument()
+  })
+
+  it('keeps the panel of a connector that stops being usable while its step is open: a sign-in may be under way', async () => {
+    renderModal()
+    fireEvent.click(await screen.findByText('Demo Club'))
+    apiGet.mockImplementation((url: string) =>
+      Promise.resolve({ data: url === '/external-connectors' ? [{ ...CLUB, status: 'UNAVAILABLE' }] : [] }))
+    await act(() => client.invalidateQueries({ queryKey: ['sync', 'external-connectors'] }))
+    expect(screen.getByRole('button', { name: 'connect demo-club' })).toBeInTheDocument()
+  })
+
+  it('says so when the connector left the list while its step was open', async () => {
+    renderModal()
+    fireEvent.click(await screen.findByText('Demo Club'))
+    apiGet.mockResolvedValue({ data: [] })
+    await act(() => client.invalidateQueries({ queryKey: ['sync', 'external-connectors'] }))
+    expect(await screen.findByText('sync.external.unavailable')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'connect demo-club' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'common.back' })).toBeInTheDocument()
   })
 
   it('lists none when the instance declares none', async () => {

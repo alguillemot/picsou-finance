@@ -1,3 +1,4 @@
+import type { TFunction } from 'i18next'
 import { getErrorCode, getErrorStatus } from '@/lib/errors'
 
 /**
@@ -110,6 +111,14 @@ export function connectorColor(connector: ExternalConnector): string | undefined
  */
 export function needsReconnect(session: ExternalSession): boolean {
   return session.connected && !session.isActive
+}
+
+/**
+ * When the connection last synced with success. The status may give the time of a success
+ * without that of its completion, so both are read.
+ */
+export function lastSuccessAt(session: ExternalSession): string | undefined {
+  return session.lastSuccessfulSyncAt ?? (session.syncStatus === 'SUCCESS' ? session.lastSyncCompletedAt : undefined)
 }
 
 /** A connector the member can use, or one with a connection left to remove. */
@@ -225,6 +234,25 @@ export function externalErrorCode(error: unknown): string {
  */
 export function externalErrorKey(code: string | null | undefined): string {
   return `sync.external.errors.${(code && ERROR_KEYS.get(code)) || 'unknown'}`
+}
+
+/**
+ * A refused request, in the app's own sentence: its code with the connector's name, how long a
+ * rate limit says to wait when it says so, and, for a fault of the deployment, whom a member
+ * should ask (an administrator is shown the way to the connectors' card instead).
+ */
+export function refusalSentence(
+  t: TFunction,
+  error: unknown,
+  name: string,
+  isAdmin: boolean,
+): string {
+  const code = externalErrorCode(error)
+  const minutes = code === 'RATE_LIMITED' ? retryAfterMinutes(error) : undefined
+  const sentence = minutes === undefined
+    ? t(externalErrorKey(code), { name })
+    : t('sync.external.errors.rateLimitedRetryAfter', { name, minutes })
+  return isAdministratorFault(code) && !isAdmin ? `${sentence} ${t('sync.external.askAdmin')}` : sentence
 }
 
 /**

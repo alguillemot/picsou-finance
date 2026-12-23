@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type ComponentType } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { Step, Stepper } from '@astryxdesign/core/Stepper'
+import { Text } from '@astryxdesign/core/Text'
 import { TextInput } from '@astryxdesign/core/TextInput'
 import { MagnifyingGlass } from '@phosphor-icons/react'
 import { Dialog } from '@astryxdesign/core/Dialog'
@@ -289,9 +290,10 @@ function AddAccountSteps({ step, onStep, query, onQuery, onClose, onManual, onPr
   const [bankQuery, setBankQuery] = useState('')
   const [institution, setInstitution] = useState<PickedInstitution | null>(null)
   const { connectors } = useExternalConnectors()
-  // A connector that left the list, or stopped being usable, while its step was open.
+  // By its id alone: one that stops being usable while its step is open keeps its panel, which
+  // says so itself, and with it a sign-in under way. Only one that left the list has none.
   const external = step.startsWith(EXTERNAL)
-    ? connectors.find((connector) => connector.id === step.slice(EXTERNAL.length) && connector.status === 'READY')
+    ? connectors.find((connector) => connector.id === step.slice(EXTERNAL.length))
     : undefined
 
   function open(next: AddAccountSourceKey | `external:${string}`, searchFor = '') {
@@ -385,7 +387,9 @@ function AddAccountSteps({ step, onStep, query, onQuery, onClose, onManual, onPr
           {step.startsWith(EXTERNAL) && (
             <>
               <BackButton onClick={back} />
-              {external && <ExternalConnectorPanel connector={external} onConnected={connected} />}
+              {external
+                ? <ExternalConnectorPanel connector={external} onConnected={connected} />
+                : <Text type="supporting" color="secondary">{t('sync.external.unavailable')}</Text>}
             </>
           )}
         </div>
