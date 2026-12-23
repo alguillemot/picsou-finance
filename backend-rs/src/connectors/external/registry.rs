@@ -163,8 +163,10 @@ impl Registry {
     /// `attempt_expired` is what a bare 410 means for the call.
     pub fn client(&self, connector: &Declared, attempt_expired: SidecarErrorCode) -> SidecarClient {
         let mut headers = http::HeaderMap::new();
-        headers.insert(VERSION_HEADER, CONTRACT_VERSION.into());
-        headers.insert(REVISION_HEADER, REVISION.into());
+        for (name, value) in [(VERSION_HEADER, CONTRACT_VERSION), (REVISION_HEADER, REVISION)] {
+            let name = http::HeaderName::from_bytes(name.as_bytes()).expect("a header name");
+            headers.insert(name, value.into());
+        }
         let http = SidecarHttp::external(
             self.http.clone(),
             connector.base.clone(),

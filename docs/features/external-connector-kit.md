@@ -27,14 +27,15 @@ The contract itself is HTTP and JSON; another language works, without the kit.
    | `Dockerfile` | builds on the shared base image, which holds Python, the pinned libraries and the kit |
 
 2. **Answer the calls.** Each carries `X-Picsou-Sidecar-Key` (checked for you by the kit),
-   `X-Picsou-Contract-Version` and `X-Picsou-Contract-Revision`. Picsou reads the manifest
-   today; the four other calls are written here as the kit and the reference connector
-   implement them, from #1264 and the ADR, ahead of the backend code that will make them.
+   `X-Picsou-Contract-Version` and `X-Picsou-Contract-Revision`. Picsou reads the manifest,
+   signs in (`/initiate`, `/complete`) and signs out (`/logout`); `/sync` is written here as
+   the kit and the reference connector implement it, from #1264 and the ADR, ahead of the
+   backend code that will call it.
 
    | Call | Receives | Answers |
    |---|---|---|
    | `GET /manifest` | | the manifest (served by `create_connector_app`) |
-   | `POST /initiate` | `{"fields": {"<field id>": "<value>"}}` | `{"mfaRequired": false, "sessionState": "…"}`, or `{"mfaRequired": true, "processId": "…", "mfaType": "<second factor id>"}` |
+   | `POST /initiate` | `{"fields": {"<field id>": "<value>"}, "locale": "fr"}` (the member's language: `en`, `fr`, `de` or `es`) | `{"mfaRequired": false, "sessionState": "…"}`, or `{"mfaRequired": true, "processId": "…", "mfaType": "<second factor id>"}` |
    | `POST /complete` | `{"processId": "…", "code": "…"}` (`code` absent for an approval in an app) | `{"sessionState": "…"}` |
    | `POST /sync` | `{"sessionState": "…"}` | `{"sessionState": "…", "snapshot": {…}}` |
    | `POST /logout` | `{"sessionState": "…"}` | `204`; only called when the manifest says `capabilities.logout` |

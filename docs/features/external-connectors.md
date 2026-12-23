@@ -10,8 +10,10 @@ Picsou and declares by configuration: nothing of it is built into Picsou, and no
 runs in the backend or in the browser. It describes itself with a manifest and answers with the
 [snapshot contract](./snapshot-contract.md).
 
-Declaring connectors and the administrator's list exist; the API the app builds on is written
-below as it will be, ahead of its code, so that the screen can be built against it.
+Declaring a connector, the administrator's list and a member's connection (signing in, its
+status, removing it) exist. The sync, and what follows from it (`…/sync`, `externalSource`, the
+instance status), is written below as it will be, ahead of its code, so that the screen can be
+built against it: until then a sign-in stores the connection and queues nothing.
 
 ## How it works
 
@@ -75,8 +77,36 @@ There is no logo: an account of an external connector shows its colour.
 | `INCOMPATIBLE` | it speaks another `contractVersion` | update the connector or Picsou |
 | `MANIFEST_INVALID` | its manifest breaks the contract; `errors` names each field | fix the connector |
 
+| `REMOVED` | the connector is no longer declared, while members still hold a connection to it; `name` is the one it had | declare it again, or remove what it left (below) |
+
+Each entry also says how many members hold a connection to the connector (`connections`).
+
 A connector that is not `READY` is unusable on its own: the others, and Picsou, go on. A manifest
 is read again after 10 minutes, a failure after 30 seconds.
+
+Taking a connector out of the declaration deletes nothing: its members' connections are kept,
+unused, and their accounts stay as they are. Declared again at the same address and under the
+same name, it finds them. `DELETE /api/admin/external-connectors/{id}/sessions` forgets them
+(`204`); it answers `409` for a connector that is still declared, whose connections are each
+member's to remove.
+
+### What is kept of a sign-in, and what is not
+
+- What a member types in the form goes to the connector in the body of one call and nowhere
+  else: it is neither stored nor logged, and nothing signs in again by itself. A connection
+  whose session ended waits for its member.
+- The session the connector opens is an opaque string of at most 256 KB, stored encrypted with
+  the key every session is, and sent back to that connector only.
+- A session remembers the connector it was opened with: the origin of its URL (scheme, host and
+  port, which hold no credential) and its name. When either is no longer the one declared, the
+  session is set aside (`isActive: false`, `SESSION_EXPIRED`) before anything reads it, and is
+  never sent to what took the connector's place, not even to sign out.
+- No log quotes an answer of a connector, and no answer of Picsou repeats one: an error is one
+  of the contract's codes, worded by Picsou. A connector that repeats a password in an error
+  reaches neither a log nor the app.
+- The id of a sign-in in progress (`processId`) is Picsou's own; the connector's never leaves
+  the backend. It is kept in memory for 15 minutes, for the member who started it alone: a
+  restart ends the sign-ins in progress.
 
 ### The API the app builds on
 
@@ -233,7 +263,7 @@ connector.
 
 ```json
 { "type": "about:blank", "title": "Unprocessable Entity", "status": 422, "code": "INVALID_OTP",
-  "detail": "My Club rejected the verification code" }
+  "detail": "The connector's provider rejected the verification code" }
 ```
 
 | Status | `code` | When |
@@ -243,7 +273,7 @@ connector.
 | 422 | `CONNECTOR_UNAVAILABLE` | the connector is not `READY` |
 | 422 | `INVALID_CREDENTIALS` | the provider refused the login: back to the form |
 | 422 | `INVALID_OTP` | wrong code: the same `processId` can try again |
-| 422 | `AUTH_ATTEMPT_EXPIRED` | the `processId` is unknown or too old: back to the form |
+| 422 | `AUTH_ATTEMPT_EXPIRED` | the `processId` is unknown or too old, or the connection was removed while the sign-in was on its way: back to the form |
 | 422 | `APP_VALIDATION_TIMEOUT`, `APP_VALIDATION_CANCELLED` | nobody approved in the app, or it was refused |
 | 422 | `MFA_TYPE_UNSUPPORTED` | the provider asked for a second factor the connector cannot drive |
 | 422 | `ACTION_REQUIRED` | something only the member can accept on the provider's site |
@@ -263,6 +293,11 @@ The codes of the last sync (`lastSyncError`) are the same ones, `CONNECTOR_UNAVA
 - `backend-rs/src/connectors/external/manifest.rs`: the manifest and its rules.
 - `backend-rs/src/connectors/external/registry.rs`: the declared connectors, the reading of a
   manifest, the administrator's list.
+- `backend-rs/src/connectors/external/connection.rs`: the member's routes, the sign-ins in
+  progress, what a session is bound to.
+- `backend-rs/src/connectors/external/shown.rs`: what the app is shown of a manifest.
+- `backend-rs/src/connectors/sidecar/client.rs`: `SidecarClient::external`, the shared sidecar
+  client with a connector's own URL and key, and logs that quote nothing.
 
 ## Technical choices
 
@@ -272,12 +307,24 @@ The codes of the last sync (`lastSyncError`) are the same ones, `CONNECTOR_UNAVA
 | The URL comes from the environment only | A URL typed in the app, sent by the API or given by a manifest would let a member or a connector make the backend call anything | A URL field in the app |
 | No logo | A manifest holds no URL Picsou or the browser would load, and an inline image is one more thing to bound and scan | An inline PNG (question 6 of #1264) |
 | A wrong connector is data, not an error | An outage of a third-party container must not take the instance down | Failing startup on an unreachable connector |
+| The origin and the name a session is bound to are stored in clear | The administrator reads what a kept session was opened with, and the app names a connector that is down | A digest of both, which says nothing to read |
+| A sign-in runs to its end once the connector is called | A member who closes the app while approving on their phone is signed in all the same, as the member they were when they asked | Dropping the call with its request, which loses a session the provider opened |
+| The app is shown a projection of the manifest, written field by field | A field added to the manifest later reaches a browser only once it is listed | Serializing the manifest as read |
 
 ## Gotchas / Pitfalls
 
 - Redirects are never followed: a connector behind one is `UNREACHABLE`.
 - A manifest over 64 KB is `MANIFEST_INVALID`.
 - Nothing of a manifest is shown before it is accepted, its name included.
+- `GET …/status` never calls the connector: a change of name is seen at the next read of the
+  manifest (the list, a sign-in), a change of URL at once.
+- The sign-in budgets are kept by address and connector, so one connector's refusals do not
+  lock a member out of another.
+- A value the form refuses is named by its field id (`fields.email`); a field the form does not
+  have is reported on `fields`, without its name, and a body of another shape is a bare `400`:
+  nothing a member typed is repeated.
+- The language sent to the connector (`locale`) is the first of `Accept-Language` when it is
+  `en`, `fr`, `de` or `es`, else `en`.
 
 ## Tests
 
@@ -288,6 +335,15 @@ The codes of the last sync (`lastSyncError`) are the same ones, `CONNECTOR_UNAVA
   outside the contract names its fields; the list is the administrator's.
 - `backend-rs/src/connectors/external/registry.rs`: the reference connector's manifest
   (`services/example-auth/manifest.json`) is inside the contract.
+- `backend-rs/tests/integration/connectors/external_connection.rs`: the list and its form; a
+  sign-in stores a session bound to its connector; a value the form refuses never reaches the
+  connector; a second factor is finished by the member who started it;
+  `no_secret_reaches_a_log_or_an_answer` (a connector that repeats the password, the code and
+  the session); `two_members_and_two_connectors_never_cross`; a deleted member leaves no
+  session; a connector no longer declared keeps its sessions for the administrator to remove; a
+  session is set aside once its connector is another;
+  `an_approval_that_comes_late_signs_in_the_member_who_asked`; removing a connection wins over
+  a sign-in on its way; sign-ins are limited by address and connector.
 - `services/example-auth/test_contract.py`: the reference connector keeps the contract from
   the sidecar's side ([the kit](./external-connector-kit.md)).
 

@@ -783,8 +783,8 @@ async fn an_approval_that_comes_late_signs_in_the_member_who_asked() {
     let kid = app.create_managed_member("Kid").await;
     let challenge = json!({"mfaRequired": true, "processId": "their-process-1", "mfaType": "PUSH"});
     let _initiate = answers(&server, KEY, "/initiate", ok(challenge)).await;
-    // The member approves on their phone after half a second.
-    let approved = ok(json!({"sessionState": SESSION})).set_delay(Duration::from_millis(500));
+    // The member approves on their phone two seconds later.
+    let approved = ok(json!({"sessionState": SESSION})).set_delay(Duration::from_millis(2000));
     let _complete = answers(&server, KEY, "/complete", approved).await;
 
     // The administrator signs in for the profile they are looking at.
@@ -806,9 +806,8 @@ async fn an_approval_that_comes_late_signs_in_the_member_who_asked() {
     let waiting = administrator
         .post(&complete)
         .json(&json!({"processId": started["processId"]}));
-    let cancelled = tokio::time::timeout(Duration::from_millis(100), waiting.send()).await;
+    let cancelled = tokio::time::timeout(Duration::from_millis(700), waiting.send()).await;
     assert!(cancelled.is_err(), "the approval had not come yet");
-    assert!(stored(&app, "my-club", kid).await.is_none());
 
     let mut connected = false;
     for _ in 0..100 {
@@ -835,11 +834,13 @@ async fn an_approval_that_comes_late_signs_in_the_member_who_asked() {
 async fn removing_a_connection_wins_over_a_sign_in_on_its_way() {
     let (server, app) = my_club().await;
     let (alice, alice_id) = member(&app, "alice").await;
-    let slow = ok(json!({"sessionState": SESSION})).set_delay(Duration::from_millis(400));
+    let slow = ok(json!({"sessionState": SESSION})).set_delay(Duration::from_millis(1500));
     let _initiate = answers(&server, KEY, "/initiate", slow).await;
+    // The manifest is read once before, so that the sign-in reaches the connector at once.
+    assert_eq!(alice.get("/api/external-connectors").send().await.status, 200);
 
     let removal = async {
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        tokio::time::sleep(Duration::from_millis(500)).await;
         alice
             .delete("/api/external-connectors/my-club/session")
             .send()

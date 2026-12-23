@@ -195,13 +195,13 @@ async fn stored(
     let mut tx = state.db.begin().await?;
     members::lock_or_throw(&mut tx, member_id).await?;
     let mut current = session::find_for_update(&mut tx, key, member_id).await?;
-    if let Some(session) = current
+    if let Some(stale) = current
         .as_mut()
-        .filter(|session| session.active && !bound(session, connector, name))
+        .filter(|stale| stale.active && !bound(stale, connector, name))
     {
         let now = state.clock.now();
-        session.expire(now)?;
-        session::save(&mut tx, session, now).await?;
+        stale.expire(now)?;
+        session::save(&mut tx, stale, now).await?;
         tracing::warn!(
             "The {} is not the one a session was opened with: set aside (member={member_id})",
             connector.owner().label()
@@ -297,11 +297,11 @@ async fn status(
 /// value, and names a field only by an id the form has.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct SignIn {
+struct FormBody {
     fields: HashMap<String, Value>,
 }
 
-impl Validate for SignIn {
+impl Validate for FormBody {
     fn validate(&self, _: &mut Errors) {}
 }
 
@@ -324,7 +324,7 @@ fn form_values(
     let mut values = Map::new();
     for field in form {
         let mut refuse = |message: String| errors.insert(format!("fields.{}", field.id), message);
-        let value = match sent.get(&field.id) {
+        let value: &str = match sent.get(&field.id) {
             None => "",
             Some(Value::String(value)) => value,
             Some(_) => {
@@ -379,7 +379,7 @@ async fn sign_in(
     ip: ClientIp,
     Path(id): Path<String>,
     headers: HeaderMap,
-    Json(body): Json<SignIn>,
+    Json(body): Json<FormBody>,
 ) -> AppResult<Response> {
     let connector = declared(&state, &id)?;
     let manifest = ready(&state, connector).await?;
