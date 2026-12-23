@@ -331,7 +331,9 @@ pub async fn admin_list(
         let mut entry = AdminConnector {
             id: connector.id.to_owned(),
             status: ConnectorStatus::Ready,
-            name: None,
+            // Until its manifest is read: the name its members' connections were opened with,
+            // which was accepted then. A manifest that is refused names nothing.
+            name: held.and_then(|(_, name, _)| name.clone()),
             version: None,
             contract_version: None,
             errors: None,
