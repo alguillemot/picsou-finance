@@ -40,6 +40,8 @@ interface AddAccountSourceListProps {
   onPickExternal?: (id: string) => void
 }
 
+const NO_EXTERNALS: ExternalConnector[] = []
+
 /**
  * The first step of "Add account": where the money is. Sources are grouped as on the
  * Connections page, so a connector sits under the same heading on both; the ways that are not a
@@ -53,8 +55,6 @@ interface AddAccountSourceListProps {
  * member has typed a name, a last row offers that search with it, so a bank missing from the
  * list is one tap away instead of a dead end.
  */
-const NO_EXTERNALS: ExternalConnector[] = []
-
 export function AddAccountSourceList({
   query, onPick, onSearchBanks, externals = NO_EXTERNALS, onPickExternal,
 }: AddAccountSourceListProps) {

@@ -69,7 +69,10 @@ import {
   useSyncLouve,
 } from '@/features/sync/hooks'
 import { useAccounts } from '@/features/accounts/hooks'
-import { connectorName, externalConnectorPath, externalErrorKey, type ExternalConnector } from '@/features/sync/external-connectors'
+import {
+  connectorName, externalConnectorPath, externalErrorKey, refusalSentence, type ExternalConnector,
+} from '@/features/sync/external-connectors'
+import { useAuthStore } from '@/stores/auth-store'
 import { useExternalSyncRows, type ExternalSyncRow } from '@/features/sync/external-hooks'
 import { ExternalConnectorDisc } from './ExternalConnectorDisc'
 import { formatDateTime, formatSince, isHttpUrl } from '@/lib/utils'
@@ -339,6 +342,7 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
   const { data: wiseStatus } = useWiseStatus()
   const { data: louveStatus } = useLouveStatus()
   const { data: accounts } = useAccounts()
+  const isAdmin = useAuthStore((s) => s.user?.role === 'ADMIN')
 
   // Show TR in modal if: there are active TR accounts, the session is active, or the session
   // is deactivated but a sync once ran on it. This keeps TR visible even when accounts were
@@ -638,6 +642,11 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
     })
     const formatGeneric = (err: unknown) => formatApiError(err, t, 'common.errors.serverError')
 
+    if (connection.external && connection.syncSidecar) {
+      // Said as its own page says it: its name, the wait a rate limit asks for, whom to ask.
+      connection.syncSidecar(undefined, rowCallbacks(err => refusalSentence(t, err, connection.name, isAdmin)))
+      return
+    }
     if (connection.syncSidecar) {
       connection.syncSidecar(undefined, {
         onSettled: clearSyncing,
@@ -749,6 +758,7 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
     startRevolutMutation,
     syncLouveMutation,
     clearRowErrorById,
+    isAdmin,
     queryClient,
     t,
   ])

@@ -467,7 +467,8 @@ describe('ExternalConnectorPanel', () => {
 
     it('lets go of the call on Cancel, without promising the request is gone from the phone', async () => {
       const { approval, signal } = approvalPending()
-      render(<Harness connector={CLUB} />)
+      const onConnected = vi.fn()
+      render(<Harness connector={CLUB} onConnected={onConnected} />)
       await fillLogin()
       submit()
       await findWaiting()
@@ -486,11 +487,20 @@ describe('ExternalConnectorPanel', () => {
       await act(() => client.invalidateQueries({ queryKey: syncKeys.externalStatus('demo-club') }))
       expect(await screen.findByText('sync.external.active')).toBeInTheDocument()
       expect(screen.queryByText('sync.external.abandoned')).not.toBeInTheDocument()
+      // It is this sign-in's connection: a dialog waiting on it moves on.
+      expect(onConnected).toHaveBeenCalledTimes(1)
+
+      // And when that connection lapses one day, the note about the phone is not back.
+      status = { ...ACTIVE, isActive: false }
+      await act(() => client.invalidateQueries({ queryKey: syncKeys.externalStatus('demo-club') }))
+      expect(await screen.findByText('sync.external.needsReconnect')).toBeInTheDocument()
+      expect(screen.queryByText('sync.external.abandoned')).not.toBeInTheDocument()
     })
 
     it('reads the status when the call gets no answer: the approval may still go through', async () => {
       const { approval } = approvalPending()
-      render(<Harness connector={CLUB} />)
+      const onConnected = vi.fn()
+      render(<Harness connector={CLUB} onConnected={onConnected} />)
       await fillLogin()
       submit()
       await findWaiting()
@@ -506,6 +516,24 @@ describe('ExternalConnectorPanel', () => {
       await act(() => vi.advanceTimersByTimeAsync(10))
       expect(screen.getByText('sync.external.active')).toBeInTheDocument()
       expect(queryWaiting()).not.toBeInTheDocument()
+      expect(onConnected).toHaveBeenCalledTimes(1)
+    })
+
+    it('lets go of a call still open once the status says the connection is there', async () => {
+      const { signal } = approvalPending()
+      const onConnected = vi.fn()
+      render(<Harness connector={CLUB} onConnected={onConnected} />)
+      await fillLogin()
+      submit()
+      await findWaiting()
+      expect(signal()?.aborted).toBe(false)
+
+      // Approved on the phone: a read of the status says so before the held call answers.
+      status = ACTIVE
+      await act(() => client.invalidateQueries({ queryKey: syncKeys.externalStatus('demo-club') }))
+      expect(await screen.findByText('sync.external.active')).toBeInTheDocument()
+      expect(signal()?.aborted).toBe(true)
+      expect(onConnected).toHaveBeenCalledTimes(1)
     })
 
     it('gives the attempt up once the connector\'s own limit has passed since the call left', async () => {
@@ -594,6 +622,27 @@ describe('ExternalConnectorPanel', () => {
       apiPost.mockRejectedValueOnce(refusal('', 429, { 'retry-after': '240' }))
       fireEvent.click(screen.getByRole('button', { name: 'sync.external.sync' }))
       await waitFor(() => expect(banners()[0]).toHaveTextContent('sync.external.errors.rateLimitedRetryAfter|Demo Club'))
+    })
+
+    it('has the list read again when the status knows of a connection the list does not', async () => {
+      client.setQueryData(syncKeys.externalConnectors(), [CLUB])
+      status = NO_SESSION
+      render(<Harness connector={CLUB} />)
+      await screen.findByLabelText('Password')
+      expect(client.getQueryState(syncKeys.externalConnectors())?.isInvalidated).toBe(false)
+
+      // Opened from another tab: "Sync all" and the catalog read the list, not this status.
+      status = ACTIVE
+      await act(() => client.invalidateQueries({ queryKey: syncKeys.externalStatus('demo-club') }))
+      await screen.findByText('sync.external.active')
+      expect(client.getQueryState(syncKeys.externalConnectors())?.isInvalidated).toBe(true)
+    })
+
+    it('reads a success that gives its time without that of its completion', async () => {
+      status = { connected: true, isActive: true, syncStatus: 'SUCCESS', lastSuccessfulSyncAt: '2026-01-10T08:00:00Z' }
+      render(<Harness connector={{ ...CLUB, session: status }} />)
+      expect((await screen.findByText(/sync\.all\.lastSuccess/)).querySelector('time'))
+        .toHaveAttribute('datetime', '2026-01-10T08:00:00Z')
     })
 
     it('says that it syncs only when asked, for a connector the scheduled sync leaves out', async () => {

@@ -342,11 +342,14 @@ The app holds no code, type or locale key for one connector: it draws what the l
   may still be active on the phone and that approving it connects all the same: the sign-in ends
   on the server, and the status then shows the connection.
 - **"Add account"** lists a `READY` connector in its category, with the same badge and disc, and
-  opens the panel as its "connect" step; an unavailable one adds nothing and is left out.
+  opens the panel as its "connect" step; an unavailable one adds nothing and is left out. A
+  connector that stops being usable while its step is open keeps its panel, and the sign-in
+  under way with it.
 - **"Sync all"** has one row per connector the member is connected to, built from the list, not
   written per connector. "Sync all" itself syncs those that are `READY`, `connected` and
   `isActive`. A connection to reconnect and an unavailable connector open their page instead. A
-  failure is said in the connector's own sentence, with its name.
+  failure is said in the connector's own sentence, with its name, and a refused sync has the
+  row read its status again. The account views are refreshed when a sync of a row completes.
 - **A second factor that gets no answer** (a phone that slept, a proxy that closed the call) is
   not a failure, typed code or approval alike: the panel reads the status every 3 s until it is
   `connected` and `isActive`, or until `completeSeconds` have passed since the request left,

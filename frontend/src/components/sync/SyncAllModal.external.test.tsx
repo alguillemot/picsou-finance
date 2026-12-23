@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import type { ExternalConnector, ExternalSession } from '@/features/sync/external-connectors'
@@ -37,8 +37,10 @@ const NEVER_USED = connector('unused', 'Unused Club', { connected: false, isActi
 let listed: ExternalConnector[]
 let statuses: Record<string, ExternalSession>
 
+let client: QueryClient
+
 function renderModal(onOpenChange: (open: boolean) => void = () => {}) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+  client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
   return render(
     <QueryClientProvider client={client}>
       <TooltipProvider><SyncAllModal open onOpenChange={onOpenChange} /></TooltipProvider>
@@ -122,5 +124,37 @@ describe('SyncAllModal with external connectors', () => {
     fireEvent.click(within(club).getByRole('button', { name: 'sync.all.syncOne|Demo Club' }))
     await waitFor(() => expect(club).toHaveTextContent('sync.external.errors.rateLimited|Demo Club'))
     expect(await row('Second Club')).not.toHaveTextContent('sync.external.errors')
+  })
+
+  it('says how long a refused sync asks to wait, and reads again what the refusal changed', async () => {
+    apiPost.mockRejectedValueOnce(Object.assign(new Error('429'), { response: { status: 429, data: {}, headers: { 'retry-after': '300' } } }))
+    renderModal()
+    const club = await row('Demo Club')
+    fireEvent.click(within(club).getByRole('button', { name: 'sync.all.syncOne|Demo Club' }))
+    await waitFor(() => expect(club).toHaveTextContent('sync.external.errors.rateLimitedRetryAfter|Demo Club'))
+
+    // The session ended since the row was drawn: the refusal says so, and the row follows.
+    statuses['second-club'] = { connected: true, isActive: false, syncStatus: 'FAILED', lastSyncError: 'SESSION_EXPIRED' }
+    apiPost.mockRejectedValueOnce(Object.assign(new Error('422'), { response: { status: 422, data: { code: 'SESSION_EXPIRED' } } }))
+    const second = await row('Second Club')
+    fireEvent.click(within(second).getByRole('button', { name: 'sync.all.syncOne|Second Club' }))
+    await waitFor(() => expect(second).toHaveTextContent('sync.external.errors.sessionExpired|Second Club'))
+    await waitFor(() => expect(second).toHaveTextContent('sync.external.needsReconnect'))
+    expect(within(second).getByRole('button', { name: 'sync.all.reconnect' })).toBeInTheDocument()
+  })
+
+  it('refreshes the accounts when a sync of one completes, not for a sync that ended before', async () => {
+    const accountReads = () => apiGet.mock.calls.filter(([url]) => url === '/accounts').length
+    statuses['demo-club'] = { ...ACTIVE, syncStatus: 'RUNNING' }
+    renderModal()
+    await row('Second Club')
+    await waitFor(() => expect(apiGet).toHaveBeenCalledWith('/external-connectors/second-club/status', expect.anything()))
+    await act(() => client.invalidateQueries({ queryKey: ['sync', 'external-status'] }))
+    // Second Club's success is from before the dialog opened: nothing to read again.
+    const before = accountReads()
+
+    statuses['demo-club'] = { ...ACTIVE, lastSyncCompletedAt: '2026-01-10T12:00:00Z', lastSuccessfulSyncAt: '2026-01-10T12:00:00Z' }
+    await act(() => client.invalidateQueries({ queryKey: ['sync', 'external-status'] }))
+    await waitFor(() => expect(accountReads()).toBe(before + 1))
   })
 })

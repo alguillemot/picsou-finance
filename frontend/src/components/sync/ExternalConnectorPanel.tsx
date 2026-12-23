@@ -7,7 +7,7 @@ import { DeviceMobile, ShieldCheck } from '@phosphor-icons/react'
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
 import {
   codeBounds, completeWindowMs, connectorName, externalErrorCode, externalErrorKey, isAdministratorFault,
-  localized, loginPayload, LOST_APPROVAL_POLL_MS, needsReconnect, refusedFields, retryAfterMinutes,
+  lastSuccessAt, localized, loginPayload, LOST_APPROVAL_POLL_MS, needsReconnect, refusalSentence, refusedFields,
   secondFactorOf, syncsOnDemandOnly, type ExternalAuthResult, type ExternalConnector, type ExternalSecondFactor,
 } from '@/features/sync/external-connectors'
 import {
@@ -62,6 +62,7 @@ function Panel({ connector, onConnected }: ExternalConnectorPanelProps) {
 
   const { session, unread, refetch } = useExternalSession(connector)
   const login = useExternalLogin(connector)
+  const { cancel: cancelLogin, sentAt } = login
   const sync = useExternalSync(connector.id)
   const disconnect = useExternalDisconnect(connector.id)
   const { error, errorCode, setError } = useConnectorError()
@@ -76,7 +77,6 @@ function Panel({ connector, onConnected }: ExternalConnectorPanelProps) {
   // A sign-in of this panel, from its form to the first sync it brings: `before` is the last sync
   // known when it started, so that only a newer one is reported.
   const signIn = useRef<{ before: string | null; done: boolean } | null>(null)
-  const completeSentAt = useRef(0)
   const whenConnected = useRef(onConnected)
   useEffect(() => {
     whenConnected.current = onConnected
@@ -99,6 +99,7 @@ function Panel({ connector, onConnected }: ExternalConnectorPanelProps) {
       setLost(false)
       setValues({})
       setRefused([])
+      setAbandoned(false)
       setError(null)
     }
   }
@@ -111,13 +112,8 @@ function Panel({ connector, onConnected }: ExternalConnectorPanelProps) {
     return `${sentence} ${t('sync.external.askAdmin')}`
   }
   const fail = (failure: string) => setError(say(failure), failure)
-  /** A refused request: its code, and for a rate limit how long the API says to wait. */
-  const refuse = (failure: unknown) => {
-    const failureCode = externalErrorCode(failure)
-    const minutes = failureCode === 'RATE_LIMITED' ? retryAfterMinutes(failure) : undefined
-    if (minutes === undefined) fail(failureCode)
-    else setError(t('sync.external.errors.rateLimitedRetryAfter', { name, minutes }), failureCode)
-  }
+  const refuse = (failure: unknown) =>
+    setError(refusalSentence(t, failure, name, isAdmin), externalErrorCode(failure))
 
   const dropSecrets = () =>
     setValues((current) => {
@@ -177,7 +173,7 @@ function Panel({ connector, onConnected }: ExternalConnectorPanelProps) {
     setError(null)
     setRefused([])
     setAbandoned(false)
-    signIn.current = { before: session.lastSyncCompletedAt ?? null, done: false }
+    signIn.current = { before: lastSuccessAt(session) ?? null, done: false }
     login.initiate(loginPayload(fields, values), {
       onSuccess: afterSignIn,
       onError: (failure) => {
@@ -192,17 +188,14 @@ function Panel({ connector, onConnected }: ExternalConnectorPanelProps) {
 
   const abandon = () => {
     login.cancel()
-    // An approval already asked for cannot be taken back from here.
-    setAbandoned(pending?.factor.type === 'app')
     setError(null)
-    giveUp()
+    // An approval already asked for cannot be taken back from here: approved all the same, it
+    // connects, and that connection is still this sign-in's to report.
+    if (pending?.factor.type === 'app') {
+      setAbandoned(true)
+      leaveSecondFactor()
+    } else giveUp()
   }
-
-  // When the second factor left: a lost one is waited for from then, not from its loss.
-  const completing = login.pending === 'complete'
-  useEffect(() => {
-    if (completing) completeSentAt.current = Date.now()
-  }, [completing])
 
   // The sign-in is finished on the server whether or not this page still listens: the status is
   // read until it says so, or until the connector's own limit since the request left.
@@ -210,7 +203,8 @@ function Panel({ connector, onConnected }: ExternalConnectorPanelProps) {
     if (!lost) return
     let over = false
     const timer = setInterval(() => {
-      const late = Date.now() - completeSentAt.current >= completeWindowMs(connector)
+      // Counted from when the second factor left, not from its loss.
+      const late = Date.now() - sentAt() >= completeWindowMs(connector)
       // A read still on its way is kept: on a slow line, cancelling it at each turn reads nothing.
       void refetch({ cancelRefetch: false }).then(({ data }) => {
         // Connected: the panel follows the status. Too late, after this last read: it is over.
@@ -229,27 +223,26 @@ function Panel({ connector, onConnected }: ExternalConnectorPanelProps) {
       over = true
       clearInterval(timer)
     }
-  }, [connector, lost, name, pending, refetch, setError, t])
+  }, [connector, lost, name, pending, refetch, sentAt, setError, t])
 
   // Connected while a sign-in of this panel was under way, whichever read said so first: a
   // request still open has nothing left to bring.
-  const { cancel: cancelLogin } = login
   useEffect(() => {
     if (!connected) return
     cancelLogin()
     if (signIn.current) signIn.current.done = true
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- cancelLogin is a fresh closure every render; only the change of `connected` matters
-  }, [connected])
+  }, [cancelLogin, connected])
 
+  const lastSuccess = lastSuccessAt(session)
   // Reported once, when the first sync that sign-in brought has succeeded: a sync that ended
   // before it (a reconnection) is not that one.
   useEffect(() => {
     const own = signIn.current
     if (!own?.done || session.syncStatus !== 'SUCCESS') return
-    if ((session.lastSyncCompletedAt ?? null) === own.before) return
+    if ((lastSuccess ?? null) === own.before) return
     signIn.current = null
     whenConnected.current?.()
-  }, [connected, session.syncStatus, session.lastSyncCompletedAt])
+  }, [connected, session.syncStatus, lastSuccess])
 
   const syncFailure = session.syncStatus === 'FAILED' && !expired ? session.lastSyncError ?? 'UNKNOWN' : null
   const shownError = error ?? (syncFailure ? say(syncFailure) : unread ? t('sync.failure.statusUnavailable') : null)
@@ -280,11 +273,11 @@ function Panel({ connector, onConnected }: ExternalConnectorPanelProps) {
         {connected && syncing && (
           <ConnectorNote>{t(session.syncStatus === 'QUEUED' ? 'sync.external.queued' : 'sync.external.syncing')}</ConnectorNote>
         )}
-        {connected && !syncing && session.lastSuccessfulSyncAt && (
+        {connected && !syncing && lastSuccess && (
           <ConnectorNote>
             {t('sync.all.lastSuccess')}{' '}
-            <time dateTime={session.lastSuccessfulSyncAt} title={formatDateTime(session.lastSuccessfulSyncAt)}>
-              {formatSince(session.lastSuccessfulSyncAt, t)}
+            <time dateTime={lastSuccess} title={formatDateTime(lastSuccess)}>
+              {formatSince(lastSuccess, t)}
             </time>
           </ConnectorNote>
         )}
