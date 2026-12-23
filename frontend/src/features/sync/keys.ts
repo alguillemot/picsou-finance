@@ -31,6 +31,8 @@ export const syncKeys = {
   exchanges: () => [...syncKeys.all, 'exchanges'] as const,
   wallets: () => [...syncKeys.all, 'wallets'] as const,
   finary: () => [...syncKeys.all, 'finary'] as const,
+  externalConnectors: () => [...syncKeys.all, 'external-connectors'] as const,
+  externalStatus: (id: string) => [...syncKeys.all, 'external-status', id] as const,
 }
 
 /** Views fed by the accounts and transactions a sync imports. */

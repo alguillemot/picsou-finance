@@ -78,6 +78,7 @@ import type {
   SimplefinConnectionStatus,
   WiseConnectionStatus,
 } from '@/types/api'
+import type { ExternalAuthResult, ExternalConnector, ExternalSession } from './external-connectors'
 
 // --- Bank Sync (Enable Banking) ---
 
@@ -860,4 +861,27 @@ export const finaryApi = {
     api
       .post<FinaryAutoSyncResponse>('/finary/api-sync/auto')
       .then(r => r.data),
+}
+
+// --- Connectors that live outside the repository (docs/features/external-connectors.md) ---
+
+const external = (id: string) => `/external-connectors/${encodeURIComponent(id)}`
+
+export const externalConnectorsApi = {
+  list: () =>
+    api.get<ExternalConnector[]>('/external-connectors', { skipGlobalErrorRedirect: true }).then(r => r.data),
+
+  getStatus: (id: string) =>
+    api.get<ExternalSession>(`${external(id)}/status`, { skipGlobalErrorRedirect: true }).then(r => r.data),
+
+  initiateAuth: (id: string, fields: Record<string, string>, signal?: AbortSignal) =>
+    api.post<ExternalAuthResult>(`${external(id)}/auth`, { fields }, { signal }).then(r => r.data),
+
+  /** Without a `code` the call stays open until the member approves in the provider's app. */
+  completeAuth: (id: string, attempt: { processId: string; code?: string }, wait: { signal?: AbortSignal; timeout: number }) =>
+    api.post<ExternalSession>(`${external(id)}/auth/complete`, attempt, wait).then(r => r.data),
+
+  sync: (id: string) => api.post<ExternalSession>(`${external(id)}/sync`).then(r => r.data),
+
+  clearSession: (id: string) => api.delete(`${external(id)}/session`),
 }

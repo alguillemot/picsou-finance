@@ -1,6 +1,6 @@
 # Feature: Connectors that live outside the repository
 
-> Last updated: 2026-12-22
+> Last updated: 2026-12-23
 
 ## Context
 
@@ -257,8 +257,67 @@ connector.
 The codes of the last sync (`lastSyncError`) are the same ones, `CONNECTOR_UNAVAILABLE` and
 `SIDECAR_UNAUTHORIZED` excepted.
 
+### The screen
+
+The app holds no code, type or locale key for one connector: it draws what the list above says.
+
+- **Where.** On the Connections page a `READY` connector is a row of the category its manifest
+  names, after the built-in ones, with an "External" badge: it is the operator's, not one the
+  project maintains. Its page is `/sync?external=<id>`, not `?tab=`, since an id is the
+  operator's to choose and `banks` would open a built-in page. An `UNAVAILABLE` connector is
+  listed only while the member has a connection to it, in a last group of its own (it gives no
+  category), under the name its connection kept, else its id. With no connector declared, or a
+  list that cannot be read, nothing changes on the page.
+- **No logo.** A row shows a disc of the manifest's `color`, checked again as `#rrggbb` before it
+  reaches a `style`; without one, the neutral disc of the other rows with a plug.
+- **The panel** (`ExternalConnectorPanel`) is built from the bricks of the built-in panels
+  (`ConnectorControls`, `ConnectorErrorCard`, `ConfirmDialog`). One control per field, by its
+  `type`; a `select` is the app's own list, never the browser's. A text of the manifest is put on
+  the page as a text node, in the member's language, else in English.
+
+| State | When | What it offers |
+|---|---|---|
+| Unavailable | `status: UNAVAILABLE` | removing the connection, if there is one; nothing else |
+| Form | no connection | the manifest's notice and fields, "Connect" |
+| To reconnect | `connected` and not `isActive` | the same form, empty, "Reconnect"; removing the connection. No call is made until the member sends the form |
+| Code | `mfaType` names a `code` factor | one field of the factor's length, "Confirm code", "Cancel" |
+| Approval | `mfaType` names an `app` factor | a waiting card; `auth/complete` is held open without a `code`; "Cancel" |
+| Connected | `isActive` | the last successful sync, or the sync queued or running; "Sync", "Disconnect" |
+| Sync failed | `syncStatus: FAILED` | the sentence of its code with the connector's name, and the code itself under "Technical code" |
+
+- **Errors.** A code of the API is one sentence of `sync.external.errors`, with the name. A code
+  the app does not know gets the sentence that names no cause: neither the code nor `detail` is
+  shown. A 422 with an `errors` map marks the fields it names with the app's own words. A 429
+  says the minutes of `Retry-After` when there are some. A fault of the deployment
+  (`CONNECTOR_UNAVAILABLE`, `SIDECAR_UNAUTHORIZED`) tells a member to ask the administrator, and
+  an administrator what to check. The "report a problem" button of the built-in connectors is
+  never offered: the report would reach the project, which does not maintain the connector.
+- **What is typed.** A password is never prefilled, has no eye, and is emptied by every answer,
+  as is a code. Neither goes through TanStack Query: a mutation keeps its variables in a cache,
+  so `useExternalLogin` sends them in a plain call and keeps nothing. No field asks the browser
+  to fill it in (`autocomplete="off"`, `new-password` for a password): what the browser holds for
+  this address is Picsou's own login, and the form's values leave for a third party.
+- **A profile switch** remounts the page (`AppLayout` keys it by the profile shown), which drops
+  the form and the step in progress; the request still open is aborted, and an answer to a
+  sign-in sent for the profile shown before is dropped.
+- **Cancel** during an approval aborts the call from the browser only. The panel says the request
+  may still be active on the phone: nothing tells the provider to withdraw it.
+- **A lost approval** (a phone that slept, a proxy that closed the call) is not a failure: the
+  panel reads the status every 3 s until it is `connected` and `isActive`, or until
+  `completeSeconds` have passed since the request left.
+- **`unattendedSync` not true**: the panel of a connection says it syncs only when asked.
+- **Demo mode** declares no connector.
+
 ### Key files
 
+- `frontend/src/features/sync/external-connectors.ts`: the types of the API above and every
+  reading of it the screen relies on (which connectors are listed, when to reconnect, the code
+  of an error, the bounds of a code). A change of the API is a change in this file.
+- `frontend/src/features/sync/external-hooks.ts`: the list, the status and its polling, the
+  sign-in outside the query cache, sync and disconnect.
+- `frontend/src/components/sync/ExternalConnectorPanel.tsx`, `ExternalLoginForm.tsx`,
+  `ExternalConnectorDisc.tsx`: the panel, the form a manifest describes, the disc of a row.
+- `frontend/src/pages/sync/SyncPage.tsx`: the rows and the page of an external connector.
 - `backend-rs/src/config.rs`: `external_connectors`, the declaration and its keys.
 - `backend-rs/src/connectors/external/manifest.rs`: the manifest and its rules.
 - `backend-rs/src/connectors/external/registry.rs`: the declared connectors, the reading of a
@@ -271,6 +330,8 @@ The codes of the last sync (`lastSyncError`) are the same ones, `CONNECTOR_UNAVA
 | A key per connector | A third-party container must learn neither the key that protects the sidecars holding bank logins, nor another third party's | One key for all, or `APP_SIDECAR_API_KEY` |
 | The URL comes from the environment only | A URL typed in the app, sent by the API or given by a manifest would let a member or a connector make the backend call anything | A URL field in the app |
 | No logo | A manifest holds no URL Picsou or the browser would load, and an inline image is one more thing to bound and scan | An inline PNG (question 6 of #1264) |
+| A panel of its own, from the shared bricks | `SidecarSessionPanel` takes a provider of a closed table, a locale prefix per connector and two fixed fields; making it take a manifest would have rewritten the panel a dozen built-in connectors depend on | A descriptor prop on `SidecarSessionPanel` (section 6 of #1264) |
+| The sign-in is not a TanStack mutation | A mutation's variables stay in its cache after the call, and these are a password and a code | `useMutation`, as the built-in panels |
 | A wrong connector is data, not an error | An outage of a third-party container must not take the instance down | Failing startup on an unreachable connector |
 
 ## Gotchas / Pitfalls
@@ -278,6 +339,10 @@ The codes of the last sync (`lastSyncError`) are the same ones, `CONNECTOR_UNAVA
 - Redirects are never followed: a connector behind one is `UNREACHABLE`.
 - A manifest over 64 KB is `MANIFEST_INVALID`.
 - Nothing of a manifest is shown before it is accepted, its name included.
+- `ConnectorField` fills in from the browser by default (`username`, `current-password`): a form
+  for a third party passes `autoComplete` to turn that off.
+- The codes the screen knows are a closed list in `external-connectors.ts`. A code added to the
+  API shows the sentence without a cause until it has a line there and in the four locales.
 
 ## Tests
 
@@ -288,6 +353,15 @@ The codes of the last sync (`lastSyncError`) are the same ones, `CONNECTOR_UNAVA
   outside the contract names its fields; the list is the administrator's.
 - `backend-rs/src/connectors/external/registry.rs`: the reference connector's manifest
   (`services/example-auth/manifest.json`) is inside the contract.
+- `frontend/src/features/sync/external-connectors.test.ts`: the language of a text, the colour,
+  which connectors are listed, every documented code has its sentence with `{{name}}` in the
+  four locales, an unknown code never becomes a key.
+- `frontend/src/components/sync/ExternalConnectorPanel.test.tsx`: the form by field type, each
+  step of a sign-in, a wrong code keeps its attempt, an approval cancelled or lost, a connection
+  that failed, expired or whose connector is unavailable, the password and the code out of
+  every cache, a profile switch in the middle of a sign-in.
+- `frontend/src/pages/sync/SyncPage.external.test.tsx`: rows by category with their badge, the
+  search, an id that is also a built-in page, an unknown id.
 
 ## Links
 

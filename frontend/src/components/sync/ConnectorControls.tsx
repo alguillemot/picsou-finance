@@ -43,12 +43,17 @@ interface ConnectorFieldProps {
   revealed?: boolean
   /** A message the caller's own check gives, under the field; the browser's checks give theirs. */
   error?: string
+  /**
+   * Instead of the kind's own. A form whose values go to a third party asks for no autofill: the
+   * browser would offer the password it holds for this address, which is Picsou's.
+   */
+  autoComplete?: string
 }
 
 /** Numeric identifiers, PINs and OTPs are strings. A leading zero is significant. */
 export function ConnectorField({
   id, label, kind, icon, format, minLength, maxLength, value, onChange, required = true, disabled, hint,
-  placeholder, autoFocus, revealed = false, error,
+  placeholder, autoFocus, revealed = false, error, autoComplete: ownAutoComplete,
 }: ConnectorFieldProps) {
   const { t } = useTranslation()
   const digits = kind === 'otp' || format === 'digits'
@@ -96,7 +101,7 @@ export function ConnectorField({
       startIcon={FieldIcon ? <Icon icon={FieldIcon} /> : undefined}
       placeholder={placeholder}
       hasAutoFocus={autoFocus}
-      autoComplete={autoComplete}
+      autoComplete={ownAutoComplete ?? autoComplete}
       inputMode={digits ? 'numeric' : kind === 'phone' ? 'tel' : kind === 'email' ? 'email' : 'text'}
       autoCapitalize={format === 'alphanumeric' ? 'characters' : 'none'}
       hasSpellCheck={false}

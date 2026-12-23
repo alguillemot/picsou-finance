@@ -123,7 +123,7 @@ export function useDeleteBankConnection() {
  * Invalidates dependent views only when a polled sync transitions into `SUCCESS` or advances to a
  * newer `lastSyncCompletedAt` after mount — never on initial mount for an already-completed sync.
  */
-function useRefreshOnSyncCompletion(
+export function useRefreshOnSyncCompletion(
   scopeKey: string,
   hasData: boolean,
   syncStatus: string | undefined,
