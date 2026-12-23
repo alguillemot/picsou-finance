@@ -133,7 +133,8 @@
 | Transaction hook for automations | 2026-12-03 | [transaction-hook.md](./features/transaction-hook.md) |
 | The snapshot contract (version 1) | 2026-12-22 | [snapshot-contract.md](./features/snapshot-contract.md) |
 | Snapshot hook for a source without a connector | 2026-12-22 | [snapshot-hook.md](./features/snapshot-hook.md) |
-| Connectors that live outside the repository | 2026-12-22 | [external-connectors.md](./features/external-connectors.md) |
+| Connectors that live outside the repository | 2026-12-23 | [external-connectors.md](./features/external-connectors.md) |
+| Writing an external connector (the sidecar kit) | 2026-12-23 | [external-connector-kit.md](./features/external-connector-kit.md) |
 | Budget + OAuth2 tools in MCP | 2026-07-06 | [mcp-budget-oauth2.md](./features/mcp-budget-oauth2.md) |
 | Remote-MCP OAuth (claude.ai connector) | 2026-11-30 | [mcp-oauth-remote.md](./features/mcp-oauth-remote.md) |
 | Internationalization (FR/EN/DE/ES) | 2026-12-16 | [i18n.md](./features/i18n.md) |
