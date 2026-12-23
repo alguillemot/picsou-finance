@@ -10,8 +10,8 @@ Picsou and declares by configuration: nothing of it is built into Picsou, and no
 runs in the backend or in the browser. It describes itself with a manifest and answers with the
 [snapshot contract](./snapshot-contract.md).
 
-This note covers what exists so far: declaring connectors, and what the administrator is told
-about each. Signing in and syncing come next.
+Declaring connectors and the administrator's list exist; the API the app builds on is written
+below as it will be, ahead of its code, so that the screen can be built against it.
 
 ## How it works
 
@@ -77,6 +77,138 @@ There is no logo: an account of an external connector shows its colour.
 
 A connector that is not `READY` is unusable on its own: the others, and Picsou, go on. A manifest
 is read again after 10 minutes, a failure after 30 seconds.
+
+### The API the app builds on
+
+All under `/api/external-connectors`, with the session cookie, for the signed-in member. An id
+that is not declared is a 404. Fields that are `null` are left out, as everywhere.
+
+**`GET /api/external-connectors`**: the declared connectors, each with what the app needs to
+show it, and the member's own connection.
+
+```json
+[
+  {
+    "id": "my-club",
+    "status": "READY",
+    "name": "My Club",
+    "description": { "en": "Positions held through My Club.", "fr": "Participations via My Club." },
+    "category": "investing",
+    "keywords": ["club", "private equity"],
+    "color": "#0f766e",
+    "login": {
+      "notice": { "en": "Use the e-mail and password of your My Club account." },
+      "fields": [
+        { "id": "email", "type": "email", "label": { "en": "E-mail" }, "required": true, "maxLength": 254 },
+        { "id": "password", "type": "password", "label": { "en": "Password", "fr": "Mot de passe" }, "required": true }
+      ],
+      "secondFactors": [
+        { "id": "OTP", "type": "code", "label": { "en": "Code received by e-mail" }, "length": 6, "numeric": true }
+      ]
+    },
+    "capabilities": { "transactions": true, "logout": true, "unattendedSync": true },
+    "session": { "isActive": true, "syncStatus": "SUCCESS", "lastSuccessfulSyncAt": "2026-12-22T08:05:12Z" }
+  },
+  { "id": "other", "status": "UNAVAILABLE", "session": { "isActive": false, "syncStatus": "IDLE" } }
+]
+```
+
+- `status` is `READY` or `UNAVAILABLE`. A member is not told why a connector is unavailable (the
+  administrator's list says); only `id`, `status` and `session` are present then, and the app
+  offers nothing but removing the connection.
+- A text is an object by language (`en` always, `fr`, `de`, `es` when the connector gives them):
+  the app picks the member's language, else `en`, and renders it as plain text.
+- `login.fields[].type` is `text`, `email`, `password`, `tel`, `numeric` or `select` (then with
+  `options: [{ "value": "…", "label": {…} }]`). `required`, `minLength`, `maxLength` and `hint`
+  are optional. A `password` field is never prefilled nor echoed.
+- `login.secondFactors[].type` is `code` (a field of `length` characters, digits only when
+  `numeric`) or `app` (nothing to type: the member approves on their phone).
+- `session` is the object of `GET …/status` below; a member who never connected has
+  `{"isActive": false, "syncStatus": "IDLE"}`.
+
+**`POST /api/external-connectors/{id}/auth`**: signs in with the values of the form.
+
+```json
+{ "fields": { "email": "ada@example.org", "password": "…" } }
+```
+
+answers `200` with either
+
+```json
+{ "mfaRequired": false }
+```
+
+(the connection is stored and its first sync queued: read the status), or
+
+```json
+{ "mfaRequired": true, "processId": "b7c0…", "mfaType": "OTP" }
+```
+
+where `mfaType` is the `id` of one of `login.secondFactors`: the app shows that step.
+
+**`POST /api/external-connectors/{id}/auth/complete`**: finishes a sign-in that asked for a
+second factor.
+
+```json
+{ "processId": "b7c0…", "code": "123456" }
+```
+
+`code` is left out for an `app` factor: the call then stays open until the member approves, up
+to the connector's own limit (5 minutes at most). It answers `200` with the status below.
+
+**`GET /api/external-connectors/{id}/status`**
+
+```json
+{
+  "isActive": true,
+  "syncStatus": "FAILED",
+  "lastSyncStartedAt": "2026-12-22T08:05:00Z",
+  "lastSyncCompletedAt": "2026-12-22T08:05:09Z",
+  "lastSuccessfulSyncAt": "2026-12-21T08:05:12Z",
+  "lastSyncError": "UPSTREAM_UNAVAILABLE"
+}
+```
+
+`syncStatus` is `IDLE`, `QUEUED`, `RUNNING`, `SUCCESS` or `FAILED`; `lastSyncError` is present
+only with `FAILED`, and is one of the codes below. `isActive: false` with a `lastSyncError` of
+`SESSION_EXPIRED` or `INVALID_SESSION_STATE` means "connect again": nothing signs in by itself,
+since a login is never stored.
+
+**`POST /api/external-connectors/{id}/sync`** queues a sync and answers `202` with the status;
+poll the status until it leaves `QUEUED` and `RUNNING`.
+
+**`DELETE /api/external-connectors/{id}/session`** forgets the connection and answers `204`,
+whether or not one existed. The accounts stay, like those of any removed connection.
+
+**Errors** are the usual problem body. One with a `code` is to be translated by the app, with
+the connector's `name` in the sentence; `detail` is an English diagnostic, never text from the
+connector.
+
+```json
+{ "type": "about:blank", "title": "Unprocessable Entity", "status": 422, "code": "INVALID_OTP",
+  "detail": "My Club rejected the verification code" }
+```
+
+| Status | `code` | When |
+|---|---|---|
+| 404 | | the id is not declared |
+| 422 | `errors` map, no code | a value of `fields` breaks the form (`errors["fields.email"]`), or a required one is missing |
+| 422 | `CONNECTOR_UNAVAILABLE` | the connector is not `READY` |
+| 422 | `INVALID_CREDENTIALS` | the provider refused the login: back to the form |
+| 422 | `INVALID_OTP` | wrong code: the same `processId` can try again |
+| 422 | `AUTH_ATTEMPT_EXPIRED` | the `processId` is unknown or too old: back to the form |
+| 422 | `APP_VALIDATION_TIMEOUT`, `APP_VALIDATION_CANCELLED` | nobody approved in the app, or it was refused |
+| 422 | `MFA_TYPE_UNSUPPORTED` | the provider asked for a second factor the connector cannot drive |
+| 422 | `ACTION_REQUIRED` | something only the member can accept on the provider's site |
+| 422 | `CAPTCHA_BLOCKED`, `RATE_LIMITED` | the provider refused for now: do not retry by itself |
+| 422 | `SESSION_EXPIRED`, `INVALID_SESSION_STATE` | the stored connection is no longer usable: connect again |
+| 422 | `PORTFOLIO_INCOMPLETE`, `UPSTREAM_FORMAT_CHANGED`, `INVALID_DATA` | the sync could not be trusted: nothing was written |
+| 422 | `UPSTREAM_UNAVAILABLE`, `INTERNAL_ERROR` | the provider or the connector is down: try later |
+| 422 | `SIDECAR_UNAUTHORIZED` | a deployment fault (the key): tell the administrator |
+| 429 | | too many sign-ins (3 in 15 minutes per address and connector) or syncs |
+
+The codes of the last sync (`lastSyncError`) are the same ones, `CONNECTOR_UNAVAILABLE` and
+`SIDECAR_UNAUTHORIZED` excepted.
 
 ### Key files
 
