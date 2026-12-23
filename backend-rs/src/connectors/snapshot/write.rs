@@ -16,6 +16,7 @@ use crate::db::DbHandle;
 use crate::error::AppError;
 use crate::ledger::categorize::{self, CategorizationContext};
 use crate::ledger::model::HoldingDraft;
+use crate::ledger::prices::PriceNeeds;
 use crate::ledger::{accounts, holdings, members};
 
 /// A new account's colour, until its member picks one.
@@ -77,6 +78,27 @@ pub async fn write(
     Ok(written)
 }
 
+/// What [`write`] is about to price: the currencies and the lines of the snapshot's accounts.
+/// A caller that must await no price provider inside its transaction (a sync job, while
+/// SQLite's only writer is held) asks for them first.
+pub fn price_needs(target: Target<'_>, snapshot: &Checked<'_>) -> PriceNeeds {
+    let mut needs = PriceNeeds::default();
+    for checked in snapshot.accounts() {
+        let account = checked.account();
+        let key = target.account_key(&account.id);
+        let held = || account.holdings.iter().flatten();
+        let tickers = held().map(|holding| holding.stored_ticker(&key));
+        needs.account(checked.kind(), &account.currency, None, tickers);
+        for holding in held() {
+            needs.isin(holding.isin.as_deref());
+            if let Some(currency) = &holding.quote_currency {
+                needs.currency(currency);
+            }
+        }
+    }
+    needs
+}
+
 async fn write_account(
     state: &AppState,
     conn: &mut DbHandle<'_>,
@@ -86,7 +108,7 @@ async fn write_account(
     synced_at: DateTime<Utc>,
 ) -> JobResult<Written> {
     let account = checked.account();
-    let external_id = format!("{}{}", target.id_prefix, account.id);
+    let external_id = target.account_key(&account.id);
     let stored =
         accounts::find_by_external_id_and_member(&mut *conn, &external_id, target.member_id)
             .await?;

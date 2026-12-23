@@ -10,10 +10,9 @@ Picsou and declares by configuration: nothing of it is built into Picsou, and no
 runs in the backend or in the browser. It describes itself with a manifest and answers with the
 [snapshot contract](./snapshot-contract.md).
 
-Declaring a connector, the administrator's list and a member's connection (signing in, its
-status, removing it) exist. The sync, and what follows from it (`…/sync`, `externalSource`, the
-instance status), is written below as it will be, ahead of its code, so that the screen can be
-built against it: until then a sign-in stores the connection and queues nothing.
+Declaring a connector, the administrator's list, a member's connection (signing in, its
+status, removing it) and the sync exist. `externalSource` on an account and the instance
+status are written below as they will be, ahead of their code.
 
 ## How it works
 
@@ -119,6 +118,35 @@ member's to remove.
 - The id of a sign-in in progress (`processId`) is Picsou's own; the connector's never leaves
   the backend. It is kept in memory for 15 minutes, for the member who started it alone: a
   restart ends the sign-ins in progress.
+
+### What a sync reads and writes
+
+A sync is queued when a sign-in opens a session, when the member asks (`POST …/sync`) and by
+the scheduled sync, after the built-in sources and in the order of the declaration, for the
+connectors whose manifest says `unattendedSync`. Each connector has a queue of its own: two
+syncs of one connector never overlap, and a slow connector holds nobody else back.
+
+- Picsou calls `POST /sync` with `{"sessionState": "…"}` and nothing else, for `syncSeconds`
+  at most (300 by default, 600 at most). The call is never replayed.
+- The answer is `{"sessionState": "…", "snapshot": {…}}`. The session, when there is one (256
+  KB at most), is stored first: a snapshot that is refused does not cost the member a sign-in.
+- The snapshot is the document of the [snapshot contract](./snapshot-contract.md), read by the
+  reader of the [snapshot hook](./snapshot-hook.md) and written by the same code, under
+  `ext_<id>_` for the member whose session it is. A connector writes nothing a script could
+  not, and nothing outside its own accounts of that member. It is 2 MB at most.
+- Two rules come from the manifest: an account whose type is not in `accountTypes`, or
+  operations when `capabilities.transactions` is not true, refuse the whole snapshot.
+- All or nothing: a snapshot that says it is partial, whose figures do not add up
+  (`PORTFOLIO_INCOMPLETE`), or that breaks the contract or the manifest (`INVALID_DATA`), writes
+  nothing. The sync then reads `FAILED` with that code, and the connection stays usable.
+- A session is only ever sent to the connector it was opened with: one whose connector is
+  another is set aside before a sync is queued, and again when the sync starts.
+- `SESSION_EXPIRED` and `INVALID_SESSION_STATE` end the connection (`isActive: false`) until
+  the member signs in again. No other code does.
+- A log says the code of a failed sync and, for a snapshot outside the contract, the paths of
+  the fields at fault (`accounts[0].holdings[2].value`): never a value, never the connector's
+  own words.
+- A sync a restart interrupted reads `FAILED` at the next start, and can be asked again.
 
 ### The API the app builds on
 
@@ -389,6 +417,8 @@ The app holds no code, type or locale key for one connector: it draws what the l
   instance alert.
 - `backend-rs/src/config.rs`: `external_connectors`, the declaration and its keys.
 - `backend-rs/src/connectors/external/manifest.rs`: the manifest and its rules.
+- `backend-rs/src/connectors/external/sync.rs`: the sync of a connector, on the template the
+  built-in connectors run on (`connectors::sidecar::template`), and its scheduled run.
 - `backend-rs/src/connectors/external/registry.rs`: the declared connectors, the reading of a
   manifest, the administrator's list.
 - `backend-rs/src/connectors/external/connection.rs`: the member's routes, the sign-ins in
@@ -448,6 +478,13 @@ The app holds no code, type or locale key for one connector: it draws what the l
   session is set aside once its connector is another;
   `an_approval_that_comes_late_signs_in_the_member_who_asked`; removing a connection wins over
   a sign-in on its way; sign-ins are limited by address and connector.
+- `backend-rs/tests/integration/connectors/external_sync.rs`: a sign-in queues a first sync
+  that writes the member's accounts, and asking again changes nothing; a sync writes only the
+  accounts of its connector and its member; a snapshot that cannot be trusted writes nothing
+  and keeps the renewed session; a position no market quotes keeps the value the connector
+  gave; the daily sync runs only the connectors whose manifest allows it; a session is only
+  ever sent to the connector it was opened with; a connector that is not ready syncs nothing,
+  and syncs are limited.
 - `services/example-auth/test_contract.py`: the reference connector keeps the contract from
   the sidecar's side ([the kit](./external-connector-kit.md)).
 - `frontend/src/features/sync/external-connectors.test.ts`: the language of a text, the colour,

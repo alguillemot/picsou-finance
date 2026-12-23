@@ -19,16 +19,17 @@ use serde_json::{Map, Value, json};
 
 use super::manifest::Manifest;
 use super::registry::{Declared, ManifestState};
+use super::sync;
 use crate::AppState;
 use crate::auth::Auth;
 use crate::connectors::sidecar::keypad::{no_store, spend_token_of};
 use crate::connectors::sidecar::removals::SignIn;
+use crate::connectors::sidecar::session::NewSession;
 use crate::connectors::sidecar::template::error;
 use crate::connectors::sidecar::{
     AuthInitResponse, SessionStatusResponse, SidecarInitiate, SidecarSession, SidecarSessionState,
     SyncError, session,
 };
-use crate::db::AsDbHandle;
 use crate::error::{AppError, AppResult, FieldErrors};
 use crate::http::client_ip::ClientIp;
 use crate::http::json::{Errors, Json, Validate};
@@ -49,7 +50,7 @@ const NO_SESSION: &str = "The connector opened no session";
 const ATTEMPT_OVER: &str = "This sign-in is over. Start again.";
 const REMOVED_MEANWHILE: &str = "The connection was removed during the sign-in";
 /// An opaque session is a few cookies or tokens: anything larger is not one.
-const SESSION_MAX: usize = 256 * 1024;
+pub(super) const SESSION_MAX: usize = 256 * 1024;
 const PROCESS_ID_MAX: usize = 200;
 const CODE_MAX: usize = 64;
 /// The longest value of a field whose manifest sets no `maxLength`.
@@ -57,7 +58,7 @@ const VALUE_MAX: u32 = 1000;
 /// A sign-in waits this long for its second factor.
 const ATTEMPT_KEPT: chrono::Duration = chrono::Duration::minutes(15);
 /// Left to an answer on its way once the connector's own limit has passed.
-const GRACE: Duration = Duration::from_secs(5);
+pub(super) const GRACE: Duration = Duration::from_secs(5);
 const LOGOUT_TIMEOUT: Duration = Duration::from_secs(10);
 /// The languages a manifest may be written in; the first is the fallback.
 const LOCALES: [&str; 4] = ["en", "fr", "de", "es"];
@@ -134,7 +135,7 @@ impl Attempts {
 /// What the app reads of a member's connection.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Status {
+pub(super) struct Status {
     /// A connection is stored, usable or not.
     connected: bool,
     #[serde(flatten)]
@@ -142,7 +143,7 @@ struct Status {
 }
 
 impl Status {
-    fn of(session: Option<&SidecarSession>) -> Self {
+    pub(super) fn of(session: Option<&SidecarSession>) -> Self {
         Self {
             connected: session.is_some(),
             session: session.map_or_else(SessionStatusResponse::inactive, |stored| {
@@ -152,12 +153,12 @@ impl Status {
     }
 }
 
-fn declared<'a>(state: &'a AppState, id: &str) -> AppResult<&'a Declared> {
+pub(super) fn declared<'a>(state: &'a AppState, id: &str) -> AppResult<&'a Declared> {
     let found = state.connectors.external.find(id);
     found.ok_or_else(|| AppError::NotFound("No such connector".to_owned()))
 }
 
-async fn ready(state: &AppState, connector: &Declared) -> AppResult<Arc<Manifest>> {
+pub(super) async fn ready(state: &AppState, connector: &Declared) -> AppResult<Arc<Manifest>> {
     let registry = &state.connectors.external;
     match registry.manifest(connector, state.clock.now()).await {
         ManifestState::Ready(manifest) => Ok(manifest),
@@ -171,14 +172,14 @@ async fn ready(state: &AppState, connector: &Declared) -> AppResult<Arc<Manifest
 
 /// Whether the session was opened with the connector declared today. `name` is its manifest's,
 /// when one is read: an unreachable connector is not asked, and gets no session either.
-fn bound(session: &SidecarSession, connector: &Declared, name: Option<&str>) -> bool {
+pub(super) fn bound(session: &SidecarSession, connector: &Declared, name: Option<&str>) -> bool {
     session.connector_origin.as_deref() == Some(connector.origin())
         && name.is_none_or(|name| session.connector_name.as_deref() == Some(name))
 }
 
 /// The member's session with this connector. One opened with another connector under the same
 /// id is set aside before anything reads it: kept, inactive, until the member connects again.
-async fn stored(
+pub(super) async fn stored(
     state: &AppState,
     connector: &Declared,
     name: Option<&str>,
@@ -221,7 +222,7 @@ async fn detached<T: Send + 'static>(
         .map_err(|_| AppError::internal("a connector call stopped before its end"))?
 }
 
-fn spend(
+pub(super) fn spend(
     state: &AppState,
     policy: &Policy,
     connector: &Declared,
@@ -471,8 +472,8 @@ async fn open(
     })
 }
 
-/// Stores the session the connector opened, bound to the connector as it is today. A removal
-/// of the connection since the sign-in started wins.
+/// Stores the session the connector opened, bound to the connector as it is today, and queues
+/// its first sync. A removal of the connection since the sign-in started wins.
 async fn store(
     state: &AppState,
     connector: &Declared,
@@ -484,23 +485,14 @@ async fn store(
     let plain = session_state
         .filter(|session| !session.trim().is_empty() && session.len() <= SESSION_MAX)
         .ok_or_else(|| error(SidecarErrorCode::InvalidData, NO_SESSION))?;
-    let mut tx = state.db.begin().await?;
-    members::lock_or_throw(&mut tx, member_id).await?;
-    let owner = connector.owner();
-    let stored = owner
-        .replace_session(state, &mut tx.as_handle(), member_id, &plain, |draft| {
-            draft.connector_origin = Some(connector.origin().to_owned());
-            draft.connector_name = Some(manifest.name.clone());
-            Ok(())
-        })
+    let bind = |draft: &mut NewSession| {
+        draft.connector_origin = Some(connector.origin().to_owned());
+        draft.connector_name = Some(manifest.name.clone());
+        Ok(())
+    };
+    let stored = sync::template(connector)
+        .replace_and_queue(state, member_id, started, plain, false, bind)
         .await?;
-    let removals = &state.connectors.removals;
-    let kept = removals
-        .commit_unless_removed(tx, started, owner.connection(), member_id)
-        .await?;
-    if !kept {
-        return Err(error(SidecarErrorCode::AuthAttemptExpired, REMOVED_MEANWHILE).into());
-    }
     Ok(stored)
 }
 

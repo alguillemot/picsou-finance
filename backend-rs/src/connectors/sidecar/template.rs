@@ -37,6 +37,8 @@ pub struct Owner {
     source: &'static str,
     /// The name of its sync executor: one queue per owner, so its syncs never overlap.
     queue: &'static str,
+    /// The longest session a read may renew the stored one with, in bytes.
+    session_max: usize,
 }
 
 impl Owner {
@@ -47,6 +49,7 @@ impl Owner {
             label: bank.label(),
             source: bank.source(),
             queue: bank.as_str(),
+            session_max: usize::MAX,
         }
     }
 
@@ -59,7 +62,14 @@ impl Owner {
             label,
             source,
             queue: source,
+            session_max: usize::MAX,
         }
+    }
+
+    /// Bounds the session a read may bring back: a third party's is not trusted to stay small.
+    pub fn with_session_max(mut self, bytes: usize) -> Self {
+        self.session_max = bytes;
+        self
     }
 
     pub fn key(&self) -> SessionKey<'static> {
@@ -395,6 +405,9 @@ impl<S: SyncStrategy> SyncTemplate<S> {
         }
         match object.remove("sessionState") {
             Some(serde_json::Value::String(plain)) => {
+                if plain.len() > self.owner.session_max {
+                    return Err(invalid().into());
+                }
                 if !plain.trim().is_empty() && !sync_values::java_is_blank(&plain) {
                     self.save_renewal(state, job, &plain).await?;
                 }

@@ -11,7 +11,7 @@ use chrono::{DateTime, Utc};
 use http::StatusCode;
 use serde::Serialize;
 
-use super::connection::Attempts;
+use super::connection::{Attempts, SESSION_MAX};
 use super::manifest::{self, Manifest};
 use crate::AppState;
 use crate::config::{Config, external_connector_key_var};
@@ -126,7 +126,8 @@ impl Registry {
                     id,
                     forever(format!("external connector {id}")),
                     forever(format!("ext-{id}")),
-                ),
+                )
+                .with_session_max(SESSION_MAX),
             });
         }
         Ok(Self {

@@ -198,6 +198,9 @@ pub async fn recover_interrupted_syncs(state: &AppState) -> anyhow::Result<()> {
     premiere_brique::recover_interrupted_syncs(state)
         .await
         .map_err(|e| recovery_failed("premiere_brique", e))?;
+    external::sync::recover_interrupted_syncs(state)
+        .await
+        .map_err(|e| recovery_failed("external connectors", e))?;
     Ok(())
 }
 

@@ -28,6 +28,7 @@ const INITIATE_SECONDS: u32 = 120;
 const COMPLETE_SECONDS: u32 = 120;
 const COMPLETE_CAP: u32 = 300;
 const SYNC_CAP: u32 = 600;
+const SYNC_SECONDS: u32 = 300;
 
 static FIELD_ID: LazyLock<Regex> =
     LazyLock::new(|| Regex::new("^[a-z][a-zA-Z0-9]{0,29}$").expect("regex"));
@@ -170,6 +171,13 @@ impl Manifest {
         self.timeouts
             .and_then(|t| t.complete_seconds)
             .unwrap_or(COMPLETE_SECONDS)
+    }
+
+    /// How long `/sync` may take.
+    pub fn sync_seconds(&self) -> u32 {
+        self.timeouts
+            .and_then(|t| t.sync_seconds)
+            .unwrap_or(SYNC_SECONDS)
     }
 
     /// The second factor `/initiate` named, when the manifest declares it.

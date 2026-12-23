@@ -19,7 +19,7 @@ pub use model::{
 pub use operations::OperationsWritten;
 pub use source::{ExternalSource, Target};
 pub use validate::{Checked, CheckedAccount, Refusal, validate};
-pub use write::{Outcome, Written, write};
+pub use write::{Outcome, Written, price_needs, write};
 
 /// The version a snapshot must name. A change that breaks a sender raises it.
 pub const CONTRACT_VERSION: u32 = 1;

@@ -28,9 +28,7 @@ The contract itself is HTTP and JSON; another language works, without the kit.
 
 2. **Answer the calls.** Each carries `X-Picsou-Sidecar-Key` (checked for you by the kit),
    `X-Picsou-Contract-Version` and `X-Picsou-Contract-Revision`. Picsou reads the manifest,
-   signs in (`/initiate`, `/complete`) and signs out (`/logout`); `/sync` is written here as
-   the kit and the reference connector implement it, from #1264 and the ADR, ahead of the
-   backend code that will call it.
+   signs in (`/initiate`, `/complete`), syncs (`/sync`) and signs out (`/logout`).
 
    | Call | Receives | Answers |
    |---|---|---|

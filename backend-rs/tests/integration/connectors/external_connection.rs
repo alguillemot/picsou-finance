@@ -15,23 +15,23 @@ use wiremock::matchers::{header, method, path};
 use wiremock::{Mock, MockGuard, MockServer, Request, ResponseTemplate};
 
 use super::external::{KEY, app, connector, manifest};
-use super::support::{admin, member};
+use super::support::{admin, member, settle};
 
 const OTHER_KEY: &str = "other-key-0123456789abcdef0123456789ab";
 const PASSWORD: &str = "correct-horse-battery-staple";
 const CODE: &str = "424242";
-const SESSION: &str = "opaque-session-of-ada-0001";
+pub(super) const SESSION: &str = "opaque-session-of-ada-0001";
 
-fn ok(body: Value) -> ResponseTemplate {
+pub(super) fn ok(body: Value) -> ResponseTemplate {
     ResponseTemplate::new(200).set_body_json(body)
 }
 
-fn refusal(status: u16, detail: &str) -> ResponseTemplate {
+pub(super) fn refusal(status: u16, detail: &str) -> ResponseTemplate {
     ResponseTemplate::new(status).set_body_json(json!({ "detail": detail }))
 }
 
 /// The connector answers `answer` to POST `route`, to its own key only, until the guard drops.
-async fn answers(
+pub(super) async fn answers(
     server: &MockServer,
     key: &str,
     route: &str,
@@ -47,7 +47,7 @@ async fn answers(
 }
 
 /// The bodies the connector received at `route`, in order.
-async fn received(server: &MockServer, route: &str) -> Vec<Value> {
+pub(super) async fn received(server: &MockServer, route: &str) -> Vec<Value> {
     let requests = server.received_requests().await.expect("recording");
     requests
         .iter()
@@ -60,19 +60,19 @@ fn form(email: &str) -> Value {
     json!({ "fields": { "email": email, "password": PASSWORD } })
 }
 
-async fn sign_in(client: &Client, id: &str, email: &str) -> picsou::testing::Response {
+pub(super) async fn sign_in(client: &Client, id: &str, email: &str) -> picsou::testing::Response {
     let route = format!("/api/external-connectors/{id}/auth");
     client.post(&route).json(&form(email)).send().await
 }
 
-async fn status(client: &Client, id: &str) -> Value {
+pub(super) async fn status(client: &Client, id: &str) -> Value {
     let route = format!("/api/external-connectors/{id}/status");
     let response = client.get(&route).send().await;
     assert_eq!(response.status, 200, "{}", response.text());
     response.json()
 }
 
-async fn stored(app: &TestApp, id: &str, member_id: i64) -> Option<SidecarSession> {
+pub(super) async fn stored(app: &TestApp, id: &str, member_id: i64) -> Option<SidecarSession> {
     let key = SessionKey {
         bank: SidecarBank::External,
         connector_id: id,
@@ -82,7 +82,7 @@ async fn stored(app: &TestApp, id: &str, member_id: i64) -> Option<SidecarSessio
         .expect("session read")
 }
 
-async fn my_club() -> (MockServer, TestApp) {
+pub(super) async fn my_club() -> (MockServer, TestApp) {
     let server = connector(KEY, ok(manifest())).await;
     let app = app(&[("my-club", &server.uri(), KEY)]).await;
     (server, app)
@@ -190,9 +190,13 @@ async fn signing_in_stores_a_session_bound_to_the_connector() {
         app.state.crypto.decrypt(&row.session_state).unwrap(),
         SESSION
     );
+    // Its first sync is queued at once (`external_sync.rs` follows it): this connector answers
+    // none, which fails the sync and leaves the connection usable.
+    settle(&app).await;
+    let read = status(&alice, "my-club").await;
     assert_eq!(
-        status(&alice, "my-club").await,
-        json!({"connected": true, "isActive": true, "syncStatus": "IDLE"})
+        (&read["connected"], &read["isActive"], &read["syncStatus"]),
+        (&json!(true), &json!(true), &json!("FAILED"))
     );
 
     // A refused sign-in leaves the connection as it was; one that opens a session replaces it.
@@ -397,7 +401,7 @@ async fn a_second_factor_is_finished_by_the_member_who_started_it() {
     assert_eq!(finished.status, 200, "{}", finished.text());
     assert_eq!(
         finished.json(),
-        json!({"connected": true, "isActive": true, "syncStatus": "IDLE"})
+        json!({"connected": true, "isActive": true, "syncStatus": "QUEUED"})
     );
     assert_eq!(
         received(&server, "/complete").await[1],
@@ -495,7 +499,15 @@ async fn no_secret_reaches_a_log_or_an_answer() {
         ok(json!({"sessionState": SESSION})),
     )
     .await;
+    // The first sync reads a snapshot outside the contract, which repeats them too.
+    let leaking = json!({"contractVersion": 1, "snapshotComplete": true, "accounts": [
+        {"id": "wallet", "name": PASSWORD, "type": "CHECKING", "currency": "EUR", "balance": "1.00",
+         "password": PASSWORD, CODE: SESSION}
+    ]});
+    let echo = ok(json!({"sessionState": SESSION, "snapshot": leaking}));
+    let _sync = answers(&server, KEY, "/sync", echo).await;
     answers_read.push(alice.post(complete).json(&body).send().await);
+    settle(&app).await;
     answers_read.push(alice.get("/api/external-connectors").send().await);
     answers_read.push(
         alice
@@ -519,6 +531,7 @@ async fn no_secret_reaches_a_log_or_an_answer() {
     assert_eq!(answers_read[0].json()["code"], "INVALID_CREDENTIALS");
     assert_eq!(answers_read[1].json()["code"], "UPSTREAM_UNAVAILABLE");
     assert_eq!(answers_read[3].json()["code"], "INVALID_OTP");
+    assert_eq!(answers_read[6].json()["lastSyncError"], "INVALID_DATA");
     assert_eq!(
         received(&server, "/logout").await,
         [json!({"sessionState": SESSION})]
@@ -725,10 +738,26 @@ async fn a_session_is_set_aside_once_its_connector_is_another() {
         sign_in(&bob, "my-club", "bob@example.org").await.status,
         200
     );
-    let aside = json!({
-        "connected": true, "isActive": false, "syncStatus": "FAILED",
-        "lastSyncCompletedAt": "2026-01-15T10:11:00Z", "lastSyncError": "SESSION_EXPIRED"
-    });
+    // The first sync of each has run: this connector answers none.
+    settle(&app).await;
+    let aside = |read: Value| {
+        let read = [
+            &read["connected"],
+            &read["isActive"],
+            &read["syncStatus"],
+            &read["lastSyncError"],
+        ]
+        .map(Value::clone);
+        assert_eq!(
+            read,
+            [
+                json!(true),
+                json!(false),
+                json!("FAILED"),
+                json!("SESSION_EXPIRED")
+            ]
+        );
+    };
 
     // The same id and URL now serve a connector of another name.
     drop(first);
@@ -737,11 +766,9 @@ async fn a_session_is_set_aside_once_its_connector_is_another() {
     let _second = serves(renamed).await;
     app.clock.advance(Duration::from_secs(11 * 60));
     let listed = alice.get("/api/external-connectors").send().await.json();
-    assert_eq!(
-        (&listed[0]["name"], &listed[0]["session"]),
-        (&json!("Another Club"), &aside)
-    );
-    assert_eq!(status(&alice, "my-club").await, aside);
+    assert_eq!(listed[0]["name"], "Another Club");
+    aside(listed[0]["session"].clone());
+    aside(status(&alice, "my-club").await);
     let row = stored(&app, "my-club", alice_id).await.expect("kept");
     assert!(!row.active);
     // Kept, it is never sent to what took the connector's place: not even to sign out.
@@ -761,7 +788,7 @@ async fn a_session_is_set_aside_once_its_connector_is_another() {
         .execute(&app.state.db)
         .await
         .unwrap();
-    assert_eq!(status(&bob, "my-club").await, aside);
+    aside(status(&bob, "my-club").await);
     // Connecting again binds the new session to the connector of today.
     assert_eq!(
         sign_in(&bob, "my-club", "bob@example.org").await.status,

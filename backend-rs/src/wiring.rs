@@ -1524,11 +1524,20 @@ impl SidecarSources for ConnectorSidecars {
             }
             // A missing dispatch must never look like a member who has no account. No source
             // names the external connectors as a whole: each one has a source of its own.
-            None | Some(Bank::External) => SourceSyncResult {
-                source: source.to_owned(),
-                status: crate::ledger::sidecar::SyncStatus::Failed,
-                message: "Unknown sync source".to_owned(),
-            },
+            None | Some(Bank::External) => {
+                let declared = state.connectors.external.declared();
+                match declared.iter().find(|c| c.owner().source() == source) {
+                    Some(connector) => {
+                        connectors::external::sync::resync_reporting(state, connector, member_id)
+                            .await
+                    }
+                    None => SourceSyncResult {
+                        source: source.to_owned(),
+                        status: crate::ledger::sidecar::SyncStatus::Failed,
+                        message: "Unknown sync source".to_owned(),
+                    },
+                }
+            }
         }
     }
 }

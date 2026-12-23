@@ -32,6 +32,13 @@ pub struct Target<'a> {
     pub provider: &'a str,
 }
 
+impl Target<'_> {
+    /// The stored key of the source's account `id`.
+    pub fn account_key(&self, id: &str) -> String {
+        format!("{}{id}", self.id_prefix)
+    }
+}
+
 /// Who a snapshot comes from when its sender is outside Picsou: a script through the hook, or
 /// an external connector. Built from the sender's own words, so the same rules bind them all.
 #[derive(Debug, Clone, PartialEq, Eq)]
