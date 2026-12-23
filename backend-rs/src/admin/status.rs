@@ -11,6 +11,8 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::AppState;
+use crate::connectors::external::ManifestState;
+use crate::connectors::sidecar::session;
 use crate::error::AppResult;
 use crate::setup_auth::settings;
 use crate::single_flight::SingleFlight;
@@ -103,6 +105,13 @@ pub struct ReleaseUpdate {
 enum IssueCode {
     SidecarUnreachable,
     SidecarOutdated,
+    /// The four states of a declared connector that is not ready (`connectors::external`):
+    /// `sidecar` is then its id. Codes of their own, since what fixes them is not Picsou's
+    /// images but a container of the operator's.
+    ConnectorUnreachable,
+    ConnectorUnauthorized,
+    ConnectorIncompatible,
+    ConnectorManifestInvalid,
 }
 
 #[derive(Serialize)]
@@ -351,6 +360,40 @@ async fn probe_in_use(state: &AppState) -> Vec<SidecarIssue> {
         .flatten()
         .collect();
     issues.sort_by(|a, b| a.sidecar.cmp(b.sidecar));
+    issues.extend(connectors_in_use(state).await);
+    issues
+}
+
+/// The declared connectors a member is connected to and that are not ready, in the order of
+/// the declaration. One nobody uses raises nothing, and a failed count raises nothing either.
+async fn connectors_in_use(state: &AppState) -> Vec<SidecarIssue> {
+    let registry = &state.connectors.external;
+    if registry.declared().is_empty() {
+        return Vec::new();
+    }
+    let Ok(connected) = session::external_connections(&state.db).await else {
+        tracing::warn!("instance-status.connectors.count-failed");
+        return Vec::new();
+    };
+    let now = state.clock.now();
+    let mut issues = Vec::new();
+    for connector in registry.declared() {
+        if !connected.iter().any(|(id, ..)| id == connector.id) {
+            continue;
+        }
+        let code = match registry.manifest(connector, now).await {
+            ManifestState::Ready(_) => continue,
+            ManifestState::Unreachable => IssueCode::ConnectorUnreachable,
+            ManifestState::Unauthorized => IssueCode::ConnectorUnauthorized,
+            ManifestState::Incompatible(_) => IssueCode::ConnectorIncompatible,
+            ManifestState::Invalid(_) => IssueCode::ConnectorManifestInvalid,
+        };
+        issues.push(SidecarIssue {
+            code,
+            sidecar: connector.id,
+            expected_base: None,
+        });
+    }
     issues
 }
 

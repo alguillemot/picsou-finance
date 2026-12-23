@@ -549,3 +549,55 @@ async fn a_connector_that_is_not_ready_syncs_nothing_and_syncs_are_limited() {
         (&json!(true), &json!("SUCCESS"))
     );
 }
+
+/// What the instance status reports to an administrator.
+async fn issues(administrator: &Client) -> Value {
+    let read = administrator.get("/api/admin/instance-status").send().await;
+    assert_eq!(read.status, 200, "{}", read.text());
+    read.json()["issues"].clone()
+}
+
+#[tokio::test]
+async fn a_connector_in_use_that_is_not_ready_is_an_issue_of_the_instance() {
+    let server = MockServer::start().await;
+    let serves = wiremock::Mock::given(wiremock::matchers::method("GET"))
+        .and(wiremock::matchers::path("/manifest"))
+        .respond_with(ok(manifest()))
+        .mount_as_scoped(&server)
+        .await;
+    // A second connector is down from the start, and nobody is connected to it.
+    let app = app(&[
+        ("my-club", &server.uri(), KEY),
+        ("unused", "http://127.0.0.1:9", OTHER_KEY),
+    ])
+    .await;
+    let (alice, _) = member(&app, "alice").await;
+    let administrator = app.login_admin().await;
+    let _initiate = opens(&server, KEY).await;
+    let _sync = answers(&server, KEY, "/sync", synced(SESSION, club())).await;
+    connect(&app, &alice, "my-club").await;
+    assert_eq!(issues(&administrator).await, json!([]));
+
+    // The connector a member is connected to refuses the key, then stops answering.
+    drop(serves);
+    let refuses = wiremock::Mock::given(wiremock::matchers::method("GET"))
+        .and(wiremock::matchers::path("/manifest"))
+        .respond_with(
+            ResponseTemplate::new(401)
+                .insert_header("WWW-Authenticate", "Picsou-Sidecar-Key")
+                .set_body_json(json!({"detail": "UNAUTHORIZED"})),
+        )
+        .mount_as_scoped(&server)
+        .await;
+    app.clock.advance(Duration::from_secs(11 * 60));
+    assert_eq!(
+        issues(&administrator).await,
+        json!([{"code": "CONNECTOR_UNAUTHORIZED", "sidecar": "my-club", "expectedBase": null}])
+    );
+    drop(refuses);
+    app.clock.advance(Duration::from_secs(60));
+    assert_eq!(
+        issues(&administrator).await,
+        json!([{"code": "CONNECTOR_UNREACHABLE", "sidecar": "my-club", "expectedBase": null}])
+    );
+}

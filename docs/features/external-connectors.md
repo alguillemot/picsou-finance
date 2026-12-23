@@ -11,8 +11,8 @@ runs in the backend or in the browser. It describes itself with a manifest and a
 [snapshot contract](./snapshot-contract.md).
 
 Declaring a connector, the administrator's list, a member's connection (signing in, its
-status, removing it) and the sync exist. `externalSource` on an account and the instance
-status are written below as they will be, ahead of their code.
+status, removing it), the sync and the instance status exist. `externalSource` on an account
+is written below as it will be, ahead of its code.
 
 ## How it works
 
@@ -294,7 +294,7 @@ connector feeds it. The field is absent on every other account.
 
 **Instance status.** A declared connector that at least one member is connected to, and that is
 not `READY`, is an issue of `GET /api/admin/instance-status`, with `sidecar` set to its id:
-`SIDECAR_UNREACHABLE`, `CONNECTOR_UNAUTHORIZED`, `CONNECTOR_INCOMPATIBLE` or
+`CONNECTOR_UNREACHABLE`, `CONNECTOR_UNAUTHORIZED`, `CONNECTOR_INCOMPATIBLE` or
 `CONNECTOR_MANIFEST_INVALID`. A connector nobody uses raises none.
 
 **Errors** are the usual problem body. One with a `code` is to be translated by the app, with
@@ -484,7 +484,7 @@ The app holds no code, type or locale key for one connector: it draws what the l
   and keeps the renewed session; a position no market quotes keeps the value the connector
   gave; the daily sync runs only the connectors whose manifest allows it; a session is only
   ever sent to the connector it was opened with; a connector that is not ready syncs nothing,
-  and syncs are limited.
+  and syncs are limited; a connector in use that is not ready is an issue of the instance.
 - `services/example-auth/test_contract.py`: the reference connector keeps the contract from
   the sidecar's side ([the kit](./external-connector-kit.md)).
 - `frontend/src/features/sync/external-connectors.test.ts`: the language of a text, the colour,

@@ -129,10 +129,10 @@ export const adminApi = {
     api.delete<void>('/admin/enablebanking/call-log').then(r => r.data),
 }
 
-/** The last three are a declared connector's (docs/features/external-connectors.md): `sidecar` is its id. */
+/** The `CONNECTOR_` ones are a declared connector's (docs/features/external-connectors.md): `sidecar` is its id. */
 export type SidecarIssueCode =
   | 'SIDECAR_UNREACHABLE' | 'SIDECAR_OUTDATED'
-  | 'CONNECTOR_UNAUTHORIZED' | 'CONNECTOR_INCOMPATIBLE' | 'CONNECTOR_MANIFEST_INVALID'
+  | 'CONNECTOR_UNREACHABLE' | 'CONNECTOR_UNAUTHORIZED' | 'CONNECTOR_INCOMPATIBLE' | 'CONNECTOR_MANIFEST_INVALID'
 
 export type AdminExternalConnectorStatus =
   | 'READY' | 'UNREACHABLE' | 'UNAUTHORIZED' | 'INCOMPATIBLE' | 'MANIFEST_INVALID' | 'REMOVED'

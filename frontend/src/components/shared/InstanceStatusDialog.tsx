@@ -10,7 +10,7 @@ import { Icon } from '@astryxdesign/core/Icon'
 import { Link } from '@astryxdesign/core/Link'
 import { Text } from '@astryxdesign/core/Text'
 import { DialogActions, DialogLayout } from '@/components/shared/DialogForm'
-import { useAdminExternalConnectors, useInstanceStatus } from '@/features/admin/hooks'
+import { useInstanceStatus } from '@/features/admin/hooks'
 import type { InstanceStatusIssue } from '@/features/admin/api'
 import { useTelemetryConsentPrompt } from '@/features/telemetry/hooks'
 import { selectIsAdvancedMode, selectQuietDemo, useAppStore } from '@/stores/app-store'
@@ -20,16 +20,15 @@ import { EXTERNAL_CONNECTORS_SETTINGS_PATH } from '@/pages/settings/settings-pat
 
 /** A connector the operator declared: its fix is in its own container, not in Picsou's images. */
 const DECLARED: Partial<Record<InstanceStatusIssue['code'], string>> = {
+  CONNECTOR_UNREACHABLE: 'admin.instanceStatus.connectorUnreachable',
   CONNECTOR_UNAUTHORIZED: 'admin.instanceStatus.connectorUnauthorized',
   CONNECTOR_INCOMPATIBLE: 'admin.instanceStatus.connectorIncompatible',
   CONNECTOR_MANIFEST_INVALID: 'admin.instanceStatus.connectorManifestInvalid',
 }
 
-function explanationKey(issue: InstanceStatusIssue, declaredIds: ReadonlySet<string>): string {
+function explanationKey(issue: InstanceStatusIssue): string {
   const declared = DECLARED[issue.code]
   if (declared) return declared
-  // The one code a declared connector shares with the built-in services: its id tells them apart.
-  if (declaredIds.has(issue.sidecar)) return 'admin.instanceStatus.connectorUnreachable'
   if (issue.code === 'SIDECAR_OUTDATED') return 'admin.instanceStatus.outdated'
   if (issue.expectedBase != null) return 'admin.instanceStatus.unreachableWithBase'
   return 'admin.instanceStatus.unreachable'
@@ -76,10 +75,7 @@ export function InstanceStatusDialog() {
   }
 
   const issues = status?.issues ?? []
-  // The ids the operator declared, read only when something is wrong.
-  const { data: connectors } = useAdminExternalConnectors(enabled && issues.length > 0)
-  const declaredIds = new Set(connectors?.map((connector) => connector.id))
-  const isDeclared = (issue: InstanceStatusIssue) => issue.code in DECLARED || declaredIds.has(issue.sidecar)
+  const isDeclared = (issue: InstanceStatusIssue) => issue.code in DECLARED
   const declared = issues.some(isDeclared)
   // Pulling Picsou's images fixes a built-in service, not a container of the operator's own.
   const builtIn = issues.some((issue) => !isDeclared(issue))
@@ -106,7 +102,7 @@ export function InstanceStatusDialog() {
                 {status.issues.map((issue) => (
                   <li key={`${issue.code}:${issue.sidecar}`} className="flex flex-col gap-0.5">
                     <Text weight="semibold">{issue.sidecar}</Text>
-                    <Text type="supporting" color="secondary">{t(explanationKey(issue, declaredIds))}</Text>
+                    <Text type="supporting" color="secondary">{t(explanationKey(issue))}</Text>
                     {issue.expectedBase != null && (
                       <Text type="supporting" color="secondary">
                         {t('admin.instanceStatus.expectedBase')}{' '}
