@@ -1,11 +1,12 @@
 -- Connectors that live outside the repository (#1264) keep their session in sidecar_session too,
 -- under one bank value, EXTERNAL, whatever their number: connector_id says which connector, so
--- adding one never needs a migration. connector_binding ties the session to who it was opened
--- with (the origin of the connector's URL and the name its manifest gave): when either changes,
--- the session is set aside, never sent. Built-in banks keep connector_id = '' and no binding.
+-- adding one never needs a migration. connector_origin and connector_name say who the session was
+-- opened with (the origin of the connector's URL, the name its manifest gave): when either
+-- changes, the session is set aside, never sent. Built-in banks keep connector_id = '' and neither.
 
 ALTER TABLE sidecar_session ADD COLUMN connector_id VARCHAR(24) NOT NULL DEFAULT '';
-ALTER TABLE sidecar_session ADD COLUMN connector_binding VARCHAR(64);
+ALTER TABLE sidecar_session ADD COLUMN connector_origin VARCHAR(255);
+ALTER TABLE sidecar_session ADD COLUMN connector_name VARCHAR(40);
 
 -- One session per member and bank for the built-in banks, per member and connector for the
 -- external ones. NOT NULL DEFAULT '' rather than NULL, so the existing rows stay unique.
@@ -15,7 +16,8 @@ ALTER TABLE sidecar_session ADD CONSTRAINT uq_sidecar_session_bank_member
 
 ALTER TABLE sidecar_session ADD CONSTRAINT ck_sidecar_session_connector
     CHECK ((bank = 'EXTERNAL') = (connector_id <> '')
-        AND (bank = 'EXTERNAL') = (connector_binding IS NOT NULL));
+        AND (bank = 'EXTERNAL') = (connector_origin IS NOT NULL)
+        AND (bank = 'EXTERNAL') = (connector_name IS NOT NULL));
 
 -- The bank and codes CHECKs are rebuilt from V176 with EXTERNAL added; the sidecar codes test
 -- keeps them equal to SidecarBank. The per-bank column CHECKs (credentials, unsupported

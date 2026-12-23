@@ -446,7 +446,7 @@ const V178: &str = "V178__external_connector_session.sql";
 
 /// Every column of the stored sessions, as text.
 async fn stored_sessions(conn: &mut PgConnection) -> Vec<String> {
-    sqlx::query_scalar("SELECT (to_jsonb(s) - 'connector_id' - 'connector_binding')::text FROM sidecar_session s ORDER BY id")
+    sqlx::query_scalar("SELECT (to_jsonb(s) - 'connector_id' - 'connector_origin' - 'connector_name')::text FROM sidecar_session s ORDER BY id")
         .fetch_all(conn)
         .await
         .unwrap()
@@ -467,7 +467,8 @@ async fn v178_accepts_external_connectors_and_keeps_the_stored_sessions() {
         "ALTER TABLE sidecar_session DROP CONSTRAINT ck_sidecar_session_connector;
          ALTER TABLE sidecar_session DROP CONSTRAINT uq_sidecar_session_bank_member;
          ALTER TABLE sidecar_session DROP COLUMN connector_id;
-         ALTER TABLE sidecar_session DROP COLUMN connector_binding;
+         ALTER TABLE sidecar_session DROP COLUMN connector_origin;
+         ALTER TABLE sidecar_session DROP COLUMN connector_name;
          ALTER TABLE sidecar_session ADD CONSTRAINT uq_sidecar_session_bank_member UNIQUE (bank, member_id);
          INSERT INTO family_member (id, display_name) VALUES (901, 'Alice');
          INSERT INTO sidecar_session (bank, member_id, session_state, skipped_accounts, last_successful_sync_at)
@@ -493,7 +494,7 @@ async fn v178_accepts_external_connectors_and_keeps_the_stored_sessions() {
     // Every stored session is the row it was, and belongs to no connector.
     assert_eq!(stored_sessions(&mut conn).await, before);
     let named: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM sidecar_session WHERE connector_id <> '' OR connector_binding IS NOT NULL",
+        "SELECT count(*) FROM sidecar_session WHERE connector_id <> '' OR connector_origin IS NOT NULL OR connector_name IS NOT NULL",
     )
     .fetch_one(&mut conn)
     .await
@@ -503,8 +504,8 @@ async fn v178_accepts_external_connectors_and_keeps_the_stored_sessions() {
     // One session per member and connector, whatever the number of connectors.
     let external = |connector: &str| {
         format!(
-            "INSERT INTO sidecar_session (bank, member_id, session_state, connector_id, connector_binding) \
-             VALUES ('EXTERNAL', 901, 'e', '{connector}', 'who')"
+            "INSERT INTO sidecar_session (bank, member_id, session_state, connector_id, connector_origin, connector_name) \
+             VALUES ('EXTERNAL', 901, 'e', '{connector}', 'http://my-club:8001', 'My Club')"
         )
     };
     for connector in ["my-club", "other"] {

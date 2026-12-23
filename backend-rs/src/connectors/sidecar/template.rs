@@ -537,7 +537,8 @@ impl<S: SyncStrategy> SyncTemplate<S> {
         let mut draft = NewSession {
             bank: self.owner.bank,
             connector_id: self.owner.connector_id.to_owned(),
-            connector_binding: None,
+            connector_origin: None,
+            connector_name: None,
             member_id,
             session_state: state.crypto.encrypt(&plain_state)?,
             encrypted_credentials: None,
