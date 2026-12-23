@@ -125,6 +125,17 @@ function Panel({ connector, onConnected }: ExternalConnectorPanelProps) {
       return kept
     })
 
+  // The step of a second factor takes the focus with it when it goes (its field, or Cancel). The
+  // form is where the member goes on from, so its first control gets the focus instead of the
+  // page losing it. A connection that opened shows no form: nothing to move to.
+  const formArea = useRef<HTMLDivElement>(null)
+  const hadFactor = useRef(false)
+  useEffect(() => {
+    const left = hadFactor.current && pending === null
+    hadFactor.current = pending !== null
+    if (left && !connected) formArea.current?.querySelector<HTMLElement>('input, button')?.focus()
+  }, [connected, pending])
+
   const leaveSecondFactor = () => {
     setPending(null)
     setCode('')
@@ -316,7 +327,7 @@ function Panel({ connector, onConnected }: ExternalConnectorPanelProps) {
       )}
 
       {!connected && !unavailable && !pending && (
-        <>
+        <div ref={formArea} className="flex flex-col gap-6">
           {notice && <Text type="supporting" color="secondary">{notice}</Text>}
           <ExternalLoginForm
             fields={fields}
@@ -328,7 +339,7 @@ function Panel({ connector, onConnected }: ExternalConnectorPanelProps) {
             busyLabel={t('sync.external.connecting')}
             onSubmit={send}
           />
-        </>
+        </div>
       )}
 
       {!connected && !unavailable && pending?.factor.type === 'code' && lost && (

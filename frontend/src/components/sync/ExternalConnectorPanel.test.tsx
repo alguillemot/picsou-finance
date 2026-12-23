@@ -316,6 +316,8 @@ describe('ExternalConnectorPanel', () => {
       fireEvent.click(screen.getByRole('button', { name: 'sync.external.validate' }))
       expect(await findBanner()).toHaveTextContent('sync.external.errors.attemptExpired|Demo Club')
       expect(screen.getByLabelText('Password')).toHaveValue('')
+      // The field that held the focus went with its step: the form takes it, not the page.
+      await waitFor(() => expect(screen.getByLabelText('E-mail')).toHaveFocus())
     })
 
     it('keeps the attempt when a code is sent too often: waiting spends no new sign-in', async () => {
