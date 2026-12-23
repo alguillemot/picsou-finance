@@ -2563,6 +2563,7 @@
     "external": {
       "badge": "Extern",
       "groupTitle": "Externe Konnektoren",
+      "openOne": "Seite von {{name}} öffnen",
       "connect": "Verbinden",
       "reconnect": "Erneut verbinden",
       "connecting": "Verbindung wird hergestellt…",
@@ -2582,7 +2583,7 @@
       "remove": "Verbindung entfernen",
       "removeConfirm": "Diese Verbindung entfernen? Die bereits importierten Konten bleiben erhalten, werden aber nicht mehr aktualisiert.",
       "appHint": "Diese Seite aktualisiert sich, sobald Sie bestätigt haben.",
-      "abandoned": "Anmeldung hier abgebrochen. Die Anfrage kann auf Ihrem Telefon noch aktiv sein: Bestätigen Sie sie nicht.",
+      "abandoned": "Anmeldung hier abgebrochen. Die Anfrage ist möglicherweise noch auf Ihrem Telefon aktiv: Wenn Sie sie bestätigen, wird die Verbindung trotzdem hergestellt.",
       "errors": {
         "unavailable": "{{name}} ist derzeit nicht verfügbar.",
         "invalidCredentials": "{{name}} hat diese Zugangsdaten abgelehnt. Prüfen Sie sie und versuchen Sie es erneut.",

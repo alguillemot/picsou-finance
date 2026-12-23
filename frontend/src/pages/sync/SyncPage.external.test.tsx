@@ -91,6 +91,7 @@ describe('SyncPage with external connectors', () => {
     renderAt('/sync')
     const row = await screen.findByRole('link', { name: /Demo Club/ })
     expect(row).toHaveAttribute('href', '/sync?external=demo-club')
+    expect(row).toHaveAccessibleName('Demo Club, sync.external.badge')
     // The link covers the row: the badge sits beside it, in the same item.
     expect(row.closest('li')).toHaveTextContent('sync.external.badge')
     const investing = within(group('sync.categories.investing')).getAllByRole('link')
@@ -119,6 +120,8 @@ describe('SyncPage with external connectors', () => {
     // Under the name its connection kept, else under its id.
     expect(leftovers[0].closest('li')).toHaveTextContent('Old Broker')
     expect(leftovers[1].closest('li')).toHaveTextContent('nameless')
+    // Said in its name and on its row: nothing but its removal is left there.
+    expect(leftovers[0]).toHaveAccessibleName('Old Broker, sync.external.unavailableLabel')
     expect(screen.queryByText('unused')).not.toBeInTheDocument()
   })
 
@@ -151,6 +154,13 @@ describe('SyncPage with external connectors', () => {
 
   it('falls back to the list for an id that is not declared, or has nothing left to show', async () => {
     renderAt('/sync?external=nowhere')
+    expect(await screen.findByRole('link', { name: /Demo Club/ })).toBeInTheDocument()
+    expect(title()).toHaveTextContent('sync.connections')
+    expect(screen.queryByText(/panel of/)).not.toBeInTheDocument()
+  })
+
+  it('falls back to the list for an unavailable connector the member never connected to', async () => {
+    renderAt('/sync?external=unused')
     expect(await screen.findByRole('link', { name: /Demo Club/ })).toBeInTheDocument()
     expect(title()).toHaveTextContent('sync.connections')
     expect(screen.queryByText(/panel of/)).not.toBeInTheDocument()

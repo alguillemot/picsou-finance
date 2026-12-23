@@ -2884,6 +2884,7 @@
     "external": {
       "badge": "External",
       "groupTitle": "External connectors",
+      "openOne": "Open the page of {{name}}",
       "connect": "Connect",
       "reconnect": "Reconnect",
       "connecting": "Connecting…",
@@ -2903,7 +2904,7 @@
       "remove": "Remove the connection",
       "removeConfirm": "Remove this connection? The accounts already imported are kept, but will no longer be updated.",
       "appHint": "This page updates as soon as you have approved.",
-      "abandoned": "Sign-in abandoned here. The request may still be active on your phone: do not approve it.",
+      "abandoned": "Sign-in abandoned here. The request may still be active on your phone: if you approve it, the connection will be made all the same.",
       "errors": {
         "unavailable": "{{name}} is unavailable for now.",
         "invalidCredentials": "{{name}} refused these credentials. Check them and try again.",

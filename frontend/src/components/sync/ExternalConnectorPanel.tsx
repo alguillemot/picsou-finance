@@ -45,7 +45,13 @@ const timedOut = (error: unknown) => (error as { code?: string } | null)?.code =
  * and neither goes through a cache. Nothing signs in by itself either: a connection that expired
  * waits for the member, since a login is never stored.
  */
-export function ExternalConnectorPanel({ connector, onConnected }: ExternalConnectorPanelProps) {
+export function ExternalConnectorPanel(props: ExternalConnectorPanelProps) {
+  // One panel per connector: what was typed for one, or a sign-in under way with it, must never
+  // be there when the page shows another.
+  return <Panel key={props.connector.id} {...props} />
+}
+
+function Panel({ connector, onConnected }: ExternalConnectorPanelProps) {
   const { t, i18n } = useTranslation()
   const language = i18n.resolvedLanguage ?? i18n.language ?? 'en'
   const isAdmin = useAuthStore((s) => s.user?.role === 'ADMIN')
@@ -65,14 +71,35 @@ export function ExternalConnectorPanel({ connector, onConnected }: ExternalConne
   const [lost, setLost] = useState(false)
   const [abandoned, setAbandoned] = useState(false)
   const [confirmingRemoval, setConfirmingRemoval] = useState(false)
-  const notifyOnSuccess = useRef(false)
-  const approvalSentAt = useRef(0)
+  // A sign-in of this panel, from its form to the first sync it brings: `before` is the last sync
+  // known when it started, so that only a newer one is reported.
+  const signIn = useRef<{ before: string | null; done: boolean } | null>(null)
+  const completeSentAt = useRef(0)
+  const whenConnected = useRef(onConnected)
+  useEffect(() => {
+    whenConnected.current = onConnected
+  }, [onConnected])
 
   const unavailable = connector.status === 'UNAVAILABLE'
   const connected = session.isActive
   const stored = session.connected
   const expired = needsReconnect(session)
   const syncing = session.syncStatus === 'QUEUED' || session.syncStatus === 'RUNNING'
+
+  // The connection opened, here or elsewhere: nothing typed or under way stays behind it, to
+  // come back when it is removed.
+  const [wasConnected, setWasConnected] = useState(connected)
+  if (connected !== wasConnected) {
+    setWasConnected(connected)
+    if (connected) {
+      setPending(null)
+      setCode('')
+      setLost(false)
+      setValues({})
+      setRefused([])
+      setError(null)
+    }
+  }
 
   /** The app's sentence for a code, with the connector's name, and who can fix a deployment fault. */
   const say = (failure: string | null | undefined) => {
@@ -102,46 +129,56 @@ export function ExternalConnectorPanel({ connector, onConnected }: ExternalConne
     setLost(false)
   }
 
-  const signedIn = (syncStatus: string | undefined) => {
+  /** The attempt is over without a connection: its form is back, with nothing to report later. */
+  const giveUp = () => {
+    signIn.current = null
     leaveSecondFactor()
-    setValues({})
-    if (syncStatus === 'SUCCESS') onConnected?.()
-    else notifyOnSuccess.current = true
   }
 
   const sendSecondFactor = (processId: string, typed?: string) => {
     setError(null)
     login.complete(processId, typed, {
-      onSuccess: (result) => signedIn(result.syncStatus),
+      onSuccess: () => {
+        leaveSecondFactor()
+        setValues({})
+      },
       onError: (failure) => {
         setCode('')
-        // Nothing to type and no answer: the phone slept, or a proxy closed a call that long.
-        // The approval may still go through, and the status will say so.
-        if (typed === undefined && isLostRequest(failure) && !timedOut(failure)) return setLost(true)
+        // No answer: the phone slept, or a proxy closed a call that long. The sign-in ends on
+        // the server all the same, and the status will say how.
+        if (isLostRequest(failure) && !timedOut(failure)) return setLost(true)
         if (typed === undefined && timedOut(failure)) fail('APP_VALIDATION_TIMEOUT')
         else refuse(failure)
-        // A wrong code leaves the attempt open: the same one can be tried again.
-        if (externalErrorCode(failure) !== 'INVALID_OTP') leaveSecondFactor()
+        // A wrong code, a wait to observe or an answer that says nothing of the attempt leave
+        // it open: the same one can be tried again, without spending a new sign-in.
+        const failureCode = externalErrorCode(failure)
+        const open = typed !== undefined && ['INVALID_OTP', 'RATE_LIMITED', 'UNKNOWN'].includes(failureCode)
+        if (!open) giveUp()
       },
     })
   }
 
   const afterSignIn = (result: ExternalAuthResult) => {
     dropSecrets()
-    if (!result.mfaRequired) return signedIn(undefined)
+    if (!result.mfaRequired) return setValues({})
     const factor = secondFactorOf(connector, result.mfaType)
-    if (!factor || !result.processId) return fail('MFA_TYPE_UNSUPPORTED')
+    if (!factor || !result.processId) {
+      signIn.current = null
+      return fail('MFA_TYPE_UNSUPPORTED')
+    }
     setPending({ factor, processId: result.processId })
     if (factor.type === 'app') sendSecondFactor(result.processId)
   }
 
-  const signIn = () => {
+  const send = () => {
     setError(null)
     setRefused([])
     setAbandoned(false)
+    signIn.current = { before: session.lastSyncCompletedAt ?? null, done: false }
     login.initiate(loginPayload(fields, values), {
       onSuccess: afterSignIn,
       onError: (failure) => {
+        signIn.current = null
         dropSecrets()
         const named = refusedFields(failure).filter((id) => fields.some((field) => field.id === id))
         if (named.length > 0) setRefused(named)
@@ -155,42 +192,61 @@ export function ExternalConnectorPanel({ connector, onConnected }: ExternalConne
     // An approval already asked for cannot be taken back from here.
     setAbandoned(pending?.factor.type === 'app')
     setError(null)
-    leaveSecondFactor()
+    giveUp()
   }
 
-  // When the approval was asked for: the step appears as its request leaves.
+  // When the second factor left: a lost one is waited for from then, not from its loss.
+  const completing = login.pending === 'complete'
   useEffect(() => {
-    if (pending?.factor.type === 'app') approvalSentAt.current = Date.now()
-  }, [pending])
+    if (completing) completeSentAt.current = Date.now()
+  }, [completing])
 
   // The sign-in is finished on the server whether or not this page still listens: the status is
   // read until it says so, or until the connector's own limit since the request left.
   useEffect(() => {
     if (!lost) return
+    let over = false
     const timer = setInterval(() => {
-      if (Date.now() - approvalSentAt.current >= completeWindowMs(connector)) {
+      const late = Date.now() - completeSentAt.current >= completeWindowMs(connector)
+      // A read still on its way is kept: on a slow line, cancelling it at each turn reads nothing.
+      void refetch({ cancelRefetch: false }).then(({ data }) => {
+        // Connected: the panel follows the status. Too late, after this last read: it is over.
+        if (over || (data?.connected && data.isActive) || !late) return
+        const approval = pending?.factor.type === 'app'
+        signIn.current = null
         setLost(false)
         setPending(null)
-        setError(t(externalErrorKey('APP_VALIDATION_TIMEOUT'), { name }), 'APP_VALIDATION_TIMEOUT')
-        return
-      }
-      void refetch().then(({ data }) => {
-        if (!data?.connected || !data.isActive) return
-        setLost(false)
-        setPending(null)
-        setValues({})
-        if (data.syncStatus === 'SUCCESS') onConnected?.()
-        else notifyOnSuccess.current = true
+        setError(
+          t(externalErrorKey(approval ? 'APP_VALIDATION_TIMEOUT' : 'AUTH_ATTEMPT_EXPIRED'), { name }),
+          approval ? 'APP_VALIDATION_TIMEOUT' : 'AUTH_ATTEMPT_EXPIRED',
+        )
       })
     }, LOST_APPROVAL_POLL_MS)
-    return () => clearInterval(timer)
-  }, [connector, lost, name, onConnected, refetch, setError, t])
+    return () => {
+      over = true
+      clearInterval(timer)
+    }
+  }, [connector, lost, name, pending, refetch, setError, t])
 
+  // Connected while a sign-in of this panel was under way, whichever read said so first: a
+  // request still open has nothing left to bring.
+  const { cancel: cancelLogin } = login
   useEffect(() => {
-    if (session.syncStatus !== 'SUCCESS' || !notifyOnSuccess.current) return
-    notifyOnSuccess.current = false
-    onConnected?.()
-  }, [onConnected, session.syncStatus])
+    if (!connected) return
+    cancelLogin()
+    if (signIn.current) signIn.current.done = true
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- cancelLogin is a fresh closure every render; only the change of `connected` matters
+  }, [connected])
+
+  // Reported once, when the first sync that sign-in brought has succeeded: a sync that ended
+  // before it (a reconnection) is not that one.
+  useEffect(() => {
+    const own = signIn.current
+    if (!own?.done || session.syncStatus !== 'SUCCESS') return
+    if ((session.lastSyncCompletedAt ?? null) === own.before) return
+    signIn.current = null
+    whenConnected.current?.()
+  }, [connected, session.syncStatus, session.lastSyncCompletedAt])
 
   const syncFailure = session.syncStatus === 'FAILED' && !expired ? session.lastSyncError ?? 'UNKNOWN' : null
   const shownError = error ?? (syncFailure ? say(syncFailure) : unread ? t('sync.failure.statusUnavailable') : null)
@@ -229,10 +285,12 @@ export function ExternalConnectorPanel({ connector, onConnected }: ExternalConne
         {connected && !unavailable && syncsOnDemandOnly(connector) && (
           <ConnectorNote>{t('sync.external.onDemandOnly')}</ConnectorNote>
         )}
-        {abandoned && <ConnectorNote>{t('sync.external.abandoned')}</ConnectorNote>}
+        {/* Approved on the phone after all: the connection shows, and this has nothing left to say. */}
+        {abandoned && !connected && <ConnectorNote>{t('sync.external.abandoned')}</ConnectorNote>}
       </ConnectorStatus>
 
-      {shownError && !unavailable && (
+      {/* Of an unavailable connector, only what removing its connection answered is worth saying. */}
+      {shownError && (!unavailable || error) && (
         <ConnectorErrorCard
           message={shownError}
           code={shownCode}
@@ -264,12 +322,19 @@ export function ExternalConnectorPanel({ connector, onConnected }: ExternalConne
             busy={login.pending === 'initiate'}
             submitLabel={t(expired ? 'sync.external.reconnect' : 'sync.external.connect')}
             busyLabel={t('sync.external.connecting')}
-            onSubmit={signIn}
+            onSubmit={send}
           />
         </>
       )}
 
-      {!connected && !unavailable && pending?.factor.type === 'code' && (
+      {!connected && !unavailable && pending?.factor.type === 'code' && lost && (
+        <ConnectorWaiting
+          title={t('sync.external.validating')}
+          action={<Button type="button" label={t('common.cancel')} variant="secondary" size="sm" onClick={abandon} />}
+        />
+      )}
+
+      {!connected && !unavailable && pending?.factor.type === 'code' && !lost && (
         <form
           className="flex flex-col gap-4"
           onSubmit={(event) => {
@@ -340,7 +405,7 @@ export function ExternalConnectorPanel({ connector, onConnected }: ExternalConne
           setError(null)
           disconnect.mutate(undefined, {
             onSuccess: () => {
-              notifyOnSuccess.current = false
+              signIn.current = null
               setAbandoned(false)
             },
             onError: refuse,
