@@ -79,6 +79,36 @@ impl Owner {
     fn owns(&self, session: &SidecarSession) -> bool {
         session.bank == self.bank && session.connector_id == self.connector_id
     }
+
+    /// Replaces the member's session with a freshly authenticated one, in the caller's
+    /// transaction; `prepare` sets the owner's own columns before the row is written.
+    pub async fn replace_session(
+        &self,
+        state: &AppState,
+        conn: &mut DbHandle<'_>,
+        member_id: i64,
+        plain_state: &str,
+        prepare: impl FnOnce(&mut NewSession) -> AppResult<()>,
+    ) -> AppResult<SidecarSession> {
+        if let Some(existing) = session::find_for_update(&mut *conn, self.key(), member_id).await? {
+            session::delete(&mut *conn, existing.id).await?;
+        }
+        let now = state.clock.now();
+        let mut draft = NewSession {
+            bank: self.bank,
+            connector_id: self.connector_id.to_owned(),
+            connector_origin: None,
+            connector_name: None,
+            member_id,
+            session_state: state.crypto.encrypt(plain_state)?,
+            encrypted_credentials: None,
+            unsupported_contracts: None,
+            region: None,
+            validated_at: now,
+        };
+        prepare(&mut draft)?;
+        Ok(session::insert(&mut *conn, &draft, now).await?)
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -528,28 +558,12 @@ impl<S: SyncStrategy> SyncTemplate<S> {
         } else if members::find_by_id(&mut *conn, member_id).await?.is_none() {
             return Err(AppError::NotFound("Family member not found".to_owned()));
         }
-        if let Some(existing) =
-            session::find_for_update(&mut *conn, self.owner.key(), member_id).await?
-        {
-            session::delete(&mut *conn, existing.id).await?;
-        }
-        let now = state.clock.now();
-        let mut draft = NewSession {
-            bank: self.owner.bank,
-            connector_id: self.owner.connector_id.to_owned(),
-            connector_origin: None,
-            connector_name: None,
-            member_id,
-            session_state: state.crypto.encrypt(&plain_state)?,
-            encrypted_credentials: None,
-            unsupported_contracts: None,
-            region: None,
-            validated_at: now,
-        };
-        prepare(&mut draft)?;
-        let mut stored = session::insert(&mut *conn, &draft, now).await?;
+        let mut stored = self
+            .owner
+            .replace_session(state, conn, member_id, &plain_state, prepare)
+            .await?;
         stored.mark_queued()?;
-        session::save(&mut *conn, &stored, now).await?;
+        session::save(&mut *conn, &stored, state.clock.now()).await?;
         Ok(SyncJob {
             session_id: stored.id,
             member_id,

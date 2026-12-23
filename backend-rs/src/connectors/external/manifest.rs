@@ -23,6 +23,9 @@ const LABEL_MAX: usize = 60;
 const KEYWORD_MAX: usize = 30;
 /// The longest each call may be allowed to last, in seconds.
 const INITIATE_CAP: u32 = 180;
+/// How long a call lasts when the manifest does not say.
+const INITIATE_SECONDS: u32 = 120;
+const COMPLETE_SECONDS: u32 = 120;
 const COMPLETE_CAP: u32 = 300;
 const SYNC_CAP: u32 = 600;
 
@@ -147,6 +150,32 @@ impl Manifest {
         self.capabilities
             .and_then(|c| c.unattended_sync)
             .unwrap_or(false)
+    }
+
+    pub fn brings_transactions(&self) -> bool {
+        self.capabilities
+            .and_then(|c| c.transactions)
+            .unwrap_or(false)
+    }
+
+    /// How long `/initiate` may take.
+    pub fn initiate_seconds(&self) -> u32 {
+        self.timeouts
+            .and_then(|t| t.initiate_seconds)
+            .unwrap_or(INITIATE_SECONDS)
+    }
+
+    /// How long `/complete` may take: a second factor approved in an app stays open that long.
+    pub fn complete_seconds(&self) -> u32 {
+        self.timeouts
+            .and_then(|t| t.complete_seconds)
+            .unwrap_or(COMPLETE_SECONDS)
+    }
+
+    /// The second factor `/initiate` named, when the manifest declares it.
+    pub fn second_factor(&self, id: &str) -> Option<&SecondFactor> {
+        let factors = self.login.second_factors.as_deref().unwrap_or_default();
+        factors.iter().find(|factor| factor.id == id)
     }
 }
 

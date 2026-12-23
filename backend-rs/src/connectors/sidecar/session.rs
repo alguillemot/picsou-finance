@@ -282,6 +282,20 @@ impl SidecarSession {
         Ok(())
     }
 
+    /// Ends the session outside a sync: it is kept, inactive, until its member connects again.
+    /// A sync in flight finds it inactive and writes nothing.
+    pub fn expire(&mut self, at: DateTime<Utc>) -> AppResult<()> {
+        let code = self
+            .bank
+            .require_declared(SidecarErrorCode::SessionExpired)
+            .map_err(|e| refused(e.to_string()))?;
+        self.active = false;
+        self.sync_status = SidecarSyncStatus::Failed;
+        self.last_sync_completed_at = Some(at);
+        self.last_sync_error = Some(code);
+        Ok(())
+    }
+
     /// CIC: a rejected stored password must not be replayed, the site locks the access.
     pub fn reject_credentials(&mut self, completed_at: DateTime<Utc>) {
         self.encrypted_credentials = None;
@@ -449,6 +463,29 @@ pub async fn save<'e>(
     .execute(db)
     .await?;
     Ok(())
+}
+
+/// The external connectors members are connected to: each id, the name it had when a session
+/// was last opened, and how many members hold one.
+pub async fn external_connections<'e>(
+    db: impl DbExec<'e>,
+) -> sqlx::Result<Vec<(String, Option<String>, i64)>> {
+    db::query_as(
+        "SELECT connector_id, max(connector_name), count(*) FROM sidecar_session \
+         WHERE bank = 'EXTERNAL' GROUP BY connector_id ORDER BY connector_id",
+    )
+    .fetch_all(db)
+    .await
+}
+
+/// Forgets every member's session with one external connector; how many there were.
+pub async fn delete_external<'e>(db: impl DbExec<'e>, connector_id: &str) -> sqlx::Result<u64> {
+    let deleted =
+        db::query("DELETE FROM sidecar_session WHERE bank = 'EXTERNAL' AND connector_id = $1")
+            .bind(connector_id)
+            .execute(db)
+            .await?;
+    Ok(deleted.rows_affected())
 }
 
 pub async fn delete<'e>(db: impl DbExec<'e>, id: i64) -> sqlx::Result<()> {

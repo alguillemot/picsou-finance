@@ -1,0 +1,697 @@
+//! A member's connection to an external connector: the sign-in its manifest describes, the
+//! stored session and its removal. What a member types goes to the connector and nowhere else:
+//! it is neither stored nor logged, and no answer or log quotes what the connector said.
+//!
+//! A session remembers the connector it was opened with (the origin of its URL, its name): once
+//! either changes, the session is set aside and never sent to what took its place.
+
+use std::collections::HashMap;
+use std::future::Future;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use axum::extract::{Path, State};
+use axum::response::Response;
+use chrono::{DateTime, Utc};
+use http::{HeaderMap, StatusCode};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+
+use super::manifest::Manifest;
+use super::registry::{Declared, ManifestState};
+use crate::AppState;
+use crate::auth::Auth;
+use crate::connectors::sidecar::keypad::{no_store, spend_token_of};
+use crate::connectors::sidecar::template::error;
+use crate::connectors::sidecar::{
+    AuthInitResponse, SessionStatusResponse, SidecarInitiate, SidecarSession, SidecarSessionState,
+    SyncError, session,
+};
+use crate::db::AsDbHandle;
+use crate::error::{AppError, AppResult, FieldErrors};
+use crate::http::client_ip::ClientIp;
+use crate::http::json::{Errors, Json, Validate};
+use crate::http::rate_limit::{Policy, policies};
+use crate::ledger::members;
+use crate::ledger::sidecar::SidecarErrorCode;
+use crate::routes::Routes;
+
+/// A connector that is declared but cannot be used now; the administrator's list says why.
+pub const UNAVAILABLE: &str = "CONNECTOR_UNAVAILABLE";
+const AUTH_LIMITED: &str =
+    "Too many sign-in attempts with this connector. Please wait before retrying.";
+const COMPLETE_LIMITED: &str =
+    "Too many second-factor attempts with this connector. Please wait before retrying.";
+const INITIATE_FAILED: &str = "Could not sign in with the connector";
+const COMPLETE_FAILED: &str = "Could not finish the sign-in with the connector";
+const NO_SESSION: &str = "The connector opened no session";
+const ATTEMPT_OVER: &str = "This sign-in is over. Start again.";
+const REMOVED_MEANWHILE: &str = "The connection was removed during the sign-in";
+/// An opaque session is a few cookies or tokens: anything larger is not one.
+const SESSION_MAX: usize = 256 * 1024;
+const PROCESS_ID_MAX: usize = 200;
+const CODE_MAX: usize = 64;
+/// The longest value of a field whose manifest sets no `maxLength`.
+const VALUE_MAX: u32 = 1000;
+/// A sign-in waits this long for its second factor.
+const ATTEMPT_KEPT: chrono::Duration = chrono::Duration::minutes(15);
+/// Left to an answer on its way once the connector's own limit has passed.
+const GRACE: Duration = Duration::from_secs(5);
+const LOGOUT_TIMEOUT: Duration = Duration::from_secs(10);
+/// The languages a manifest may be written in; the first is the fallback.
+const LOCALES: [&str; 4] = ["en", "fr", "de", "es"];
+
+pub fn register(routes: &mut Routes) {
+    routes
+        .get("/api/external-connectors", list)
+        .post("/api/external-connectors/{id}/auth", sign_in)
+        .post("/api/external-connectors/{id}/auth/complete", complete)
+        .get("/api/external-connectors/{id}/status", status)
+        .delete("/api/external-connectors/{id}/session", remove);
+}
+
+/// A sign-in waiting for its second factor. Its member is the key it is kept under: nobody else
+/// can finish it.
+#[derive(Debug, Clone)]
+struct Attempt {
+    /// The id the app was given: the connector's own never leaves the backend.
+    process_id: String,
+    connector_process_id: String,
+    /// The id of the second factor asked, among the manifest's.
+    factor: String,
+    expires_at: DateTime<Utc>,
+    /// How many times the connection had been removed when the sign-in started.
+    started: u64,
+}
+
+#[derive(Default)]
+struct Kept {
+    waiting: HashMap<(&'static str, i64), Attempt>,
+    removals: HashMap<(&'static str, i64), u64>,
+}
+
+/// The sign-ins in progress, one per connector and member, in memory: a restart ends them.
+#[derive(Default)]
+pub struct Attempts(Mutex<Kept>);
+
+impl Attempts {
+    fn kept(&self) -> MutexGuard<'_, Kept> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn removals(&self, connector: &'static str, member_id: i64) -> u64 {
+        let kept = self.kept();
+        kept.removals
+            .get(&(connector, member_id))
+            .copied()
+            .unwrap_or(0)
+    }
+
+    /// Starts a sign-in: the one in progress, if any, is over.
+    fn begin(&self, connector: &'static str, member_id: i64, now: DateTime<Utc>) -> u64 {
+        let mut kept = self.kept();
+        kept.waiting.retain(|_, attempt| attempt.expires_at > now);
+        kept.waiting.remove(&(connector, member_id));
+        kept.removals
+            .get(&(connector, member_id))
+            .copied()
+            .unwrap_or(0)
+    }
+
+    /// Keeps the attempt, unless the connection was removed since it started.
+    fn wait(&self, connector: &'static str, member_id: i64, attempt: Attempt) -> bool {
+        let mut kept = self.kept();
+        let removals = kept.removals.get(&(connector, member_id)).copied();
+        if removals.unwrap_or(0) != attempt.started {
+            return false;
+        }
+        kept.waiting.insert((connector, member_id), attempt);
+        true
+    }
+
+    fn find(
+        &self,
+        connector: &'static str,
+        member_id: i64,
+        process_id: &str,
+        now: DateTime<Utc>,
+    ) -> Option<Attempt> {
+        let kept = self.kept();
+        kept.waiting
+            .get(&(connector, member_id))
+            .filter(|attempt| attempt.process_id == process_id && attempt.expires_at > now)
+            .cloned()
+    }
+
+    fn end(&self, connector: &'static str, member_id: i64, process_id: &str) {
+        let mut kept = self.kept();
+        if kept
+            .waiting
+            .get(&(connector, member_id))
+            .is_some_and(|attempt| attempt.process_id == process_id)
+        {
+            kept.waiting.remove(&(connector, member_id));
+        }
+    }
+
+    /// The connection is removed: a sign-in still on its way must not bring it back.
+    fn forget(&self, connector: &'static str, member_id: i64) {
+        let mut kept = self.kept();
+        kept.waiting.remove(&(connector, member_id));
+        *kept.removals.entry((connector, member_id)).or_insert(0) += 1;
+    }
+}
+
+/// What the app reads of a member's connection.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Status {
+    /// A connection is stored, usable or not.
+    connected: bool,
+    #[serde(flatten)]
+    session: SessionStatusResponse,
+}
+
+impl Status {
+    fn of(session: Option<&SidecarSession>) -> Self {
+        Self {
+            connected: session.is_some(),
+            session: session.map_or_else(SessionStatusResponse::inactive, |stored| {
+                SessionStatusResponse::of(stored)
+            }),
+        }
+    }
+}
+
+fn declared<'a>(state: &'a AppState, id: &str) -> AppResult<&'a Declared> {
+    let found = state.connectors.external.find(id);
+    found.ok_or_else(|| AppError::NotFound("No such connector".to_owned()))
+}
+
+async fn ready(state: &AppState, connector: &Declared) -> AppResult<Arc<Manifest>> {
+    let registry = &state.connectors.external;
+    match registry.manifest(connector, state.clock.now()).await {
+        ManifestState::Ready(manifest) => Ok(manifest),
+        _ => Err(AppError::coded(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            UNAVAILABLE,
+            "The connector is unavailable",
+        )),
+    }
+}
+
+/// Whether the session was opened with the connector declared today. `name` is its manifest's,
+/// when one is read: an unreachable connector is not asked, and gets no session either.
+fn bound(session: &SidecarSession, connector: &Declared, name: Option<&str>) -> bool {
+    session.connector_origin.as_deref() == Some(connector.origin())
+        && name.is_none_or(|name| session.connector_name.as_deref() == Some(name))
+}
+
+/// The member's session with this connector. One opened with another connector under the same
+/// id is set aside before anything reads it: kept, inactive, until the member connects again.
+async fn stored(
+    state: &AppState,
+    connector: &Declared,
+    name: Option<&str>,
+    member_id: i64,
+) -> AppResult<Option<SidecarSession>> {
+    let key = connector.owner().key();
+    let found = session::find(&state.db, key, member_id).await?;
+    if found
+        .as_ref()
+        .is_none_or(|session| !session.active || bound(session, connector, name))
+    {
+        return Ok(found);
+    }
+    let mut tx = state.db.begin().await?;
+    members::lock_or_throw(&mut tx, member_id).await?;
+    let mut current = session::find_for_update(&mut tx, key, member_id).await?;
+    if let Some(session) = current
+        .as_mut()
+        .filter(|session| session.active && !bound(session, connector, name))
+    {
+        let now = state.clock.now();
+        session.expire(now)?;
+        session::save(&mut tx, session, now).await?;
+        tracing::warn!(
+            "The {} is not the one a session was opened with: set aside (member={member_id})",
+            connector.owner().label()
+        );
+    }
+    tx.commit().await?;
+    Ok(current)
+}
+
+/// Runs to its end even when the request that asked is gone: a member who closed the app while
+/// approving on their phone is still signed in, as the member they were when they asked.
+async fn detached<T: Send + 'static>(
+    work: impl Future<Output = AppResult<T>> + Send + 'static,
+) -> AppResult<T> {
+    tokio::spawn(work)
+        .await
+        .map_err(|_| AppError::internal("a connector call stopped before its end"))?
+}
+
+fn spend(
+    state: &AppState,
+    policy: &Policy,
+    connector: &Declared,
+    ip: &ClientIp,
+    detail: &str,
+) -> Option<Response> {
+    let key = format!("{}|{}", connector.id, ip.as_java_string());
+    spend_token_of(state, policy, &key, detail)
+}
+
+/// GET /api/external-connectors: the declared connectors, what the app shows of each, and the
+/// member's own connection.
+async fn list(State(state): State<AppState>, auth: Auth) -> AppResult<axum::Json<Vec<Value>>> {
+    let registry = &state.connectors.external;
+    let now = state.clock.now();
+    let manifests = futures::future::join_all(
+        registry
+            .declared()
+            .iter()
+            .map(|connector| registry.manifest(connector, now)),
+    )
+    .await;
+    let mut listed = Vec::with_capacity(manifests.len());
+    for (connector, manifest) in registry.declared().iter().zip(manifests) {
+        let manifest = match manifest {
+            ManifestState::Ready(manifest) => Some(manifest),
+            _ => None,
+        };
+        let name = manifest.as_deref().map(|manifest| manifest.name.as_str());
+        let session = stored(&state, connector, name, auth.member_id).await?;
+        let mut entry = match &manifest {
+            Some(manifest) => serde_json::to_value(manifest.shown()).map_err(AppError::internal)?,
+            // Not told why: only the name the connection was opened under, when there is one.
+            None => match session.as_ref().and_then(|s| s.connector_name.as_deref()) {
+                Some(name) => json!({ "name": name }),
+                None => json!({}),
+            },
+        };
+        entry["id"] = json!(connector.id);
+        entry["status"] = json!(if manifest.is_some() {
+            "READY"
+        } else {
+            "UNAVAILABLE"
+        });
+        entry["session"] =
+            serde_json::to_value(Status::of(session.as_ref())).map_err(AppError::internal)?;
+        listed.push(entry);
+    }
+    Ok(axum::Json(listed))
+}
+
+/// GET …/status: what is stored, for any declared connector. It never calls the connector: the
+/// name is compared with the manifest last read, when one is kept.
+async fn status(
+    State(state): State<AppState>,
+    auth: Auth,
+    Path(id): Path<String>,
+) -> AppResult<axum::Json<Status>> {
+    let connector = declared(&state, &id)?;
+    let kept = state
+        .connectors
+        .external
+        .kept(connector.id, state.clock.now());
+    let name = match &kept {
+        Some(ManifestState::Ready(manifest)) => Some(manifest.name.as_str()),
+        _ => None,
+    };
+    let session = stored(&state, connector, name, auth.member_id).await?;
+    Ok(axum::Json(Status::of(session.as_ref())))
+}
+
+/// The values of the sign-in form. Read without a strict reader: a refusal must never repeat a
+/// value, and names a field only by an id the form has.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SignIn {
+    fields: HashMap<String, Value>,
+}
+
+impl Validate for SignIn {
+    fn validate(&self, _: &mut Errors) {}
+}
+
+/// The values the manifest's form accepts, by field id; an optional field left empty is left out.
+fn form_values(
+    manifest: &Manifest,
+    sent: &HashMap<String, Value>,
+) -> AppResult<Map<String, Value>> {
+    let form = &manifest.login.fields;
+    let mut errors = FieldErrors::new();
+    if sent
+        .keys()
+        .any(|id| form.iter().all(|field| field.id != *id))
+    {
+        errors.insert(
+            "fields".to_owned(),
+            "has a field the sign-in form does not".to_owned(),
+        );
+    }
+    let mut values = Map::new();
+    for field in form {
+        let mut refuse = |message: String| errors.insert(format!("fields.{}", field.id), message);
+        let value = match sent.get(&field.id) {
+            None => "",
+            Some(Value::String(value)) => value,
+            Some(_) => {
+                refuse("must be a string".to_owned());
+                continue;
+            }
+        };
+        if value.is_empty() {
+            if field.required == Some(true) {
+                refuse("is required".to_owned());
+            }
+            continue;
+        }
+        let length = u32::try_from(value.chars().count()).unwrap_or(u32::MAX);
+        let (min, max) = (
+            field.min_length.unwrap_or(1),
+            field.max_length.map_or(VALUE_MAX, |max| max.min(VALUE_MAX)),
+        );
+        let choices = field.options.as_deref().unwrap_or_default();
+        if length < min || length > max {
+            refuse(format!("must be {min} to {max} characters"));
+        } else if !choices.is_empty() && choices.iter().all(|choice| choice.value != value) {
+            refuse("must be one of the choices".to_owned());
+        } else {
+            values.insert(field.id.clone(), json!(value));
+        }
+    }
+    if errors.is_empty() {
+        Ok(values)
+    } else {
+        Err(AppError::Validation(errors))
+    }
+}
+
+/// The language the connector is asked to speak to the member in (a code sent by SMS).
+fn locale(headers: &HeaderMap) -> &'static str {
+    let preferred = headers
+        .get(http::header::ACCEPT_LANGUAGE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split([',', ';', '-', '_']).next())
+        .map(|tag| tag.trim().to_ascii_lowercase())
+        .unwrap_or_default();
+    let known = LOCALES.into_iter().find(|locale| *locale == preferred);
+    known.unwrap_or(LOCALES[0])
+}
+
+/// POST …/auth: signs in with the values of the form. A body the form refuses spends neither
+/// the budget nor a call to the connector.
+async fn sign_in(
+    State(state): State<AppState>,
+    auth: Auth,
+    ip: ClientIp,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    Json(body): Json<SignIn>,
+) -> AppResult<Response> {
+    let connector = declared(&state, &id)?;
+    let manifest = ready(&state, connector).await?;
+    let fields = form_values(&manifest, &body.fields)?;
+    if let Some(limited) = spend(
+        &state,
+        &policies::EXTERNAL_AUTH,
+        connector,
+        &ip,
+        AUTH_LIMITED,
+    ) {
+        return Ok(limited);
+    }
+    let attempts = &state.connectors.external.attempts;
+    let started = attempts.begin(connector.id, auth.member_id, state.clock.now());
+    let request = json!({ "fields": fields, "locale": locale(&headers) });
+    let opening = open(
+        state.clone(),
+        connector.clone(),
+        manifest,
+        request,
+        auth.member_id,
+        started,
+    );
+    Ok(no_store(detached(opening).await?))
+}
+
+async fn open(
+    state: AppState,
+    connector: Declared,
+    manifest: Arc<Manifest>,
+    request: Value,
+    member_id: i64,
+    started: u64,
+) -> AppResult<AuthInitResponse> {
+    let registry = &state.connectors.external;
+    let client = registry.client(&connector, SidecarErrorCode::AuthAttemptExpired);
+    let timeout = Duration::from_secs(manifest.initiate_seconds().into()) + GRACE;
+    let answer: SidecarInitiate = client
+        .post(
+            "/initiate",
+            &request,
+            timeout,
+            INITIATE_FAILED,
+            Some(SidecarErrorCode::InvalidCredentials),
+        )
+        .await?;
+    if !answer.mfa_required {
+        let session = answer.session_state;
+        store(&state, &connector, &manifest, member_id, session, started).await?;
+        return Ok(AuthInitResponse {
+            process_id: None,
+            mfa_required: false,
+            mfa_type: None,
+        });
+    }
+    let asked = answer.mfa_type.as_deref();
+    let factor = asked
+        .and_then(|id| manifest.second_factor(id))
+        .ok_or_else(|| {
+            let message = "The connector asked for a second factor it does not declare";
+            error(SidecarErrorCode::MfaTypeUnsupported, message)
+        })?;
+    let connector_process_id = answer
+        .process_id
+        .filter(|id| !id.trim().is_empty() && id.len() <= PROCESS_ID_MAX)
+        .ok_or_else(|| error(SidecarErrorCode::InvalidData, INITIATE_FAILED))?;
+    let attempt = Attempt {
+        process_id: uuid::Uuid::new_v4().to_string(),
+        connector_process_id,
+        factor: factor.id.clone(),
+        expires_at: state.clock.now() + ATTEMPT_KEPT,
+        started,
+    };
+    let process_id = attempt.process_id.clone();
+    if !registry.attempts.wait(connector.id, member_id, attempt) {
+        return Err(error(SidecarErrorCode::SessionExpired, REMOVED_MEANWHILE).into());
+    }
+    Ok(AuthInitResponse {
+        process_id: Some(process_id),
+        mfa_required: true,
+        mfa_type: Some(factor.id.clone()),
+    })
+}
+
+/// Stores the session the connector opened, bound to the connector as it is today. A removal
+/// of the connection since the sign-in started wins: the member lock orders the two.
+async fn store(
+    state: &AppState,
+    connector: &Declared,
+    manifest: &Manifest,
+    member_id: i64,
+    session_state: Option<String>,
+    started: u64,
+) -> AppResult<SidecarSession> {
+    let plain = session_state
+        .filter(|session| !session.trim().is_empty() && session.len() <= SESSION_MAX)
+        .ok_or_else(|| error(SidecarErrorCode::InvalidData, NO_SESSION))?;
+    let mut tx = state.db.begin().await?;
+    members::lock_or_throw(&mut tx, member_id).await?;
+    let attempts = &state.connectors.external.attempts;
+    if attempts.removals(connector.id, member_id) != started {
+        return Err(error(SidecarErrorCode::SessionExpired, REMOVED_MEANWHILE).into());
+    }
+    let owner = connector.owner();
+    let stored = owner
+        .replace_session(state, &mut tx.as_handle(), member_id, &plain, |draft| {
+            draft.connector_origin = Some(connector.origin().to_owned());
+            draft.connector_name = Some(manifest.name.clone());
+            Ok(())
+        })
+        .await?;
+    tx.commit().await?;
+    Ok(stored)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Complete {
+    process_id: String,
+    code: Option<String>,
+}
+
+impl Validate for Complete {
+    fn validate(&self, _: &mut Errors) {}
+}
+
+/// POST …/auth/complete: finishes the member's sign-in in progress, with the code they were
+/// sent or, for an approval in an app, by waiting for it.
+async fn complete(
+    State(state): State<AppState>,
+    auth: Auth,
+    ip: ClientIp,
+    Path(id): Path<String>,
+    Json(body): Json<Complete>,
+) -> AppResult<Response> {
+    let connector = declared(&state, &id)?;
+    let manifest = ready(&state, connector).await?;
+    let over = || error(SidecarErrorCode::AuthAttemptExpired, ATTEMPT_OVER);
+    let attempts = &state.connectors.external.attempts;
+    let now = state.clock.now();
+    let attempt = attempts
+        .find(connector.id, auth.member_id, &body.process_id, now)
+        .ok_or_else(over)?;
+    let factor = manifest.second_factor(&attempt.factor).ok_or_else(over)?;
+    let typed = factor.factor_type == "code";
+    let length = body.code.as_ref().map(|code| code.chars().count());
+    let refusal = match (typed, length) {
+        (true, Some(length)) if (1..=CODE_MAX).contains(&length) => None,
+        (true, _) => Some(format!("must be 1 to {CODE_MAX} characters")),
+        (false, None) => None,
+        (false, Some(_)) => Some("must be left out: this factor is approved in an app".to_owned()),
+    };
+    if let Some(message) = refusal {
+        let refused = FieldErrors::from([("code".to_owned(), message)]);
+        return Err(AppError::Validation(refused));
+    }
+    let policy = &policies::EXTERNAL_COMPLETE;
+    if let Some(limited) = spend(&state, policy, connector, &ip, COMPLETE_LIMITED) {
+        return Ok(limited);
+    }
+    let finishing = finish(
+        state.clone(),
+        connector.clone(),
+        manifest,
+        attempt,
+        body.code,
+        auth.member_id,
+    );
+    Ok(no_store(detached(finishing).await?))
+}
+
+async fn finish(
+    state: AppState,
+    connector: Declared,
+    manifest: Arc<Manifest>,
+    attempt: Attempt,
+    code: Option<String>,
+    member_id: i64,
+) -> AppResult<Status> {
+    let registry = &state.connectors.external;
+    let client = registry.client(&connector, SidecarErrorCode::AuthAttemptExpired);
+    let mut request = json!({ "processId": attempt.connector_process_id });
+    if let Some(code) = code {
+        request["code"] = json!(code);
+    }
+    let timeout = Duration::from_secs(manifest.complete_seconds().into()) + GRACE;
+    let answer: Result<SidecarSessionState, SyncError> = client
+        .post(
+            "/complete",
+            &request,
+            timeout,
+            COMPLETE_FAILED,
+            Some(SidecarErrorCode::InvalidOtp),
+        )
+        .await;
+    let end = || {
+        registry
+            .attempts
+            .end(connector.id, member_id, &attempt.process_id);
+    };
+    let answer = match answer {
+        Ok(answer) => answer,
+        Err(refused) => {
+            // A wrong code may be typed again, an outage tried again: the rest ends the attempt.
+            if ends_attempt(&refused) {
+                end();
+            }
+            return Err(refused.into());
+        }
+    };
+    end();
+    let session = answer.session_state;
+    let stored = store(
+        &state,
+        &connector,
+        &manifest,
+        member_id,
+        session,
+        attempt.started,
+    )
+    .await?;
+    Ok(Status::of(Some(&stored)))
+}
+
+fn ends_attempt(refused: &SyncError) -> bool {
+    use SidecarErrorCode::{AppValidationCancelled, AppValidationTimeout, AuthAttemptExpired};
+    [
+        AuthAttemptExpired,
+        AppValidationTimeout,
+        AppValidationCancelled,
+    ]
+    .iter()
+    .any(|code| refused.code() == Some(code.as_str()))
+}
+
+/// DELETE …/session: forgets the connection, whatever the connector's state. The connector is
+/// then asked to sign out when it says it can: its answer changes nothing.
+async fn remove(
+    State(state): State<AppState>,
+    auth: Auth,
+    Path(id): Path<String>,
+) -> AppResult<StatusCode> {
+    let connector = declared(&state, &id)?;
+    detached(forget(state.clone(), connector.clone(), auth.member_id)).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn forget(state: AppState, connector: Declared, member_id: i64) -> AppResult<()> {
+    let registry = &state.connectors.external;
+    let mut tx = state.db.begin().await?;
+    members::lock_or_throw(&mut tx, member_id).await?;
+    registry.attempts.forget(connector.id, member_id);
+    let key = connector.owner().key();
+    let existing = session::find_for_update(&mut tx, key, member_id).await?;
+    if let Some(existing) = &existing {
+        session::delete(&mut tx, existing.id).await?;
+    }
+    tx.commit().await?;
+    let Some(existing) = existing else {
+        return Ok(());
+    };
+    let ManifestState::Ready(manifest) = registry.manifest(&connector, state.clock.now()).await
+    else {
+        return Ok(());
+    };
+    // A session is only ever sent to the connector it was opened with.
+    if !manifest.can_logout() || !bound(&existing, &connector, Some(&manifest.name)) {
+        return Ok(());
+    }
+    let Ok(plain) = state.crypto.decrypt(&existing.session_state) else {
+        return Ok(());
+    };
+    let client = registry.client(&connector, SidecarErrorCode::SessionExpired);
+    let request = json!({ "sessionState": plain });
+    let signed_out = client.post_raw("/logout", &request, LOGOUT_TIMEOUT).await;
+    if !signed_out.is_ok_and(|answer| answer.is_success()) {
+        tracing::info!(
+            "The {} did not sign out (member={member_id}): the connection is forgotten all the same",
+            connector.owner().label()
+        );
+    }
+    Ok(())
+}

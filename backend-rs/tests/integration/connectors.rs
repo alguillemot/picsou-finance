@@ -17,6 +17,7 @@ mod cmes;
 mod corum;
 mod degiro;
 mod external;
+mod external_connection;
 mod fortuneo;
 mod lbp;
 mod natixis;
