@@ -156,7 +156,13 @@ async fn the_connectors_are_listed_with_their_form_and_the_members_connection() 
 async fn signing_in_stores_a_session_bound_to_the_connector() {
     let (server, app) = my_club().await;
     let (alice, alice_id) = member(&app, "alice").await;
-    let first = answers(&server, KEY, "/initiate", ok(json!({"sessionState": SESSION}))).await;
+    let first = answers(
+        &server,
+        KEY,
+        "/initiate",
+        ok(json!({"sessionState": SESSION})),
+    )
+    .await;
 
     let answer = alice
         .post("/api/external-connectors/my-club/auth")
@@ -180,7 +186,10 @@ async fn signing_in_stores_a_session_bound_to_the_connector() {
     assert_eq!(row.connector_name.as_deref(), Some("My Club"));
     // Encrypted at rest, with the key every session is.
     assert_ne!(row.session_state, SESSION);
-    assert_eq!(app.state.crypto.decrypt(&row.session_state).unwrap(), SESSION);
+    assert_eq!(
+        app.state.crypto.decrypt(&row.session_state).unwrap(),
+        SESSION
+    );
     assert_eq!(
         status(&alice, "my-club").await,
         json!({"connected": true, "isActive": true, "syncStatus": "IDLE"})
@@ -188,7 +197,13 @@ async fn signing_in_stores_a_session_bound_to_the_connector() {
 
     // A refused sign-in leaves the connection as it was; one that opens a session replaces it.
     drop(first);
-    let refusing = answers(&server, KEY, "/initiate", refusal(401, "INVALID_CREDENTIALS")).await;
+    let refusing = answers(
+        &server,
+        KEY,
+        "/initiate",
+        refusal(401, "INVALID_CREDENTIALS"),
+    )
+    .await;
     let refused = sign_in(&alice, "my-club", "ada@example.org").await;
     assert_eq!(
         (refused.status, refused.json()["code"].clone()),
@@ -196,8 +211,17 @@ async fn signing_in_stores_a_session_bound_to_the_connector() {
     );
     assert_eq!(stored(&app, "my-club", alice_id).await.unwrap().id, row.id);
     drop(refusing);
-    let _again = answers(&server, KEY, "/initiate", ok(json!({"sessionState": "another-session-0002"}))).await;
-    assert_eq!(sign_in(&alice, "my-club", "ada@example.org").await.status, 200);
+    let _again = answers(
+        &server,
+        KEY,
+        "/initiate",
+        ok(json!({"sessionState": "another-session-0002"})),
+    )
+    .await;
+    assert_eq!(
+        sign_in(&alice, "my-club", "ada@example.org").await.status,
+        200
+    );
     let replaced = stored(&app, "my-club", alice_id).await.unwrap();
     assert_ne!(replaced.id, row.id);
     let plain = app.state.crypto.decrypt(&replaced.session_state).unwrap();
@@ -217,25 +241,61 @@ async fn a_value_the_form_refuses_never_reaches_the_connector() {
     let server = connector(KEY, ok(with_choice)).await;
     let app = app(&[("my-club", &server.uri(), KEY)]).await;
     let (alice, _) = member(&app, "alice").await;
-    let _initiate = answers(&server, KEY, "/initiate", ok(json!({"sessionState": SESSION}))).await;
+    let _initiate = answers(
+        &server,
+        KEY,
+        "/initiate",
+        ok(json!({"sessionState": SESSION})),
+    )
+    .await;
     let route = "/api/external-connectors/my-club/auth";
 
     let cases = [
-        (json!({"email": "ada@example.org"}), "fields.password", "is required"),
-        (json!({"email": "", "password": PASSWORD}), "fields.email", "is required"),
-        (json!({"email": "a".repeat(255), "password": PASSWORD}), "fields.email", "must be 1 to 254 characters"),
-        (json!({"email": "ada@example.org", "password": 12345678}), "fields.password", "must be a string"),
-        (json!({"email": "ada@example.org", "password": PASSWORD, "region": "west"}), "fields.region", "must be one of the choices"),
-        (json!({"email": "ada@example.org", "password": PASSWORD, "otp": CODE}), "fields", "has a field the sign-in form does not"),
+        (
+            json!({"email": "ada@example.org"}),
+            "fields.password",
+            "is required",
+        ),
+        (
+            json!({"email": "", "password": PASSWORD}),
+            "fields.email",
+            "is required",
+        ),
+        (
+            json!({"email": "a".repeat(255), "password": PASSWORD}),
+            "fields.email",
+            "must be 1 to 254 characters",
+        ),
+        (
+            json!({"email": "ada@example.org", "password": 12345678}),
+            "fields.password",
+            "must be a string",
+        ),
+        (
+            json!({"email": "ada@example.org", "password": PASSWORD, "region": "west"}),
+            "fields.region",
+            "must be one of the choices",
+        ),
+        (
+            json!({"email": "ada@example.org", "password": PASSWORD, "otp": CODE}),
+            "fields",
+            "has a field the sign-in form does not",
+        ),
     ];
     for (fields, field, message) in cases {
-        let response = alice.post(route).json(&json!({ "fields": fields })).send().await;
+        let response = alice
+            .post(route)
+            .json(&json!({ "fields": fields }))
+            .send()
+            .await;
         assert_eq!(response.status, 422, "{field}: {}", response.text());
         assert_eq!(response.json()["errors"], json!({ field: message }));
         assert!(!response.text().contains(PASSWORD), "{field}");
     }
     // A body that is not the form's shape says nothing of what it held.
-    let shapeless = alice.post(route).json(&json!({"fields": {}, "password": PASSWORD}));
+    let shapeless = alice
+        .post(route)
+        .json(&json!({"fields": {}, "password": PASSWORD}));
     let shapeless = shapeless.send().await;
     assert_eq!(shapeless.status, 400);
     assert!(!shapeless.text().contains(PASSWORD));
@@ -243,14 +303,28 @@ async fn a_value_the_form_refuses_never_reaches_the_connector() {
 
     // None of these spent the sign-in budget; an optional field left empty is left out.
     let fields = json!({"email": "ada@example.org", "password": PASSWORD, "region": ""});
-    let accepted = alice.post(route).json(&json!({ "fields": fields })).send().await;
+    let accepted = alice
+        .post(route)
+        .json(&json!({ "fields": fields }))
+        .send()
+        .await;
     assert_eq!(accepted.status, 200, "{}", accepted.text());
     let chosen = json!({"email": "ada@example.org", "password": PASSWORD, "region": "south"});
-    let accepted = alice.post(route).json(&json!({ "fields": chosen.clone() })).send().await;
+    let accepted = alice
+        .post(route)
+        .json(&json!({ "fields": chosen.clone() }))
+        .send()
+        .await;
     assert_eq!(accepted.status, 200, "{}", accepted.text());
     let sent = received(&server, "/initiate").await;
-    assert_eq!(sent[0]["fields"], json!({"email": "ada@example.org", "password": PASSWORD}));
-    assert_eq!((&sent[1]["fields"], &sent[1]["locale"]), (&chosen, &json!("en")));
+    assert_eq!(
+        sent[0]["fields"],
+        json!({"email": "ada@example.org", "password": PASSWORD})
+    );
+    assert_eq!(
+        (&sent[1]["fields"], &sent[1]["locale"]),
+        (&chosen, &json!("en"))
+    );
 }
 
 #[tokio::test]
@@ -265,35 +339,60 @@ async fn a_second_factor_is_finished_by_the_member_who_started_it() {
     let started = sign_in(&alice, "my-club", "ada@example.org").await;
     assert_eq!(started.status, 200, "{}", started.text());
     let started = started.json();
-    assert_eq!((&started["mfaRequired"], &started["mfaType"]), (&json!(true), &json!("OTP")));
+    assert_eq!(
+        (&started["mfaRequired"], &started["mfaType"]),
+        (&json!(true), &json!("OTP"))
+    );
     // The app is given an id of Picsou's own: the connector's never leaves the backend.
-    let process_id = started["processId"].as_str().expect("a process id").to_owned();
+    let process_id = started["processId"]
+        .as_str()
+        .expect("a process id")
+        .to_owned();
     assert_ne!(process_id, "their-process-1");
     assert!(stored(&app, "my-club", alice_id).await.is_none());
 
     // Another member cannot finish it, whatever they send.
-    let stolen = bob.post(complete).json(&json!({"processId": process_id, "code": CODE}));
+    let stolen = bob
+        .post(complete)
+        .json(&json!({"processId": process_id, "code": CODE}));
     let stolen = stolen.send().await;
     assert_eq!(
         (stolen.status, stolen.json()["code"].clone()),
         (422, json!("AUTH_ATTEMPT_EXPIRED"))
     );
     // A code is needed for a factor that is typed.
-    let codeless = alice.post(complete).json(&json!({"processId": process_id})).send().await;
-    assert_eq!(codeless.json()["errors"], json!({"code": "must be 1 to 64 characters"}));
+    let codeless = alice
+        .post(complete)
+        .json(&json!({"processId": process_id}))
+        .send()
+        .await;
+    assert_eq!(
+        codeless.json()["errors"],
+        json!({"code": "must be 1 to 64 characters"})
+    );
     assert!(received(&server, "/complete").await.is_empty());
 
     // A wrong code may be typed again.
     let wrong = answers(&server, KEY, "/complete", refusal(401, "INVALID_OTP")).await;
-    let refused = alice.post(complete).json(&json!({"processId": process_id, "code": "000000"}));
+    let refused = alice
+        .post(complete)
+        .json(&json!({"processId": process_id, "code": "000000"}));
     let refused = refused.send().await;
     assert_eq!(
         (refused.status, refused.json()["code"].clone()),
         (422, json!("INVALID_OTP"))
     );
     drop(wrong);
-    let _right = answers(&server, KEY, "/complete", ok(json!({"sessionState": SESSION}))).await;
-    let finished = alice.post(complete).json(&json!({"processId": process_id, "code": CODE}));
+    let _right = answers(
+        &server,
+        KEY,
+        "/complete",
+        ok(json!({"sessionState": SESSION})),
+    )
+    .await;
+    let finished = alice
+        .post(complete)
+        .json(&json!({"processId": process_id, "code": CODE}));
     let finished = finished.send().await;
     assert_eq!(finished.status, 200, "{}", finished.text());
     assert_eq!(
@@ -305,18 +404,27 @@ async fn a_second_factor_is_finished_by_the_member_who_started_it() {
         json!({"processId": "their-process-1", "code": CODE})
     );
     let row = stored(&app, "my-club", alice_id).await.expect("a session");
-    assert_eq!(app.state.crypto.decrypt(&row.session_state).unwrap(), SESSION);
+    assert_eq!(
+        app.state.crypto.decrypt(&row.session_state).unwrap(),
+        SESSION
+    );
     assert!(stored(&app, "my-club", bob_id).await.is_none());
 
     // Finished, the attempt is over; and a new sign-in ends the one before it.
-    let again = alice.post(complete).json(&json!({"processId": process_id, "code": CODE}));
+    let again = alice
+        .post(complete)
+        .json(&json!({"processId": process_id, "code": CODE}));
     assert_eq!(again.send().await.json()["code"], "AUTH_ATTEMPT_EXPIRED");
     let first = sign_in(&bob, "my-club", "bob@example.org").await.json();
     let second = sign_in(&bob, "my-club", "bob@example.org").await.json();
     assert_ne!(first["processId"], second["processId"]);
-    let replaced = bob.post(complete).json(&json!({"processId": first["processId"], "code": CODE}));
+    let replaced = bob
+        .post(complete)
+        .json(&json!({"processId": first["processId"], "code": CODE}));
     assert_eq!(replaced.send().await.json()["code"], "AUTH_ATTEMPT_EXPIRED");
-    let current = bob.post(complete).json(&json!({"processId": second["processId"], "code": CODE}));
+    let current = bob
+        .post(complete)
+        .json(&json!({"processId": second["processId"], "code": CODE}));
     assert_eq!(current.send().await.status, 200);
 }
 
@@ -380,19 +488,41 @@ async fn no_secret_reaches_a_log_or_an_answer() {
     let echo = answers(&server, KEY, "/complete", refusal(401, CODE)).await;
     answers_read.push(alice.post(complete).json(&body).send().await);
     drop(echo);
-    let _complete = answers(&server, KEY, "/complete", ok(json!({"sessionState": SESSION}))).await;
+    let _complete = answers(
+        &server,
+        KEY,
+        "/complete",
+        ok(json!({"sessionState": SESSION})),
+    )
+    .await;
     answers_read.push(alice.post(complete).json(&body).send().await);
     answers_read.push(alice.get("/api/external-connectors").send().await);
-    answers_read.push(alice.get("/api/external-connectors/my-club/status").send().await);
+    answers_read.push(
+        alice
+            .get("/api/external-connectors/my-club/status")
+            .send()
+            .await,
+    );
     let _logout = answers(&server, KEY, "/logout", refusal(500, SESSION)).await;
-    answers_read.push(alice.delete("/api/external-connectors/my-club/session").send().await);
+    answers_read.push(
+        alice
+            .delete("/api/external-connectors/my-club/session")
+            .send()
+            .await,
+    );
 
-    let statuses: Vec<u16> = answers_read.iter().map(|answer| answer.status.as_u16()).collect();
+    let statuses: Vec<u16> = answers_read
+        .iter()
+        .map(|answer| answer.status.as_u16())
+        .collect();
     assert_eq!(statuses, [422, 422, 200, 422, 200, 200, 200, 204]);
     assert_eq!(answers_read[0].json()["code"], "INVALID_CREDENTIALS");
     assert_eq!(answers_read[1].json()["code"], "UPSTREAM_UNAVAILABLE");
     assert_eq!(answers_read[3].json()["code"], "INVALID_OTP");
-    assert_eq!(received(&server, "/logout").await, [json!({"sessionState": SESSION})]);
+    assert_eq!(
+        received(&server, "/logout").await,
+        [json!({"sessionState": SESSION})]
+    );
     let logged = String::from_utf8_lossy(&logs.0.lock().expect("log lock")).into_owned();
     // The capture saw the refusals, so what follows is not vacuous.
     assert!(logged.contains("outside the contract"), "{logged}");
@@ -400,7 +530,11 @@ async fn no_secret_reaches_a_log_or_an_answer() {
     for secret in [PASSWORD, CODE, SESSION, KEY, "their-process-1"] {
         assert!(!logged.contains(secret), "{secret} in the logs: {logged}");
         for answer in &answers_read {
-            assert!(!answer.text().contains(secret), "{secret} in {}", answer.text());
+            assert!(
+                !answer.text().contains(secret),
+                "{secret} in {}",
+                answer.text()
+            );
         }
     }
 }
@@ -420,7 +554,11 @@ async fn two_members_and_two_connectors_never_cross() {
     other_manifest["name"] = json!("Other Club");
     let club = connector(KEY, ok(manifest())).await;
     let other = connector(OTHER_KEY, ok(other_manifest)).await;
-    let app = app(&[("my-club", &club.uri(), KEY), ("other", &other.uri(), OTHER_KEY)]).await;
+    let app = app(&[
+        ("my-club", &club.uri(), KEY),
+        ("other", &other.uri(), OTHER_KEY),
+    ])
+    .await;
     let (alice, alice_id) = member(&app, "alice").await;
     let (bob, bob_id) = member(&app, "bob").await;
     // Each mock answers to its own key alone: a call with the other's finds nothing.
@@ -438,7 +576,10 @@ async fn two_members_and_two_connectors_never_cross() {
 
     let people = [(alice_id, "alice@example.org"), (bob_id, "bob@example.org")];
     for (member_id, email) in people {
-        for (id, origin, name) in [("my-club", club.uri(), "My Club"), ("other", other.uri(), "Other Club")] {
+        for (id, origin, name) in [
+            ("my-club", club.uri(), "My Club"),
+            ("other", other.uri(), "Other Club"),
+        ] {
             let row = stored(&app, id, member_id).await.expect("a session");
             let plain = app.state.crypto.decrypt(&row.session_state).unwrap();
             assert_eq!(plain, format!("session:{id}:{email}"));
@@ -447,7 +588,10 @@ async fn two_members_and_two_connectors_never_cross() {
         }
     }
     // Removing one connection signs out that member from that connector, and nothing else.
-    let removed = bob.delete("/api/external-connectors/my-club/session").send().await;
+    let removed = bob
+        .delete("/api/external-connectors/my-club/session")
+        .send()
+        .await;
     assert_eq!(removed.status, 204);
     assert_eq!(
         received(&club, "/logout").await,
@@ -465,8 +609,17 @@ async fn two_members_and_two_connectors_never_cross() {
 async fn a_deleted_member_leaves_no_session() {
     let (server, app) = my_club().await;
     let (bob, bob_id) = member(&app, "bob").await;
-    let _initiate = answers(&server, KEY, "/initiate", ok(json!({"sessionState": SESSION}))).await;
-    assert_eq!(sign_in(&bob, "my-club", "bob@example.org").await.status, 200);
+    let _initiate = answers(
+        &server,
+        KEY,
+        "/initiate",
+        ok(json!({"sessionState": SESSION})),
+    )
+    .await;
+    assert_eq!(
+        sign_in(&bob, "my-club", "bob@example.org").await.status,
+        200
+    );
     assert!(stored(&app, "my-club", bob_id).await.is_some());
 
     let (administrator, _) = admin(&app).await;
@@ -485,8 +638,17 @@ async fn a_connector_no_longer_declared_keeps_its_sessions_for_the_administrator
     let (server, app) = my_club().await;
     let (alice, alice_id) = member(&app, "alice").await;
     let (administrator, _) = admin(&app).await;
-    let _initiate = answers(&server, KEY, "/initiate", ok(json!({"sessionState": SESSION}))).await;
-    assert_eq!(sign_in(&alice, "my-club", "ada@example.org").await.status, 200);
+    let _initiate = answers(
+        &server,
+        KEY,
+        "/initiate",
+        ok(json!({"sessionState": SESSION})),
+    )
+    .await;
+    assert_eq!(
+        sign_in(&alice, "my-club", "ada@example.org").await.status,
+        200
+    );
     // What a connector leaves behind once it is taken out of the declaration.
     let left_behind = NewSession {
         bank: SidecarBank::External,
@@ -507,10 +669,17 @@ async fn a_connector_no_longer_declared_keeps_its_sessions_for_the_administrator
     // Its member is shown nothing of it, and nothing can use it.
     let listed = alice.get("/api/external-connectors").send().await.json();
     assert_eq!(listed.as_array().unwrap().len(), 1);
-    let gone = alice.get("/api/external-connectors/old-club/status").send().await;
+    let gone = alice
+        .get("/api/external-connectors/old-club/status")
+        .send()
+        .await;
     assert_eq!(gone.status, 404);
     // The administrator sees it, under the name it was opened with, and removes it.
-    let seen = administrator.get("/api/admin/external-connectors").send().await.json();
+    let seen = administrator
+        .get("/api/admin/external-connectors")
+        .send()
+        .await
+        .json();
     assert_eq!(
         seen,
         json!([
@@ -540,10 +709,22 @@ async fn a_session_is_set_aside_once_its_connector_is_another() {
     let app = app(&[("my-club", &server.uri(), KEY)]).await;
     let (alice, alice_id) = member(&app, "alice").await;
     let (bob, bob_id) = member(&app, "bob").await;
-    let _initiate = answers(&server, KEY, "/initiate", ok(json!({"sessionState": SESSION}))).await;
+    let _initiate = answers(
+        &server,
+        KEY,
+        "/initiate",
+        ok(json!({"sessionState": SESSION})),
+    )
+    .await;
     let _logout = answers(&server, KEY, "/logout", ResponseTemplate::new(204)).await;
-    assert_eq!(sign_in(&alice, "my-club", "ada@example.org").await.status, 200);
-    assert_eq!(sign_in(&bob, "my-club", "bob@example.org").await.status, 200);
+    assert_eq!(
+        sign_in(&alice, "my-club", "ada@example.org").await.status,
+        200
+    );
+    assert_eq!(
+        sign_in(&bob, "my-club", "bob@example.org").await.status,
+        200
+    );
     let aside = json!({
         "connected": true, "isActive": false, "syncStatus": "FAILED",
         "lastSyncCompletedAt": "2026-01-15T10:11:00Z", "lastSyncError": "SESSION_EXPIRED"
@@ -556,12 +737,18 @@ async fn a_session_is_set_aside_once_its_connector_is_another() {
     let _second = serves(renamed).await;
     app.clock.advance(Duration::from_secs(11 * 60));
     let listed = alice.get("/api/external-connectors").send().await.json();
-    assert_eq!((&listed[0]["name"], &listed[0]["session"]), (&json!("Another Club"), &aside));
+    assert_eq!(
+        (&listed[0]["name"], &listed[0]["session"]),
+        (&json!("Another Club"), &aside)
+    );
     assert_eq!(status(&alice, "my-club").await, aside);
     let row = stored(&app, "my-club", alice_id).await.expect("kept");
     assert!(!row.active);
     // Kept, it is never sent to what took the connector's place: not even to sign out.
-    let removed = alice.delete("/api/external-connectors/my-club/session").send().await;
+    let removed = alice
+        .delete("/api/external-connectors/my-club/session")
+        .send()
+        .await;
     assert_eq!(removed.status, 204);
     assert!(received(&server, "/logout").await.is_empty());
     assert!(stored(&app, "my-club", alice_id).await.is_none());
@@ -576,7 +763,10 @@ async fn a_session_is_set_aside_once_its_connector_is_another() {
         .unwrap();
     assert_eq!(status(&bob, "my-club").await, aside);
     // Connecting again binds the new session to the connector of today.
-    assert_eq!(sign_in(&bob, "my-club", "bob@example.org").await.status, 200);
+    assert_eq!(
+        sign_in(&bob, "my-club", "bob@example.org").await.status,
+        200
+    );
     let row = stored(&app, "my-club", bob_id).await.unwrap();
     assert_eq!(row.connector_name.as_deref(), Some("Another Club"));
     assert_eq!(status(&bob, "my-club").await["isActive"], true);
@@ -599,7 +789,11 @@ async fn an_approval_that_comes_late_signs_in_the_member_who_asked() {
 
     // The administrator signs in for the profile they are looking at.
     let auth = format!("/api/external-connectors/my-club/auth?memberId={kid}");
-    let started = administrator.post(&auth).json(&form("kid@example.org")).send().await;
+    let started = administrator
+        .post(&auth)
+        .json(&form("kid@example.org"))
+        .send()
+        .await;
     assert_eq!(started.status, 200, "{}", started.text());
     let started = started.json();
     assert_eq!(started["mfaType"], "PUSH");
@@ -609,7 +803,9 @@ async fn an_approval_that_comes_late_signs_in_the_member_who_asked() {
     let with_code = administrator.post(&complete).json(&with_code).send().await;
     assert_eq!(with_code.status, 422, "{}", with_code.text());
     // They cancel: the app stops listening, and shows their own profile again.
-    let waiting = administrator.post(&complete).json(&json!({"processId": started["processId"]}));
+    let waiting = administrator
+        .post(&complete)
+        .json(&json!({"processId": started["processId"]}));
     let cancelled = tokio::time::timeout(Duration::from_millis(100), waiting.send()).await;
     assert!(cancelled.is_err(), "the approval had not come yet");
     assert!(stored(&app, "my-club", kid).await.is_none());
@@ -626,7 +822,10 @@ async fn an_approval_that_comes_late_signs_in_the_member_who_asked() {
 
     // The session is the profile's that asked, never the one on screen when the approval came.
     assert!(connected, "the sign-in was dropped with its request");
-    assert_eq!(received(&server, "/complete").await, [json!({"processId": "their-process-1"})]);
+    assert_eq!(
+        received(&server, "/complete").await,
+        [json!({"processId": "their-process-1"})]
+    );
     assert!(stored(&app, "my-club", kid).await.is_some());
     assert!(stored(&app, "my-club", own_id).await.is_none());
     assert_eq!(status(&administrator, "my-club").await["connected"], false);
@@ -641,7 +840,10 @@ async fn removing_a_connection_wins_over_a_sign_in_on_its_way() {
 
     let removal = async {
         tokio::time::sleep(Duration::from_millis(100)).await;
-        alice.delete("/api/external-connectors/my-club/session").send().await
+        alice
+            .delete("/api/external-connectors/my-club/session")
+            .send()
+            .await
     };
     let (signed_in, removed) = tokio::join!(sign_in(&alice, "my-club", "ada@example.org"), removal);
 
@@ -657,13 +859,26 @@ async fn removing_a_connection_wins_over_a_sign_in_on_its_way() {
 async fn sign_ins_are_limited_by_address_and_connector() {
     let club = connector(KEY, ok(manifest())).await;
     let other = connector(OTHER_KEY, ok(manifest())).await;
-    let app = app(&[("my-club", &club.uri(), KEY), ("other", &other.uri(), OTHER_KEY)]).await;
+    let app = app(&[
+        ("my-club", &club.uri(), KEY),
+        ("other", &other.uri(), OTHER_KEY),
+    ])
+    .await;
     let (alice, _) = member(&app, "alice").await;
     let _a = answers(&club, KEY, "/initiate", refusal(401, "INVALID_CREDENTIALS")).await;
-    let _b = answers(&other, OTHER_KEY, "/initiate", refusal(403, "CAPTCHA_BLOCKED")).await;
+    let _b = answers(
+        &other,
+        OTHER_KEY,
+        "/initiate",
+        refusal(403, "CAPTCHA_BLOCKED"),
+    )
+    .await;
 
     for _ in 0..3 {
-        assert_eq!(sign_in(&alice, "my-club", "ada@example.org").await.status, 422);
+        assert_eq!(
+            sign_in(&alice, "my-club", "ada@example.org").await.status,
+            422
+        );
     }
     let limited = sign_in(&alice, "my-club", "ada@example.org").await;
 
@@ -677,5 +892,8 @@ async fn sign_ins_are_limited_by_address_and_connector() {
         (422, json!("CAPTCHA_BLOCKED"))
     );
     app.clock.advance(Duration::from_secs(15 * 60));
-    assert_eq!(sign_in(&alice, "my-club", "ada@example.org").await.status, 422);
+    assert_eq!(
+        sign_in(&alice, "my-club", "ada@example.org").await.status,
+        422
+    );
 }
