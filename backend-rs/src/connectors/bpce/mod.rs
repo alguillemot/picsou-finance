@@ -436,6 +436,8 @@ pub async fn complete(
     let now = state.clock.now();
     let draft = NewSession {
         bank: bank.codes,
+        connector_id: String::new(),
+        connector_binding: None,
         member_id,
         session_state: state.crypto.encrypt(&plain_state)?,
         encrypted_credentials: pending.seed.encrypted_credentials,

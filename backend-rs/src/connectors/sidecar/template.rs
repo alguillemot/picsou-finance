@@ -15,7 +15,7 @@ use chrono::{DateTime, Utc};
 use super::client::SidecarClient;
 use super::error::{JobError, JobResult, SyncError};
 use super::jobs::Pool;
-use super::session::{self, NewSession, SidecarSession, SidecarSyncStatus};
+use super::session::{self, NewSession, SessionKey, SidecarSession, SidecarSyncStatus};
 use crate::AppState;
 use crate::error::{AppError, AppResult};
 use crate::ledger::members;
@@ -24,11 +24,68 @@ use crate::ledger::sidecar::{SidecarBank, SidecarErrorCode, SourceSyncResult, Sy
 use crate::ledger::sync_values;
 use crate::ledger::valuation;
 
+/// Whose sessions a template runs: a built-in bank's, or one external connector's. A bank
+/// names itself; a connector is named by its declaration, all of them sharing
+/// [`SidecarBank::External`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Owner {
+    bank: SidecarBank,
+    /// Empty for a built-in bank.
+    connector_id: &'static str,
+    label: &'static str,
+    source: &'static str,
+    /// The name of its sync executor: one queue per owner, so its syncs never overlap.
+    queue: &'static str,
+}
+
+impl Owner {
+    pub fn bank(bank: SidecarBank) -> Self {
+        Self {
+            bank,
+            connector_id: "",
+            label: bank.label(),
+            source: bank.source(),
+            queue: bank.as_str(),
+        }
+    }
+
+    /// An external connector: its declared id, how messages and logs name it, and the source
+    /// the scheduler and the reports know it by.
+    pub fn connector(id: &'static str, label: &'static str, source: &'static str) -> Self {
+        Self {
+            bank: SidecarBank::External,
+            connector_id: id,
+            label,
+            source,
+            queue: source,
+        }
+    }
+
+    pub fn key(&self) -> SessionKey<'static> {
+        SessionKey {
+            bank: self.bank,
+            connector_id: self.connector_id,
+        }
+    }
+
+    pub fn label(&self) -> &'static str {
+        self.label
+    }
+
+    pub fn source(&self) -> &'static str {
+        self.source
+    }
+
+    fn owns(&self, session: &SidecarSession) -> bool {
+        session.bank == self.bank && session.connector_id == self.connector_id
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 enum ImportMode {
     Interactive,
     History,
-    MemberSync(SidecarBank),
+    MemberSync(Owner),
 }
 
 impl ImportMode {
@@ -67,7 +124,7 @@ impl SyncJob {
         E: Into<JobError>,
     {
         let first = read().await.map_err(Into::into);
-        let ImportMode::MemberSync(bank) = self.mode else {
+        let ImportMode::MemberSync(owner) = self.mode else {
             return first;
         };
         if !matches!(&first, Err(JobError::Sync(error)) if error.transient) {
@@ -77,14 +134,11 @@ impl SyncJob {
         // Stay RUNNING so a manual request joins this job. No database connection
         // is held while a just-woken device or a restarting sidecar comes back.
         tokio::time::sleep(Duration::from_secs(5)).await;
-        let current = session::find(&state.db, bank, self.member_id).await?;
+        let current = session::find(&state.db, owner.key(), self.member_id).await?;
         if !current.is_some_and(|s| s.id == self.session_id && s.active && s.is_running()) {
             return first;
         }
-        tracing::info!(
-            "Retrying {} snapshot after a temporary outage",
-            bank.label()
-        );
+        tracing::info!("Retrying {} snapshot after a temporary outage", owner.label);
         read().await.map_err(Into::into)
     }
 }
@@ -162,7 +216,7 @@ pub trait SyncStrategy: Send + Sync + 'static {
 }
 
 pub struct SyncTemplate<S: SyncStrategy> {
-    bank: SidecarBank,
+    owner: Owner,
     strategy: Arc<S>,
     /// Every write first locks the member row, so creation and deletion serialize even when no
     /// session row exists yet (CORUM, Sofidy).
@@ -175,7 +229,7 @@ pub struct SyncTemplate<S: SyncStrategy> {
 impl<S: SyncStrategy> Clone for SyncTemplate<S> {
     fn clone(&self) -> Self {
         Self {
-            bank: self.bank,
+            owner: self.owner,
             strategy: self.strategy.clone(),
             locks_member: self.locks_member,
             pool: self.pool,
@@ -190,12 +244,17 @@ pub fn error(code: SidecarErrorCode, message: impl Into<String>) -> SyncError {
 
 impl<S: SyncStrategy> SyncTemplate<S> {
     pub fn new(bank: SidecarBank, strategy: S, locks_member: bool) -> Self {
+        Self::of(Owner::bank(bank), strategy, locks_member)
+    }
+
+    /// The template of any owner: a built-in bank ([`Self::new`]) or an external connector.
+    pub fn of(owner: Owner, strategy: S, locks_member: bool) -> Self {
         Self {
-            bank,
+            owner,
             strategy: Arc::new(strategy),
             locks_member,
             pool: Pool::SINGLE_WORKER,
-            queue_label: bank.label(),
+            queue_label: owner.label,
         }
     }
 
@@ -212,7 +271,11 @@ impl<S: SyncStrategy> SyncTemplate<S> {
     }
 
     pub fn bank(&self) -> SidecarBank {
-        self.bank
+        self.owner.bank
+    }
+
+    pub fn owner(&self) -> Owner {
+        self.owner
     }
 
     pub fn strategy(&self) -> &S {
@@ -224,7 +287,7 @@ impl<S: SyncStrategy> SyncTemplate<S> {
         state: &AppState,
         member_id: i64,
     ) -> AppResult<Option<SidecarSession>> {
-        Ok(session::find(&state.db, self.bank, member_id).await?)
+        Ok(session::find(&state.db, self.owner.key(), member_id).await?)
     }
 
     async fn lock_member_if_needed(
@@ -322,11 +385,11 @@ impl<S: SyncStrategy> SyncTemplate<S> {
             .await?;
         let mut current = session::find_by_id_for_update(&mut tx, job.session_id, job.member_id)
             .await?
-            .filter(|s| s.bank == self.bank && s.active && s.is_running())
+            .filter(|s| self.owner.owns(s) && s.active && s.is_running())
             .ok_or_else(|| {
                 error(
                     SidecarErrorCode::SessionExpired,
-                    format!("{} session changed", self.bank.label()),
+                    format!("{} session changed", self.owner.label),
                 )
             })?;
         let now = state.clock.now();
@@ -359,7 +422,7 @@ impl<S: SyncStrategy> SyncTemplate<S> {
         let mut tx = state.db.begin().await?;
         self.lock_member_if_needed(&mut tx.as_handle(), member_id)
             .await?;
-        let mut current = session::find_for_update(&mut tx, self.bank, member_id)
+        let mut current = session::find_for_update(&mut tx, self.owner.key(), member_id)
             .await?
             .ok_or_else(|| {
                 error(
@@ -380,7 +443,11 @@ impl<S: SyncStrategy> SyncTemplate<S> {
         let plain_state = match state.crypto.decrypt(&current.session_state) {
             Ok(plain) => plain,
             Err(e) => {
-                if !self.bank.declares(SidecarErrorCode::InvalidSessionState) {
+                if !self
+                    .owner
+                    .bank
+                    .declares(SidecarErrorCode::InvalidSessionState)
+                {
                     return Err(e.into());
                 }
                 let now = state.clock.now();
@@ -437,7 +504,7 @@ impl<S: SyncStrategy> SyncTemplate<S> {
                 prepare,
             )
             .await?;
-        let stored = session::find(&mut tx, self.bank, member_id)
+        let stored = session::find(&mut tx, self.owner.key(), member_id)
             .await?
             .ok_or_else(|| AppError::internal("queued sidecar session missing after insert"))?;
         tx.commit().await?;
@@ -461,12 +528,16 @@ impl<S: SyncStrategy> SyncTemplate<S> {
         } else if members::find_by_id(&mut *conn, member_id).await?.is_none() {
             return Err(AppError::NotFound("Family member not found".to_owned()));
         }
-        if let Some(existing) = session::find_for_update(&mut *conn, self.bank, member_id).await? {
+        if let Some(existing) =
+            session::find_for_update(&mut *conn, self.owner.key(), member_id).await?
+        {
             session::delete(&mut *conn, existing.id).await?;
         }
         let now = state.clock.now();
         let mut draft = NewSession {
-            bank: self.bank,
+            bank: self.owner.bank,
+            connector_id: self.owner.connector_id.to_owned(),
+            connector_binding: None,
             member_id,
             session_state: state.crypto.encrypt(&plain_state)?,
             encrypted_credentials: None,
@@ -491,7 +562,7 @@ impl<S: SyncStrategy> SyncTemplate<S> {
         let mut tx = state.db.begin().await?;
         self.lock_member_if_needed(&mut tx.as_handle(), member_id)
             .await?;
-        let existing = session::find_for_update(&mut tx, self.bank, member_id).await?;
+        let existing = session::find_for_update(&mut tx, self.owner.key(), member_id).await?;
         if let Some(existing) = &existing {
             session::delete(&mut tx, existing.id).await?;
         }
@@ -503,11 +574,12 @@ impl<S: SyncStrategy> SyncTemplate<S> {
     /// retryable failure instead of leaving the UI polling forever.
     pub async fn recover_interrupted(&self, state: &AppState) -> sqlx::Result<u64> {
         let recovered =
-            session::mark_interrupted_failed(&state.db, self.bank, state.clock.now()).await?;
+            session::mark_interrupted_failed(&state.db, self.owner.key(), state.clock.now())
+                .await?;
         if recovered > 0 {
             tracing::warn!(
                 "Recovered {recovered} interrupted {} sync job(s)",
-                self.bank.label()
+                self.owner.label
             );
         }
         Ok(recovered)
@@ -516,14 +588,14 @@ impl<S: SyncStrategy> SyncTemplate<S> {
     /// Background imports use the stored session directly. Building a web status can
     /// decrypt additional fields (such as the masked phone) that a job never needs.
     pub async fn resync_reporting(&self, state: &AppState, member_id: i64) -> SourceSyncResult {
-        let label = self.bank.label();
-        let source = self.bank.source();
+        let label = self.owner.label;
+        let source = self.owner.source;
         let result = async {
             let current = self.find(state, member_id).await?;
             match current {
                 Some(session) if session.active => {
                     // queue rechecks under lock in case of a disconnect or a manual import.
-                    self.queue_existing(state, member_id, ImportMode::MemberSync(self.bank))
+                    self.queue_existing(state, member_id, ImportMode::MemberSync(self.owner))
                         .await?;
                     Ok::<_, AppError>(result_of(source, SyncStatus::Queued, ""))
                 }
@@ -531,7 +603,7 @@ impl<S: SyncStrategy> SyncTemplate<S> {
                     last_sync_error: Some(error),
                     ..
                 }) => {
-                    let outcome = if self.bank.needs_reauth(error) {
+                    let outcome = if self.owner.bank.needs_reauth(error) {
                         SyncStatus::NeedsReauth
                     } else {
                         SyncStatus::Failed
@@ -594,13 +666,13 @@ impl<S: SyncStrategy> SyncTemplate<S> {
         let submitted = state
             .connectors
             .jobs
-            .submit(self.bank.as_str(), self.pool, async move {
+            .submit(self.owner.queue, self.pool, async move {
                 template.execute(&task_state, task_job).await;
             });
         if submitted.is_err() {
             tracing::warn!(
                 "{} sync executor refused a job (member={})",
-                self.bank.label(),
+                self.owner.label,
                 job.member_id
             );
             let template = self.clone();
@@ -619,7 +691,7 @@ impl<S: SyncStrategy> SyncTemplate<S> {
                 SidecarErrorCode::InternalError,
                 format!(
                     "Could not schedule the {} synchronization",
-                    self.bank.label()
+                    self.owner.label
                 ),
             )
             .into());
@@ -628,7 +700,7 @@ impl<S: SyncStrategy> SyncTemplate<S> {
     }
 
     async fn execute(&self, state: &AppState, job: SyncJob) {
-        let label = self.bank.label();
+        let label = self.owner.label;
         match self.mark_running(state, &job).await {
             Ok(true) => {}
             Ok(false) => return,
@@ -661,13 +733,13 @@ impl<S: SyncStrategy> SyncTemplate<S> {
                 // ledger would draw permanently wrong days. Fortuneo is left to its own
                 // after_commit pass, which scopes to complete ledgers. A failure never fails
                 // the import.
-                if self.bank != crate::ledger::sidecar::SidecarBank::Fortuneo
+                if self.owner.bank != crate::ledger::sidecar::SidecarBank::Fortuneo
                     && crate::ledger::providers::COMPLETE_LEDGER_PREFIXES
-                        .contains(&self.bank.id_prefix())
+                        .contains(&self.owner.bank.id_prefix())
                     && let Err(e) = crate::ledger::reconstruct::reconstruct_provider_accounts(
                         state,
                         job.member_id,
-                        self.bank.id_prefix(),
+                        self.owner.bank.id_prefix(),
                     )
                     .await
                 {
@@ -729,7 +801,7 @@ impl<S: SyncStrategy> SyncTemplate<S> {
     }
 
     async fn mark_running(&self, state: &AppState, job: &SyncJob) -> AppResult<bool> {
-        let label = self.bank.label();
+        let label = self.owner.label;
         let mut tx = state.db.begin().await?;
         self.lock_member_if_needed(&mut tx.as_handle(), job.member_id)
             .await?;
@@ -764,7 +836,7 @@ impl<S: SyncStrategy> SyncTemplate<S> {
         job: &SyncJob,
         prepared: &S::Prepared,
     ) -> JobResult<bool> {
-        let label = self.bank.label();
+        let label = self.owner.label;
         let mut needs = self.strategy.price_needs(prepared);
         needs.merge(
             valuation::account_needs_of_member(&mut state.db.pool_handle(), job.member_id).await?,
@@ -821,7 +893,7 @@ impl<S: SyncStrategy> SyncTemplate<S> {
         expected: SidecarSyncStatus,
         code: SidecarErrorCode,
     ) {
-        let label = self.bank.label();
+        let label = self.owner.label;
         let outcome = async {
             let mut tx = state.db.begin().await?;
             self.lock_member_if_needed(&mut tx.as_handle(), job.member_id)
@@ -835,7 +907,7 @@ impl<S: SyncStrategy> SyncTemplate<S> {
                 );
                 return Ok(());
             };
-            if current.bank != self.bank || current.sync_status != expected {
+            if !self.owner.owns(&current) || current.sync_status != expected {
                 tracing::warn!(
                     "{label} sync failure ignored from state {} (member={}; code={code})",
                     current.sync_status,
@@ -873,7 +945,7 @@ impl<S: SyncStrategy> SyncTemplate<S> {
     pub fn code_of(&self, error: &SyncError) -> SidecarErrorCode {
         sync_values::error_code(
             error.code(),
-            self.bank,
+            self.owner.bank,
             SidecarErrorCode::UpstreamUnavailable,
         )
     }

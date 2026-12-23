@@ -1505,4 +1505,88 @@ mod tests {
         .expect("v23");
         db.verify_schema().expect("schema parity after V23");
     }
+
+    #[test]
+    fn v25_accepts_external_connectors_and_keeps_the_stored_sessions() {
+        let db = SqliteDb::open_in_memory().expect("open in-memory SQLite");
+        let all = migrations();
+        let sessions = "SELECT id, bank, member_id, session_state, encrypted_credentials, skipped_accounts, region, \
+                        sync_status, last_sync_error, last_successful_sync_at, created_at, updated_at \
+                        FROM sidecar_session ORDER BY id";
+        let read = |conn: &Connection| -> Result<Vec<Vec<Option<String>>>, rusqlite::Error> {
+            conn.prepare(sessions)?
+                .query_map([], |r| {
+                    (0..12)
+                        .map(|i| {
+                            r.get::<_, rusqlite::types::Value>(i).map(|v| match v {
+                                rusqlite::types::Value::Null => None,
+                                rusqlite::types::Value::Integer(n) => Some(n.to_string()),
+                                rusqlite::types::Value::Text(t) => Some(t),
+                                other => Some(format!("{other:?}")),
+                            })
+                        })
+                        .collect()
+                })?
+                .collect()
+        };
+        db.with_conn(|conn| {
+            assert_eq!(migrate_with(conn, &all[..24])?, 24);
+            conn.execute_batch(
+                "INSERT INTO family_member (id, display_name, is_managed) VALUES (1, 'Bob', 0);
+                 INSERT INTO sidecar_session (bank, member_id, session_state, skipped_accounts, last_successful_sync_at)
+                     VALUES ('BOURSO', 1, 'a', '1', '2026-01-02T03:04:05.000000Z');
+                 INSERT INTO sidecar_session (bank, member_id, session_state, region)
+                     VALUES ('BANQUE_POPULAIRE', 1, 'b', 'BRED');
+                 INSERT INTO sidecar_session (bank, member_id, session_state, sync_status, last_sync_error)
+                     VALUES ('PREMIERE_BRIQUE', 1, 'c', 'FAILED', 'CAPTCHA_BLOCKED');
+                 INSERT INTO sidecar_session (bank, member_id, session_state, encrypted_credentials)
+                     VALUES ('LINXEA', 1, 'd', 'enc');
+                 INSERT INTO sidecar_session (id, bank, member_id, session_state) VALUES (50, 'SOFIDY', 1, 's');
+                 DELETE FROM sidecar_session WHERE id = 50;",
+            )?;
+            let external = "INSERT INTO sidecar_session (bank, member_id, session_state, connector_id, connector_binding) \
+                            VALUES ('EXTERNAL', 1, 'e', ?1, 'who')";
+            let before = read(conn)?;
+            assert_eq!(before.len(), 4);
+
+            assert_eq!(migrate_with(conn, &all[..25])?, 1);
+
+            // Every stored session is the row it was, and belongs to no connector.
+            assert_eq!(read(conn)?, before);
+            let named: i64 = conn.query_row(
+                "SELECT count(*) FROM sidecar_session WHERE connector_id <> '' OR connector_binding IS NOT NULL",
+                [],
+                |r| r.get(0),
+            )?;
+            assert_eq!(named, 0);
+
+            // One session per member and connector, whatever the number of connectors.
+            conn.execute(external, ["my-club"])?;
+            assert!(
+                conn.last_insert_rowid() > 50,
+                "the id of a deleted row is not reused after the rebuild"
+            );
+            conn.execute(external, ["other"])?;
+            assert!(conn.execute(external, ["my-club"]).is_err(), "one session per connector");
+            // Only an external session names a connector, and it always does.
+            for refused in [
+                "INSERT INTO sidecar_session (bank, member_id, session_state) VALUES ('EXTERNAL', 1, 'x')",
+                "INSERT INTO sidecar_session (bank, member_id, session_state, connector_id) VALUES ('EXTERNAL', 1, 'x', 'third')",
+                "INSERT INTO sidecar_session (bank, member_id, session_state, connector_id) VALUES ('FORTUNEO', 1, 'x', 'third')",
+                "UPDATE sidecar_session SET encrypted_credentials = 'enc' WHERE bank = 'EXTERNAL'",
+                "UPDATE sidecar_session SET sync_status = 'FAILED', last_sync_error = 'KEYPAD_EXPIRED' WHERE bank = 'EXTERNAL'",
+            ] {
+                assert!(conn.execute(refused, []).is_err(), "{refused}");
+            }
+            conn.execute(
+                "UPDATE sidecar_session SET sync_status = 'FAILED', last_sync_error = 'ACTION_REQUIRED' WHERE bank = 'EXTERNAL'",
+                [],
+            )?;
+            assert!(super::super::query_foreign_key_violations(conn)?.is_empty());
+            migrate_with(conn, &all)?;
+            Ok(())
+        })
+        .expect("v25");
+        db.verify_schema().expect("schema parity after V25");
+    }
 }
