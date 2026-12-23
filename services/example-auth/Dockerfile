@@ -4,7 +4,7 @@ FROM ${SIDECAR_BASE}
 
 RUN groupadd -r example && useradd -r -g example example
 
-COPY main.py manifest.json ./
+COPY main.py snapshot.py manifest.json provider.json ./
 
 USER example
 EXPOSE 8001

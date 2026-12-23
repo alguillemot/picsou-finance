@@ -1,15 +1,22 @@
 """What the example connector answers, call by call."""
 
+import copy
+import json
 import os
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 from picsou_sidecar.app import KEY_ENV, KEY_HEADER
+from picsou_sidecar.external import Manifest, SyncAnswer, decode_session, encode_session
 
 import main
+import snapshot
 
 KEY = "example-connector-test-key"
+PROVIDER = json.loads((Path(main.__file__).parent / "provider.json").read_text(encoding="utf-8"))
+LOGIN = {"email": "ada@example.org", "password": main.PASSWORD}
 
 
 class ExampleConnectorTest(unittest.TestCase):
@@ -17,14 +24,139 @@ class ExampleConnectorTest(unittest.TestCase):
         key = patch.dict(os.environ, {KEY_ENV: KEY})
         key.start()
         self.addCleanup(key.stop)
-        self.client = TestClient(main.app)
-        self.headers = {KEY_HEADER: KEY}
+        client = TestClient(main.app)
+        client.headers[KEY_HEADER] = KEY
+        self.client = self.enterContext(client)
 
-    def test_the_manifest_is_served_to_the_key_holder_as_written(self):
-        response = self.client.get("/manifest", headers=self.headers)
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), main.MANIFEST)
-        self.assertEqual(response.json()["contractVersion"], 1)
+    def post(self, path, body, code=None, status=200):
+        response = self.client.post(path, json=body)
+        self.assertEqual(response.status_code, status, response.text)
+        if code is not None:
+            self.assertEqual(response.json(), {"detail": code})
+        return response
+
+    def sign_in(self, email=LOGIN["email"]) -> str:
+        started = self.post("/initiate", {"fields": {**LOGIN, "email": email}}).json()
+        if not started["mfaRequired"]:
+            return started["sessionState"]
+        return self.post("/complete", {"processId": started["processId"], "code": main.CODE}).json()["sessionState"]
+
+    def test_the_manifest_is_the_file_beside_the_code(self):
+        served = self.client.get("/manifest").json()
+        self.assertEqual(served, json.loads((Path(main.__file__).parent / "manifest.json").read_text("utf-8")))
+        manifest = Manifest.model_validate(served)
+        self.assertEqual([factor.id for factor in manifest.login.second_factors], [main.SECOND_FACTOR])
+
+    def test_a_sign_in_asks_for_the_code_then_answers_a_session(self):
+        started = self.post("/initiate", {"fields": LOGIN, "locale": "fr"}).json()
+        self.assertEqual(set(started), {"mfaRequired", "processId", "mfaType"})
+        self.assertEqual((started["mfaRequired"], started["mfaType"]), (True, "OTP"))
+        finished = self.post("/complete", {"processId": started["processId"], "code": main.CODE}).json()
+        self.assertEqual(set(finished), {"sessionState"})
+        # The session holds what lets the connector in again, and nothing of the login.
+        self.assertEqual(set(decode_session(finished["sessionState"])), {"v", "until"})
+        # A used attempt is over.
+        self.post("/complete", {"processId": started["processId"], "code": main.CODE}, "AUTH_ATTEMPT_EXPIRED", 410)
+
+    def test_a_trusted_member_is_signed_in_without_a_second_factor(self):
+        started = self.post("/initiate", {"fields": {**LOGIN, "email": "trusted@example.org"}}).json()
+        self.assertEqual(set(started), {"mfaRequired", "sessionState"})
+        self.assertIs(started["mfaRequired"], False)
+        self.post("/sync", {"sessionState": started["sessionState"]})
+
+    def test_a_wrong_login_is_refused_whatever_is_wrong(self):
+        for fields in ({**LOGIN, "password": "wrong"}, {**LOGIN, "email": "not-an-address"}, {}, {"email": "a@b"}):
+            with self.subTest(fields=sorted(fields)):
+                self.post("/initiate", {"fields": fields}, "INVALID_CREDENTIALS", 401)
+
+    def test_a_wrong_code_can_be_tried_again_three_times_in_all(self):
+        process_id = self.post("/initiate", {"fields": LOGIN}).json()["processId"]
+        self.post("/complete", {"processId": process_id, "code": "000000"}, "INVALID_OTP", 401)
+        self.post("/complete", {"processId": process_id}, "INVALID_OTP", 401)
+        self.post("/complete", {"processId": process_id, "code": main.CODE})
+        process_id = self.post("/initiate", {"fields": LOGIN}).json()["processId"]
+        for _ in range(main.MAX_CODE_TRIES):
+            self.post("/complete", {"processId": process_id, "code": "000000"}, "INVALID_OTP", 401)
+        self.post("/complete", {"processId": process_id, "code": main.CODE}, "AUTH_ATTEMPT_EXPIRED", 410)
+
+    def test_an_attempt_left_too_long_has_expired(self):
+        process_id = self.post("/initiate", {"fields": LOGIN}).json()["processId"]
+        with patch("time.time", return_value=main.time.time() + main._pending.ttl_seconds + 1):
+            self.post("/complete", {"processId": process_id, "code": main.CODE}, "AUTH_ATTEMPT_EXPIRED", 410)
+
+    def test_a_sync_answers_the_whole_snapshot_and_the_session_to_keep(self):
+        session = self.sign_in()
+        with patch("time.time", return_value=main.time.time() + 3600):
+            answer = SyncAnswer.model_validate(self.post("/sync", {"sessionState": session, "history": True}).json())
+        self.assertGreater(decode_session(answer.session_state)["until"], decode_session(session)["until"])
+        portfolio, wallet = answer.snapshot.accounts
+        self.assertEqual((portfolio.id, portfolio.type, portfolio.balance), ("portfolio", "BROKERAGE", "18450.00"))
+        self.assertEqual(
+            [h.document() for h in portfolio.holdings],
+            [
+                {"id": "deal-2041", "name": "Acme Robotics (Series B)", "quantity": "100", "value": "12500.00",
+                 "pnl": "2500.00", "priceDate": "2026-03-31"},
+                {"id": "deal-2188", "name": "Northwind Energy", "isin": "FR0019990001", "quantity": "48",
+                 "averageBuyIn": "100.00", "value": "5950.00"},
+            ],
+        )
+        self.assertEqual((wallet.id, wallet.type, wallet.balance, wallet.holdings), ("wallet", "CHECKING", "320.50", None))
+        self.assertEqual(
+            [(o.external_id, o.amount, o.type) for o in wallet.transactions],
+            [("mv-1001", "10000.00", "TRANSFER"), ("mv-1002", "-10000.00", "INVESTMENT"),
+             ("mv-1003", "5100.00", "TRANSFER"), ("mv-1004", "-5000.00", "INVESTMENT"),
+             ("mv-1005-capital", "200.00", "INVESTMENT"), ("mv-1005-interest", "52.50", "INTEREST"),
+             ("mv-1006", "-12.00", "TAX"), ("mv-1007", "-20.00", "FEE")],
+        )
+
+    def test_a_session_that_is_over_or_unreadable_says_which(self):
+        expired = self.sign_in("expired@example.org")
+        self.post("/sync", {"sessionState": expired}, "SESSION_EXPIRED", 401)
+        session = self.sign_in()
+        with patch("time.time", return_value=main.time.time() + main.SESSION_SECONDS + 1):
+            self.post("/sync", {"sessionState": session}, "SESSION_EXPIRED", 401)
+        for not_ours in ({}, {"v": 2, "until": 1}, {"v": 1, "until": "1"}, {"v": 1, "until": True}):
+            self.post("/sync", {"sessionState": encode_session(not_ours)}, "INVALID_SESSION_STATE", 400)
+        # Removing a connection whose session is over still answers.
+        self.assertEqual(self.post("/logout", {"sessionState": expired}, status=204).content, b"")
+        self.post("/logout", {"sessionState": encode_session({})}, "INVALID_SESSION_STATE", 400)
+
+    def test_a_provider_that_changed_its_answer_stops_the_sync_without_a_snapshot(self):
+        session = self.sign_in()
+        for broken in ("{}", '{"wallet": {"balance_cents": 1.5, "movements": []}, "portfolio_cents": 0, "deals": []}', "not json"):
+            with self.subTest(broken=broken), patch.object(Path, "read_text", return_value=broken):
+                with self.assertLogs("example-connector", level="WARNING") as logged:
+                    self.post("/sync", {"sessionState": session}, "UPSTREAM_FORMAT_CHANGED", 502)
+                self.assertIn("error_type=", logged.output[0])
+
+    def test_positions_that_do_not_add_up_to_the_provider_s_total_are_never_sent(self):
+        session = self.sign_in()
+        misread = copy.deepcopy(PROVIDER)
+        misread["deals"][0]["valued_cents"] -= 500
+        with patch.object(Path, "read_text", return_value=json.dumps(misread)):
+            self.post("/sync", {"sessionState": session}, "PORTFOLIO_INCOMPLETE", 502)
+
+
+class SnapshotTest(unittest.TestCase):
+    def test_cents_become_a_decimal_string_and_nothing_else_is_an_amount(self):
+        self.assertEqual([snapshot.euros(cents) for cents in (0, 5, -1200, 1250000)],
+                         ["0.00", "0.05", "-12.00", "12500.00"])
+        for wrong in (12.5, "1200", None, True):
+            with self.subTest(wrong=wrong), self.assertRaises(TypeError):
+                snapshot.euros(wrong)
+
+    def test_a_movement_the_connector_does_not_know_is_other_by_choice(self):
+        provider = copy.deepcopy(PROVIDER)
+        provider["wallet"]["movements"] = [
+            {"ref": "mv-2001", "on": "2026-04-01", "label": "Welcome gift", "kind": "GIFT", "cents": 1000}]
+        (operation,) = snapshot.read(provider).accounts[1].transactions
+        self.assertEqual((operation.type, operation.amount), ("OTHER", "10.00"))
+
+    def test_a_member_who_holds_nothing_has_an_empty_list_of_positions(self):
+        provider = {"wallet": {"balance_cents": 0, "movements": []}, "portfolio_cents": 0, "deals": []}
+        portfolio, wallet = snapshot.read(provider).accounts
+        self.assertEqual(portfolio.document()["holdings"], [])
+        self.assertEqual(wallet.document()["transactions"], [])
 
 
 if __name__ == "__main__":

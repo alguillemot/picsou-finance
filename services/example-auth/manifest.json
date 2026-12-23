@@ -12,7 +12,10 @@
   "accountTypes": ["BROKERAGE", "CHECKING"],
   "login": {
     "type": "form",
-    "notice": { "en": "Any e-mail works; the password is \"example\"." },
+    "notice": {
+      "en": "Any e-mail works. The password is \"open-sesame\" and the code 424242.",
+      "fr": "N'importe quel e-mail convient. Le mot de passe est « open-sesame » et le code 424242."
+    },
     "fields": [
       { "id": "email", "type": "email", "label": { "en": "E-mail", "fr": "E-mail" }, "required": true, "maxLength": 254 },
       { "id": "password", "type": "password", "label": { "en": "Password", "fr": "Mot de passe" }, "required": true, "maxLength": 200 }
