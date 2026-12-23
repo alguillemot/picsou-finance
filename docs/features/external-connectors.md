@@ -107,15 +107,20 @@ show it, and the member's own connection.
       ]
     },
     "capabilities": { "transactions": true, "logout": true, "unattendedSync": true },
-    "session": { "isActive": true, "syncStatus": "SUCCESS", "lastSuccessfulSyncAt": "2026-12-22T08:05:12Z" }
+    "completeSeconds": 120,
+    "session": { "connected": true, "isActive": true, "syncStatus": "SUCCESS",
+                 "lastSuccessfulSyncAt": "2026-12-22T08:05:12Z" }
   },
-  { "id": "other", "status": "UNAVAILABLE", "session": { "isActive": false, "syncStatus": "IDLE" } }
+  { "id": "other", "status": "UNAVAILABLE", "name": "Other Club",
+    "session": { "connected": true, "isActive": true, "syncStatus": "SUCCESS" } },
+  { "id": "third", "status": "UNAVAILABLE", "session": { "connected": false, "isActive": false, "syncStatus": "IDLE" } }
 ]
 ```
 
 - `status` is `READY` or `UNAVAILABLE`. A member is not told why a connector is unavailable (the
-  administrator's list says); only `id`, `status` and `session` are present then, and the app
-  offers nothing but removing the connection.
+  administrator's list says). Only `id`, `status` and `session` are present then, plus `name`
+  when the member has a connection: the name the connector had when it was opened, which is
+  stored with it. The app offers nothing but removing the connection.
 - A text is an object by language (`en` always, `fr`, `de`, `es` when the connector gives them):
   the app picks the member's language, else `en`, and renders it as plain text.
 - `login.fields[].type` is `text`, `email`, `password`, `tel`, `numeric` or `select` (then with
@@ -123,8 +128,15 @@ show it, and the member's own connection.
   are optional. A `password` field is never prefilled nor echoed.
 - `login.secondFactors[].type` is `code` (a field of `length` characters, digits only when
   `numeric`) or `app` (nothing to type: the member approves on their phone).
+- `completeSeconds` is how long a second factor may take (the connector's own limit, 120 by
+  default, 300 at most): see `auth/complete`.
+- `capabilities.unattendedSync: false` means the scheduled sync skips this connector: it syncs
+  only when the member asks. The app says so; the sync button works as for any other.
+- `capabilities.logout` changes nothing for the app: removing the connection is always allowed.
 - `session` is the object of `GET …/status` below; a member who never connected has
-  `{"isActive": false, "syncStatus": "IDLE"}`.
+  `{"connected": false, "isActive": false, "syncStatus": "IDLE"}`.
+- "Sync all" needs no field of an account: it syncs each entry of this list that is `READY` with
+  `session.connected` and `session.isActive`.
 
 **`POST /api/external-connectors/{id}/auth`**: signs in with the values of the form.
 
@@ -132,13 +144,26 @@ show it, and the member's own connection.
 { "fields": { "email": "ada@example.org", "password": "…" } }
 ```
 
-answers `200` with either
+- Every value of `fields` is a JSON string, a `numeric` field and a `select` (the `value` of the
+  chosen option) included. Values are sent as typed, not trimmed.
+- An optional field left empty is left out; `""` reads the same. A required one that is missing
+  or `""`, a value outside `minLength`/`maxLength`, a `select` value that is not one of its
+  options, or an id the form does not have, is a 422 whose `errors` key is `fields.<id>`.
+- A `select` has 1 to 30 options and no default: the app starts on an empty choice.
+- A new `POST …/auth` replaces the member's sign-in in progress with this connector: the earlier
+  `processId` then answers `AUTH_ATTEMPT_EXPIRED`. Abandoning one needs no call.
+- Each `POST …/auth` counts in the sign-in budget (3 in 15 minutes per address and connector),
+  whether it replaces an attempt or not; `auth/complete` has a budget of its own (10 in 15
+  minutes).
+
+It answers `200` with either
 
 ```json
 { "mfaRequired": false }
 ```
 
-(the connection is stored and its first sync queued: read the status), or
+(the connection is stored and its first sync queued at once: the status reads `connected`,
+`isActive` and `QUEUED` from that moment), or
 
 ```json
 { "mfaRequired": true, "processId": "b7c0…", "mfaType": "OTP" }
@@ -154,12 +179,22 @@ second factor.
 ```
 
 `code` is left out for an `app` factor: the call then stays open until the member approves, up
-to the connector's own limit (5 minutes at most). It answers `200` with the status below.
+to `completeSeconds`. It answers `200` with the status below.
 
-**`GET /api/external-connectors/{id}/status`**
+- A `code` is 1 to 64 characters. When the factor gives a `length`, the app asks for exactly
+  that many; without one it asks for 1 to 12. `numeric` is false unless the factor says true.
+  Whether the code is the right one is the connector's answer (`INVALID_OTP`).
+- The sign-in is finished on the server whether or not the app is still listening. If the
+  request is lost (a phone that slept), the app polls the status until it reads `connected`, or
+  until `completeSeconds` have passed since it sent the request: after that the attempt is over
+  and a new sign-in is needed.
+
+**`GET /api/external-connectors/{id}/status`** answers for any declared connector, `READY` or
+not: it reads what is stored.
 
 ```json
 {
+  "connected": true,
   "isActive": true,
   "syncStatus": "FAILED",
   "lastSyncStartedAt": "2026-12-22T08:05:00Z",
@@ -169,16 +204,28 @@ to the connector's own limit (5 minutes at most). It answers `200` with the stat
 }
 ```
 
+`connected` says a connection is stored, usable or not; `isActive` that it can be used.
 `syncStatus` is `IDLE`, `QUEUED`, `RUNNING`, `SUCCESS` or `FAILED`; `lastSyncError` is present
-only with `FAILED`, and is one of the codes below. `isActive: false` with a `lastSyncError` of
-`SESSION_EXPIRED` or `INVALID_SESSION_STATE` means "connect again": nothing signs in by itself,
-since a login is never stored.
+only with `FAILED`, and is one of the codes below. `connected: true` with `isActive: false`
+means "connect again": the session ended (`SESSION_EXPIRED`, `INVALID_SESSION_STATE`), or the
+connector is no longer the one it was opened with (another URL, another name). Nothing signs in
+by itself, since a login is never stored.
 
 **`POST /api/external-connectors/{id}/sync`** queues a sync and answers `202` with the status;
 poll the status until it leaves `QUEUED` and `RUNNING`.
 
 **`DELETE /api/external-connectors/{id}/session`** forgets the connection and answers `204`,
-whether or not one existed. The accounts stay, like those of any removed connection.
+whether or not one existed, whatever the connector's `status` and whether or not it declares
+`logout`. The accounts stay, like those of any removed connection.
+
+**Accounts.** An account written by an external connector, or pushed by a script, carries
+`"externalSource": "my-club"` in the accounts API (the connector's id), so the app can show which
+connector feeds it. The field is absent on every other account.
+
+**Instance status.** A declared connector that at least one member is connected to, and that is
+not `READY`, is an issue of `GET /api/admin/instance-status`, with `sidecar` set to its id:
+`SIDECAR_UNREACHABLE`, `CONNECTOR_UNAUTHORIZED`, `CONNECTOR_INCOMPATIBLE` or
+`CONNECTOR_MANIFEST_INVALID`. A connector nobody uses raises none.
 
 **Errors** are the usual problem body. One with a `code` is to be translated by the app, with
 the connector's `name` in the sentence; `detail` is an English diagnostic, never text from the
@@ -205,7 +252,7 @@ connector.
 | 422 | `PORTFOLIO_INCOMPLETE`, `UPSTREAM_FORMAT_CHANGED`, `INVALID_DATA` | the sync could not be trusted: nothing was written |
 | 422 | `UPSTREAM_UNAVAILABLE`, `INTERNAL_ERROR` | the provider or the connector is down: try later |
 | 422 | `SIDECAR_UNAUTHORIZED` | a deployment fault (the key): tell the administrator |
-| 429 | | too many sign-ins (3 in 15 minutes per address and connector) or syncs |
+| 429 | | too many sign-ins, completions or syncs; `Retry-After` gives the seconds to wait |
 
 The codes of the last sync (`lastSyncError`) are the same ones, `CONNECTOR_UNAVAILABLE` and
 `SIDECAR_UNAUTHORIZED` excepted.
