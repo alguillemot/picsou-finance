@@ -1,4 +1,4 @@
--- External connector sessions in sidecar_session (PostgreSQL V178__external_connector_session).
+-- External connector sessions in sidecar_session (PostgreSQL V182__external_connector_session).
 -- SQLite cannot alter a CHECK or a UNIQUE constraint in place, so the table is rebuilt as V23 left
 -- it, with the same columns, constraints and index, plus: connector_id, connector_origin and connector_name,
 -- EXTERNAL in the bank and codes checks, the unique key widened to (bank, connector_id,

@@ -442,7 +442,7 @@ async fn v168_reclassifies_auto_tr_cash_legs_and_drops_unused_purchase_category(
     assert_eq!(remaining_old, vec![9202, 9302, 9402, 9502]);
 }
 
-const V178: &str = "V178__external_connector_session.sql";
+const V182: &str = "V182__external_connector_session.sql";
 
 /// Every column of the stored sessions, as text.
 async fn stored_sessions(conn: &mut PgConnection) -> Vec<String> {
@@ -453,14 +453,14 @@ async fn stored_sessions(conn: &mut PgConnection) -> Vec<String> {
 }
 
 #[tokio::test]
-async fn v178_accepts_external_connectors_and_keeps_the_stored_sessions() {
+async fn v182_accepts_external_connectors_and_keeps_the_stored_sessions() {
     let db = fresh_database().await;
     let mut conn = connect(&db).await;
-    let v178 = flyway::migrations()
+    let v182 = flyway::migrations()
         .unwrap()
         .into_iter()
-        .find(|m| m.script == V178)
-        .expect("V178 is embedded");
+        .find(|m| m.script == V182)
+        .expect("V182 is embedded");
 
     // The table as the migration before left it, with sessions stored in it.
     sqlx::raw_sql(
@@ -486,7 +486,7 @@ async fn v178_accepts_external_connectors_and_keeps_the_stored_sessions() {
     let before = stored_sessions(&mut conn).await;
     assert_eq!(before.len(), 4);
 
-    sqlx::raw_sql(sqlx::AssertSqlSafe(v178.sql.as_str()))
+    sqlx::raw_sql(sqlx::AssertSqlSafe(v182.sql.as_str()))
         .execute(&mut conn)
         .await
         .unwrap();

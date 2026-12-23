@@ -22,6 +22,7 @@ use super::registry::{Declared, ManifestState};
 use crate::AppState;
 use crate::auth::Auth;
 use crate::connectors::sidecar::keypad::{no_store, spend_token_of};
+use crate::connectors::sidecar::removals::SignIn;
 use crate::connectors::sidecar::template::error;
 use crate::connectors::sidecar::{
     AuthInitResponse, SessionStatusResponse, SidecarInitiate, SidecarSession, SidecarSessionState,
@@ -80,53 +81,31 @@ struct Attempt {
     /// The id of the second factor asked, among the manifest's.
     factor: String,
     expires_at: DateTime<Utc>,
-    /// How many times the connection had been removed when the sign-in started.
-    started: u64,
+    /// The sign-in as it started: a connection removed since then stays removed.
+    started: SignIn,
 }
 
-#[derive(Default)]
-struct Kept {
-    waiting: HashMap<(&'static str, i64), Attempt>,
-    removals: HashMap<(&'static str, i64), u64>,
-}
+type Waiting = HashMap<(&'static str, i64), Attempt>;
 
 /// The sign-ins in progress, one per connector and member, in memory: a restart ends them.
 #[derive(Default)]
-pub struct Attempts(Mutex<Kept>);
+pub struct Attempts(Mutex<Waiting>);
 
 impl Attempts {
-    fn kept(&self) -> MutexGuard<'_, Kept> {
+    fn waiting(&self) -> MutexGuard<'_, Waiting> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn removals(&self, connector: &'static str, member_id: i64) -> u64 {
-        let kept = self.kept();
-        kept.removals
-            .get(&(connector, member_id))
-            .copied()
-            .unwrap_or(0)
+    /// The member's sign-in in progress with this connector, if any, is over: a new one starts,
+    /// or the connection is removed.
+    fn end_any(&self, connector: &'static str, member_id: i64, now: DateTime<Utc>) {
+        let mut waiting = self.waiting();
+        waiting.retain(|_, attempt| attempt.expires_at > now);
+        waiting.remove(&(connector, member_id));
     }
 
-    /// Starts a sign-in: the one in progress, if any, is over.
-    fn begin(&self, connector: &'static str, member_id: i64, now: DateTime<Utc>) -> u64 {
-        let mut kept = self.kept();
-        kept.waiting.retain(|_, attempt| attempt.expires_at > now);
-        kept.waiting.remove(&(connector, member_id));
-        kept.removals
-            .get(&(connector, member_id))
-            .copied()
-            .unwrap_or(0)
-    }
-
-    /// Keeps the attempt, unless the connection was removed since it started.
-    fn wait(&self, connector: &'static str, member_id: i64, attempt: Attempt) -> bool {
-        let mut kept = self.kept();
-        let removals = kept.removals.get(&(connector, member_id)).copied();
-        if removals.unwrap_or(0) != attempt.started {
-            return false;
-        }
-        kept.waiting.insert((connector, member_id), attempt);
-        true
+    fn wait(&self, connector: &'static str, member_id: i64, attempt: Attempt) {
+        self.waiting().insert((connector, member_id), attempt);
     }
 
     fn find(
@@ -136,29 +115,19 @@ impl Attempts {
         process_id: &str,
         now: DateTime<Utc>,
     ) -> Option<Attempt> {
-        let kept = self.kept();
-        kept.waiting
+        let waiting = self.waiting();
+        waiting
             .get(&(connector, member_id))
             .filter(|attempt| attempt.process_id == process_id && attempt.expires_at > now)
             .cloned()
     }
 
     fn end(&self, connector: &'static str, member_id: i64, process_id: &str) {
-        let mut kept = self.kept();
-        if kept
-            .waiting
-            .get(&(connector, member_id))
-            .is_some_and(|attempt| attempt.process_id == process_id)
-        {
-            kept.waiting.remove(&(connector, member_id));
+        let mut waiting = self.waiting();
+        let attempt = waiting.get(&(connector, member_id));
+        if attempt.is_some_and(|attempt| attempt.process_id == process_id) {
+            waiting.remove(&(connector, member_id));
         }
-    }
-
-    /// The connection is removed: a sign-in still on its way must not bring it back.
-    fn forget(&self, connector: &'static str, member_id: i64) {
-        let mut kept = self.kept();
-        kept.waiting.remove(&(connector, member_id));
-        *kept.removals.entry((connector, member_id)).or_insert(0) += 1;
     }
 }
 
@@ -425,7 +394,9 @@ async fn sign_in(
         return Ok(limited);
     }
     let attempts = &state.connectors.external.attempts;
-    let started = attempts.begin(connector.id, auth.member_id, state.clock.now());
+    attempts.end_any(connector.id, auth.member_id, state.clock.now());
+    let removals = &state.connectors.removals;
+    let started = removals.sign_in(connector.owner().connection(), auth.member_id);
     let request = json!({ "fields": fields, "locale": locale(&headers) });
     let opening = open(
         state.clone(),
@@ -444,7 +415,7 @@ async fn open(
     manifest: Arc<Manifest>,
     request: Value,
     member_id: i64,
-    started: u64,
+    started: SignIn,
 ) -> AppResult<AuthInitResponse> {
     let registry = &state.connectors.external;
     let client = registry.client(&connector, SidecarErrorCode::AuthAttemptExpired);
@@ -486,8 +457,12 @@ async fn open(
         started,
     };
     let process_id = attempt.process_id.clone();
-    if !registry.attempts.wait(connector.id, member_id, attempt) {
-        return Err(error(SidecarErrorCode::SessionExpired, REMOVED_MEANWHILE).into());
+    registry.attempts.wait(connector.id, member_id, attempt);
+    // A removal that came while the connector answered ended the attempt before it was kept.
+    let removals = &state.connectors.removals;
+    if removals.removed_since(started, connector.owner().connection(), member_id) {
+        registry.attempts.end(connector.id, member_id, &process_id);
+        return Err(error(SidecarErrorCode::AuthAttemptExpired, REMOVED_MEANWHILE).into());
     }
     Ok(AuthInitResponse {
         process_id: Some(process_id),
@@ -497,24 +472,20 @@ async fn open(
 }
 
 /// Stores the session the connector opened, bound to the connector as it is today. A removal
-/// of the connection since the sign-in started wins: the member lock orders the two.
+/// of the connection since the sign-in started wins.
 async fn store(
     state: &AppState,
     connector: &Declared,
     manifest: &Manifest,
     member_id: i64,
     session_state: Option<String>,
-    started: u64,
+    started: SignIn,
 ) -> AppResult<SidecarSession> {
     let plain = session_state
         .filter(|session| !session.trim().is_empty() && session.len() <= SESSION_MAX)
         .ok_or_else(|| error(SidecarErrorCode::InvalidData, NO_SESSION))?;
     let mut tx = state.db.begin().await?;
     members::lock_or_throw(&mut tx, member_id).await?;
-    let attempts = &state.connectors.external.attempts;
-    if attempts.removals(connector.id, member_id) != started {
-        return Err(error(SidecarErrorCode::SessionExpired, REMOVED_MEANWHILE).into());
-    }
     let owner = connector.owner();
     let stored = owner
         .replace_session(state, &mut tx.as_handle(), member_id, &plain, |draft| {
@@ -523,7 +494,13 @@ async fn store(
             Ok(())
         })
         .await?;
-    tx.commit().await?;
+    let removals = &state.connectors.removals;
+    let kept = removals
+        .commit_unless_removed(tx, started, owner.connection(), member_id)
+        .await?;
+    if !kept {
+        return Err(error(SidecarErrorCode::AuthAttemptExpired, REMOVED_MEANWHILE).into());
+    }
     Ok(stored)
 }
 
@@ -663,8 +640,16 @@ async fn forget(state: AppState, connector: Declared, member_id: i64) -> AppResu
     let registry = &state.connectors.external;
     let mut tx = state.db.begin().await?;
     members::lock_or_throw(&mut tx, member_id).await?;
-    registry.attempts.forget(connector.id, member_id);
-    let key = connector.owner().key();
+    let owner = connector.owner();
+    state
+        .connectors
+        .removals
+        .record(owner.connection(), member_id)
+        .await;
+    registry
+        .attempts
+        .end_any(connector.id, member_id, state.clock.now());
+    let key = owner.key();
     let existing = session::find_for_update(&mut tx, key, member_id).await?;
     if let Some(existing) = &existing {
         session::delete(&mut tx, existing.id).await?;

@@ -59,8 +59,10 @@ const V23_LINXEA_SIDECAR_SESSION: &str = include_str!("migrations/V23__linxea_si
 const V24_BALANCE_SNAPSHOT_CARRIED_BACK: &str =
     include_str!("migrations/V24__balance_snapshot_carried_back.sql");
 
-const V25_EXTERNAL_CONNECTOR_SESSION: &str =
-    include_str!("migrations/V25__external_connector_session.sql");
+const V25_REVOLUT_FORGET_STORED_CREDENTIALS: &str =
+    include_str!("migrations/V25__revolut_forget_stored_credentials.sql");
+const V29_EXTERNAL_CONNECTOR_SESSION: &str =
+    include_str!("migrations/V29__external_connector_session.sql");
 
 /// Metadata table tracking applied SQLite schema migrations.
 pub const HISTORY_TABLE: &str = "picsou_sqlite_migrations";
@@ -297,9 +299,16 @@ pub fn migrations() -> Vec<SqliteMigration> {
         },
         SqliteMigration {
             version: "25",
+            description: "revolut forget stored credentials",
+            sql: V25_REVOLUT_FORGET_STORED_CREDENTIALS,
+            checksum: sha256_checksum(V25_REVOLUT_FORGET_STORED_CREDENTIALS),
+            mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "29",
             description: "external connector session",
-            sql: V25_EXTERNAL_CONNECTOR_SESSION,
-            checksum: sha256_checksum(V25_EXTERNAL_CONNECTOR_SESSION),
+            sql: V29_EXTERNAL_CONNECTOR_SESSION,
+            checksum: sha256_checksum(V29_EXTERNAL_CONNECTOR_SESSION),
             mode: MigrationMode::TableRebuild,
         },
     ]
@@ -979,7 +988,8 @@ mod tests {
                 "expected FOREIGN KEY constraint failed, got: {pre_err}"
             );
 
-            assert_eq!(migrate_with(conn, &all)?, all.len() - 7);
+            // Stop at V8: V25 forgets the stored credentials this test checks are kept.
+            assert_eq!(migrate_with(conn, &all[..8])?, 1);
 
             // Existing rows survive the table rebuild with every column intact.
             let mut stmt = conn.prepare(
@@ -1037,6 +1047,8 @@ mod tests {
                 remaining,
                 vec![(11, 2, Some("enc-synthetic-carol".to_owned()))]
             );
+            drop(stmt);
+            assert_eq!(migrate_with(conn, &all)?, all.len() - 8);
             Ok(())
         })
         .expect("v8 revolut_session cascade");
@@ -1507,7 +1519,7 @@ mod tests {
     }
 
     #[test]
-    fn v25_accepts_external_connectors_and_keeps_the_stored_sessions() {
+    fn v29_accepts_external_connectors_and_keeps_the_stored_sessions() {
         let db = SqliteDb::open_in_memory().expect("open in-memory SQLite");
         let all = migrations();
         let sessions = "SELECT id, bank, member_id, session_state, encrypted_credentials, skipped_accounts, region, \
@@ -1530,7 +1542,7 @@ mod tests {
                 .collect()
         };
         db.with_conn(|conn| {
-            assert_eq!(migrate_with(conn, &all[..24])?, 24);
+            assert_eq!(migrate_with(conn, &all[..25])?, 25);
             conn.execute_batch(
                 "INSERT INTO family_member (id, display_name, is_managed) VALUES (1, 'Bob', 0);
                  INSERT INTO sidecar_session (bank, member_id, session_state, skipped_accounts, last_successful_sync_at)
@@ -1549,7 +1561,7 @@ mod tests {
             let before = read(conn)?;
             assert_eq!(before.len(), 4);
 
-            assert_eq!(migrate_with(conn, &all[..25])?, 1);
+            assert_eq!(migrate_with(conn, &all[..26])?, 1);
 
             // Every stored session is the row it was, and belongs to no connector.
             assert_eq!(read(conn)?, before);
@@ -1586,7 +1598,7 @@ mod tests {
             migrate_with(conn, &all)?;
             Ok(())
         })
-        .expect("v25");
-        db.verify_schema().expect("schema parity after V25");
+        .expect("v29");
+        db.verify_schema().expect("schema parity after V29");
     }
 }

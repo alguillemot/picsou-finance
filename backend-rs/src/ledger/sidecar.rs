@@ -299,7 +299,9 @@ impl SidecarBank {
 
     /// Whether a failure leaves the session unusable, so only a fresh login can replace it.
     pub fn ends_session(self, error: SidecarErrorCode) -> bool {
-        use SidecarErrorCode::{InvalidCredentials, InvalidSessionState, SessionExpired};
+        use SidecarErrorCode::{
+            ActionRequired, InvalidCredentials, InvalidSessionState, SessionExpired,
+        };
         match self {
             SidecarBank::CaisseEpargne
             | SidecarBank::BanquePopulaire
@@ -309,12 +311,14 @@ impl SidecarBank {
             | SidecarBank::PremiereBrique
             | SidecarBank::TradeRepublic
             | SidecarBank::External => matches!(error, SessionExpired | InvalidSessionState),
-            SidecarBank::Natixis
-            | SidecarBank::Cic
-            | SidecarBank::Cmes
-            | SidecarBank::Corum
-            | SidecarBank::Linxea => {
+            SidecarBank::Natixis | SidecarBank::Corum | SidecarBank::Linxea => {
                 matches!(error, SessionExpired | InvalidCredentials)
+            }
+            // A sync only meets ActionRequired when it logs in again with the stored password.
+            // It is also what a refusal in unknown words reads as, a wrong password included:
+            // replayed by every scheduled sync, that password would lock the member's access.
+            SidecarBank::Cic | SidecarBank::Cmes => {
+                matches!(error, SessionExpired | InvalidCredentials | ActionRequired)
             }
             SidecarBank::Amex
             | SidecarBank::Amundi

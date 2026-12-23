@@ -850,7 +850,7 @@ async fn removing_a_connection_wins_over_a_sign_in_on_its_way() {
     assert_eq!(removed.status, 204);
     assert_eq!(
         (signed_in.status, signed_in.json()["code"].clone()),
-        (422, json!("SESSION_EXPIRED"))
+        (422, json!("AUTH_ATTEMPT_EXPIRED"))
     );
     assert!(stored(&app, "my-club", alice_id).await.is_none());
 }

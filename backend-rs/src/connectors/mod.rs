@@ -34,6 +34,7 @@ use crate::db::Db;
 use self::seams::Seams;
 use self::sidecar::jobs::Jobs;
 use self::sidecar::pending::PendingLogins;
+use self::sidecar::removals::Removals;
 use crate::AppState;
 use crate::config::Config;
 use crate::ledger::sidecar::SidecarBank;
@@ -71,6 +72,8 @@ pub struct Connectors {
     sidecar_http: reqwest::Client,
     pub jobs: Jobs,
     pub seams: Seams,
+    /// The connections members removed, for the banks that keep no record of their own.
+    pub removals: Removals,
     /// CMES and CIC logins waiting for their second factor.
     pub cmes_logins: PendingLogins,
     pub cic_logins: PendingLogins,
@@ -109,6 +112,7 @@ impl Connectors {
             sidecar_http,
             jobs: Jobs::default(),
             seams: Seams::new(db),
+            removals: Removals::default(),
             cmes_logins: PendingLogins::default(),
             cic_logins: PendingLogins::default(),
             natixis_logins: PendingLogins::default(),
