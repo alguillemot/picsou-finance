@@ -84,6 +84,13 @@ Each entry also says how many members hold a connection to the connector (`conne
 A connector that is not `READY` is unusable on its own: the others, and Picsou, go on. A manifest
 is read again after 10 minutes, a failure after 30 seconds.
 
+The list is a card of Settings, "Banks and integrations", for an administrator: one line per
+declared connector, with its state and, when it is not ready, the sentence of the table above;
+a manifest that breaks the contract lists its fields. A connector that is not ready is shown
+under its id, since nothing of a manifest is shown before it is accepted. The card changes
+nothing (a connector is declared by configuration alone) and is not there when none is
+declared. A state this version does not know is said as unknown, not guessed.
+
 Taking a connector out of the declaration deletes nothing: its members' connections are kept,
 unused, and their accounts stay as they are. Declared again at the same address and under the
 same name, it finds them. `DELETE /api/admin/external-connectors/{id}/sessions` forgets them
@@ -320,7 +327,8 @@ The app holds no code, type or locale key for one connector: it draws what the l
   shown. A 422 with an `errors` map marks the fields it names with the app's own words. A 429
   says the minutes of `Retry-After` when there are some. A fault of the deployment
   (`CONNECTOR_UNAVAILABLE`, `SIDECAR_UNAUTHORIZED`) tells a member to ask the administrator, and
-  an administrator what to check. The "report a problem" button of the built-in connectors is
+  an administrator gets a link to the card of Settings that says what is wrong. The "report a
+  problem" button of the built-in connectors is
   never offered: the report would reach the project, which does not maintain the connector.
 - **What is typed.** A password is never prefilled, has no eye, and is emptied by every answer,
   as is a code. Neither goes through TanStack Query: a mutation keeps its variables in a cache,
@@ -365,6 +373,9 @@ The app holds no code, type or locale key for one connector: it draws what the l
   the step of "Add account".
 - `frontend/src/components/sync/SyncAllModal.tsx` (`externalRow`), `useExternalSyncRows`: the rows
   of "Sync all".
+- `frontend/src/pages/admin/sections/ExternalConnectorsSection.tsx`: the administrator's card.
+- `frontend/src/components/shared/InstanceStatusDialog.tsx`: a declared connector at fault in the
+  instance alert.
 - `backend-rs/src/config.rs`: `external_connectors`, the declaration and its keys.
 - `backend-rs/src/connectors/external/manifest.rs`: the manifest and its rules.
 - `backend-rs/src/connectors/external/registry.rs`: the declared connectors, the reading of a
@@ -439,6 +450,8 @@ The app holds no code, type or locale key for one connector: it draws what the l
   search, an id that is also a built-in page, an unknown id.
 - `frontend/src/components/shared/AddAccountModal.external.test.tsx`: a usable connector is a
   source, its panel is the step, an unavailable one is not listed.
+- `frontend/src/pages/admin/sections/ExternalConnectorsSection.test.tsx`: a sentence per state,
+  the fields of an invalid manifest, an unknown state, no card without a connector.
 - `frontend/src/components/sync/SyncAllModal.external.test.tsx`: one row per connection, the batch
   syncs the usable ones once each, a connection to reconnect opens its page.
 

@@ -64,7 +64,7 @@ function telemetry(available: boolean, consent: 'ENABLED' | 'DISABLED' | 'UNSET'
 function instanceStatus(body: {
   currentVersion?: string
   update: { latestVersion: string; releaseUrl: string } | null
-  issues: { code: 'SIDECAR_UNREACHABLE' | 'SIDECAR_OUTDATED'; sidecar: string; expectedBase: string | null }[]
+  issues: { code: string; sidecar: string; expectedBase: string | null }[]
 }) {
   api.getInstanceStatus.mockResolvedValue({
     currentVersion: body.currentVersion ?? '1.1.0',
@@ -126,6 +126,44 @@ describe('InstanceStatusDialog', () => {
     await new Promise((r) => setTimeout(r, 20))
     expect(api.getInstanceStatus).not.toHaveBeenCalled()
     expect(screen.queryByText('admin.instanceStatus.title')).not.toBeInTheDocument()
+  })
+
+  it('says what is wrong with a connector the operator declared, and where to look, not which images to pull', async () => {
+    instanceStatus({
+      update: null,
+      issues: [
+        { code: 'CONNECTOR_UNAUTHORIZED', sidecar: 'demo-club', expectedBase: null },
+        { code: 'CONNECTOR_INCOMPATIBLE', sidecar: 'second-club', expectedBase: null },
+        { code: 'CONNECTOR_MANIFEST_INVALID', sidecar: 'third-club', expectedBase: null },
+      ],
+    })
+    renderDialog()
+    expect(await screen.findByText('demo-club')).toBeInTheDocument()
+    expect(screen.getByText('admin.instanceStatus.connectorUnauthorized')).toBeInTheDocument()
+    expect(screen.getByText('admin.instanceStatus.connectorIncompatible')).toBeInTheDocument()
+    expect(screen.getByText('admin.instanceStatus.connectorManifestInvalid')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'admin.instanceStatus.connectorsLink' }))
+      .toHaveAttribute('href', '/settings?tab=integrations#external-connectors')
+    // Picsou's own images are not what failed.
+    expect(screen.queryByText('admin.instanceStatus.fixIntro')).not.toBeInTheDocument()
+    expect(screen.queryByText(/docker compose/)).not.toBeInTheDocument()
+  })
+
+  it('keeps the commands for a built-in service listed beside a declared connector', async () => {
+    instanceStatus({
+      update: null,
+      issues: [ISSUE, { code: 'CONNECTOR_UNAUTHORIZED', sidecar: 'demo-club', expectedBase: null }],
+    })
+    renderDialog()
+    expect(await screen.findByText('admin.instanceStatus.fixIntro')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'admin.instanceStatus.connectorsLink' })).toBeInTheDocument()
+  })
+
+  it('shows no link to the connectors when only a built-in service is at fault', async () => {
+    instanceStatus({ update: null, issues: [ISSUE] })
+    renderDialog()
+    expect(await screen.findByText('admin.instanceStatus.fixIntro')).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'admin.instanceStatus.connectorsLink' })).not.toBeInTheDocument()
   })
 
   it('never shows (nor even fetches) for a non-admin', async () => {

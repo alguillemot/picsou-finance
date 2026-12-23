@@ -50,6 +50,14 @@ the check starts no counts and reports no sidecar issue.
 - amex-auth and revolut-auth report `sidecar-python`: both run a plain Firefox over VNC, with no
   Camoufox. An image from before that switch reports `sidecar-camoufox` and is caught.
 
+**Declared connectors.** A connector the operator declared
+([external connectors](./external-connectors.md)) that a member is connected to and that is not
+ready is an issue too, with `sidecar` set to its id: `SIDECAR_UNREACHABLE`,
+`CONNECTOR_UNAUTHORIZED`, `CONNECTOR_INCOMPATIBLE` or `CONNECTOR_MANIFEST_INVALID`. The dialog
+says each in a sentence and links to the connectors' card in Settings. The `docker compose`
+commands are shown only when a built-in service is at fault: pulling Picsou's images does not
+fix a container of the operator's own.
+
 **Update check.** `ReleaseCheckService` reads `tag_name` from
 `GET https://api.github.com/repos/Cloeille/picsou-finance/releases/latest` (5 s timeout) and
 keeps the answer, success or failure, in memory for 6 hours. The fetch runs on its own

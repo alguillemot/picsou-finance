@@ -16,8 +16,18 @@ import { useTelemetryConsentPrompt } from '@/features/telemetry/hooks'
 import { selectIsAdvancedMode, selectQuietDemo, useAppStore } from '@/stores/app-store'
 import { useAuthStore } from '@/stores/auth-store'
 import { instanceStatusFingerprint } from './instance-status'
+import { EXTERNAL_CONNECTORS_SETTINGS_PATH } from '@/features/admin/external-connectors'
+
+/** A connector the operator declared: its fix is in its own container, not in Picsou's images. */
+const DECLARED: Partial<Record<InstanceStatusIssue['code'], string>> = {
+  CONNECTOR_UNAUTHORIZED: 'admin.instanceStatus.connectorUnauthorized',
+  CONNECTOR_INCOMPATIBLE: 'admin.instanceStatus.connectorIncompatible',
+  CONNECTOR_MANIFEST_INVALID: 'admin.instanceStatus.connectorManifestInvalid',
+}
 
 function explanationKey(issue: InstanceStatusIssue): string {
+  const declared = DECLARED[issue.code]
+  if (declared) return declared
   if (issue.code === 'SIDECAR_OUTDATED') return 'admin.instanceStatus.outdated'
   if (issue.expectedBase != null) return 'admin.instanceStatus.unreachableWithBase'
   return 'admin.instanceStatus.unreachable'
@@ -63,6 +73,11 @@ export function InstanceStatusDialog() {
     if (fingerprint) dismiss(fingerprint)
   }
 
+  const issues = status?.issues ?? []
+  const declared = issues.some((issue) => issue.code in DECLARED)
+  // Pulling Picsou's images fixes a built-in service, not a container of the operator's own.
+  const builtIn = issues.some((issue) => !(issue.code in DECLARED))
+
   return (
     // "info": the alert explains and asks nothing; Escape, the close button and « Plus tard » all
     // remember the fingerprint, so the same state does not come back on the next page.
@@ -95,10 +110,19 @@ export function InstanceStatusDialog() {
                   </li>
                 ))}
               </ul>
-              <Text type="supporting" color="secondary">{t('admin.instanceStatus.fixIntro')}</Text>
-              <Commands lines={['docker compose pull', 'docker compose up -d']} />
-              <Text type="supporting" color="secondary">{t('admin.instanceStatus.fixBuildIntro')}</Text>
-              <Commands lines={['docker compose up -d --build']} />
+              {declared && (
+                <Link href={EXTERNAL_CONNECTORS_SETTINGS_PATH} type="supporting" onClick={remember}>
+                  {t('admin.instanceStatus.connectorsLink')}
+                </Link>
+              )}
+              {builtIn && (
+                <>
+                  <Text type="supporting" color="secondary">{t('admin.instanceStatus.fixIntro')}</Text>
+                  <Commands lines={['docker compose pull', 'docker compose up -d']} />
+                  <Text type="supporting" color="secondary">{t('admin.instanceStatus.fixBuildIntro')}</Text>
+                  <Commands lines={['docker compose up -d --build']} />
+                </>
+              )}
             </section>
           )}
 

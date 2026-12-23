@@ -2574,7 +2574,7 @@
       "unavailableLabel": "Konnektor nicht verfügbar",
       "unavailable": "Dieser Konnektor ist derzeit nicht verfügbar.",
       "askAdmin": "Informieren Sie den Administrator Ihrer Instanz.",
-      "adminCheck": "Prüfen Sie seine Deklaration und seinen Container.",
+      "adminLink": "Zustand der externen Konnektoren anzeigen",
       "sync": "Synchronisieren",
       "queued": "Synchronisierung in der Warteschlange…",
       "syncing": "Synchronisierung läuft…",
@@ -3354,7 +3354,11 @@
       "fixBuildIntro": "Beim Bau aus dem Quellcode, mit Compose v2.33 oder neuer (baut zuerst sidecar-python, sidecar-chromium und sidecar-camoufox):",
       "updateTitle": "Update verfügbar",
       "releaseNotes": "Versionshinweise",
-      "later": "Später"
+      "later": "Später",
+      "connectorUnauthorized": "Dieser externe Konnektor hat seinen Schlüssel abgelehnt.",
+      "connectorIncompatible": "Dieser externe Konnektor spricht eine andere Version des Vertrags.",
+      "connectorManifestInvalid": "Das Manifest dieses externen Konnektors verletzt den Vertrag.",
+      "connectorsLink": "Externe Konnektoren in den Einstellungen anzeigen"
     },
     "tabs": {
       "members": "Mitglieder & Zugriff",
@@ -3390,6 +3394,26 @@
       "address": "Adresse",
       "requestBody": "Gesendete Anfrage",
       "responseBody": "Erhaltene Antwort"
+    },
+    "externalConnectors": {
+      "title": "Externe Konnektoren",
+      "help": "Die in der Konfiguration der Instanz deklarierten Konnektoren. Sie werden dort deklariert und entfernt, nicht hier.",
+      "version": "Version {{version}}",
+      "status": {
+        "READY": "Bereit",
+        "UNREACHABLE": "Nicht erreichbar",
+        "UNAUTHORIZED": "Schlüssel abgelehnt",
+        "INCOMPATIBLE": "Inkompatibel",
+        "MANIFEST_INVALID": "Ungültiges Manifest",
+        "UNKNOWN": "Unbekannter Zustand"
+      },
+      "fix": {
+        "UNREACHABLE": "Keine Antwort. Prüfen Sie, ob der Container läuft und die Adresse stimmt.",
+        "UNAUTHORIZED": "Der Konnektor hat seinen Schlüssel abgelehnt. Geben Sie beiden Seiten denselben Schlüssel.",
+        "INCOMPATIBLE": "Er spricht Version {{version}} des Vertrags. Aktualisieren Sie den Konnektor oder Picsou.",
+        "MANIFEST_INVALID": "Sein Manifest verletzt den Vertrag. Korrigieren Sie diese Felder im Konnektor.",
+        "UNKNOWN": "Diese Version von Picsou kennt diesen Zustand nicht. Aktualisieren Sie Picsou."
+      }
     }
   },
   "error": {

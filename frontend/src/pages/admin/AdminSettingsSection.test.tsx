@@ -17,6 +17,7 @@ vi.mock('./sections/AiCategorizationSection', () => ({ AiCategorizationSection: 
 vi.mock('./sections/AiActivitySection', () => ({ AiActivitySection: () => <p>ai activity</p> }))
 vi.mock('./sections/EnableBankingDebugSection', () => ({ EnableBankingDebugSection: () => <p>bank calls</p> }))
 vi.mock('./sections/TelemetrySection', () => ({ TelemetrySection: () => <p>telemetry</p> }))
+vi.mock('./sections/ExternalConnectorsSection', () => ({ ExternalConnectorsSection: () => <p>external connectors</p> }))
 
 const { AdminSettingsSection } = await import('./AdminSettingsSection')
 
@@ -37,9 +38,11 @@ describe('AdminSettingsSection', () => {
     // The sync times are set in Synchronisation, their one place.
     rerender(<AdminSettingsSection section="integrations" />)
     expect(screen.getByText('enable banking')).toBeInTheDocument()
+    expect(screen.getByText('external connectors')).toBeInTheDocument()
     expect(screen.queryByText('sync times')).not.toBeInTheDocument()
 
     rerender(<AdminSettingsSection section="ai" />)
+    expect(screen.queryByText('external connectors')).not.toBeInTheDocument()
     expect(screen.getByText('ai providers')).toBeInTheDocument()
     expect(screen.getByText('ai activity')).toBeInTheDocument()
 
