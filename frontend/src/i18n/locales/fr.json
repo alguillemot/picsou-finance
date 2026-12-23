@@ -2894,7 +2894,7 @@
       "unavailableLabel": "Connecteur indisponible",
       "unavailable": "Ce connecteur est indisponible pour le moment.",
       "askAdmin": "Prévenez l'administrateur de votre instance.",
-      "adminCheck": "Vérifiez sa déclaration et son conteneur.",
+      "adminLink": "Voir l'état des connecteurs externes",
       "sync": "Synchroniser",
       "queued": "Synchronisation en attente…",
       "syncing": "Synchronisation en cours…",
@@ -3777,7 +3777,11 @@
       "fixBuildIntro": "Depuis les sources, avec Compose v2.33 ou plus récent (il construit d'abord sidecar-python, sidecar-chromium et sidecar-camoufox) :",
       "updateTitle": "Mise à jour disponible",
       "releaseNotes": "Notes de version",
-      "later": "Plus tard"
+      "later": "Plus tard",
+      "connectorUnauthorized": "Ce connecteur externe a refusé sa clé.",
+      "connectorIncompatible": "Ce connecteur externe parle une autre version du contrat.",
+      "connectorManifestInvalid": "Le manifeste de ce connecteur externe ne respecte pas le contrat.",
+      "connectorsLink": "Voir les connecteurs externes dans les réglages"
     },
     "tabs": {
       "members": "Membres et accès",
@@ -3813,6 +3817,26 @@
       "address": "Adresse",
       "requestBody": "Demande envoyée",
       "responseBody": "Réponse reçue"
+    },
+    "externalConnectors": {
+      "title": "Connecteurs externes",
+      "help": "Les connecteurs déclarés dans la configuration de l'instance. Ils se déclarent et se retirent là, pas ici.",
+      "version": "version {{version}}",
+      "status": {
+        "READY": "Prêt",
+        "UNREACHABLE": "Injoignable",
+        "UNAUTHORIZED": "Clé refusée",
+        "INCOMPATIBLE": "Incompatible",
+        "MANIFEST_INVALID": "Manifeste invalide",
+        "UNKNOWN": "État inconnu"
+      },
+      "fix": {
+        "UNREACHABLE": "Aucune réponse. Vérifiez que le conteneur tourne et que l'adresse est la bonne.",
+        "UNAUTHORIZED": "Le connecteur a refusé sa clé. Donnez la même clé aux deux côtés.",
+        "INCOMPATIBLE": "Il parle la version {{version}} du contrat. Mettez à jour le connecteur ou Picsou.",
+        "MANIFEST_INVALID": "Son manifeste ne respecte pas le contrat. Corrigez ces champs dans le connecteur.",
+        "UNKNOWN": "Cette version de Picsou ne connaît pas cet état. Mettez Picsou à jour."
+      }
     }
   },
   "error": {

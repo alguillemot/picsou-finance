@@ -114,6 +114,10 @@ export const adminApi = {
   getInstanceStatus: () =>
     api.get<InstanceStatus>('/admin/instance-status', { skipGlobalErrorRedirect: true }).then(r => r.data),
 
+  /** Every connector the operator declared, and what is wrong with each. */
+  getExternalConnectors: () =>
+    api.get<AdminExternalConnector[]>('/admin/external-connectors', { skipGlobalErrorRedirect: true }).then(r => r.data),
+
   getEbCallLog: () =>
     api.get<EbCallEntry[]>('/admin/enablebanking/call-log').then(r => r.data),
 
@@ -121,7 +125,25 @@ export const adminApi = {
     api.delete<void>('/admin/enablebanking/call-log').then(r => r.data),
 }
 
-export type SidecarIssueCode = 'SIDECAR_UNREACHABLE' | 'SIDECAR_OUTDATED'
+/** The last three are a declared connector's (docs/features/external-connectors.md): `sidecar` is its id. */
+export type SidecarIssueCode =
+  | 'SIDECAR_UNREACHABLE' | 'SIDECAR_OUTDATED'
+  | 'CONNECTOR_UNAUTHORIZED' | 'CONNECTOR_INCOMPATIBLE' | 'CONNECTOR_MANIFEST_INVALID'
+
+export type AdminExternalConnectorStatus =
+  | 'READY' | 'UNREACHABLE' | 'UNAUTHORIZED' | 'INCOMPATIBLE' | 'MANIFEST_INVALID'
+
+/** A declared connector as the administrator's list gives it. Only a `READY` one has a name. */
+export interface AdminExternalConnector {
+  id: string
+  status: AdminExternalConnectorStatus
+  name?: string
+  version?: string
+  /** The contract version it speaks, when this Picsou does not. */
+  contractVersion?: number
+  /** The fields of its manifest that break the contract, each with an English diagnostic. */
+  errors?: Record<string, string>
+}
 
 export interface InstanceStatusIssue {
   code: SidecarIssueCode

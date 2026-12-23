@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@astryxdesign/core/Button'
+import { Link } from '@astryxdesign/core/Link'
 import { Text } from '@astryxdesign/core/Text'
 import { DeviceMobile, ShieldCheck } from '@phosphor-icons/react'
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
@@ -14,6 +15,7 @@ import {
 } from '@/features/sync/external-hooks'
 import { isLostRequest } from '@/features/sync/sidecar-errors'
 import { useConnectorError } from '@/features/sync/use-connector-error'
+import { EXTERNAL_CONNECTORS_SETTINGS_PATH } from '@/features/admin/external-connectors'
 import { formatDateTime, formatSince } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 import {
@@ -104,8 +106,9 @@ function Panel({ connector, onConnected }: ExternalConnectorPanelProps) {
   /** The app's sentence for a code, with the connector's name, and who can fix a deployment fault. */
   const say = (failure: string | null | undefined) => {
     const sentence = t(externalErrorKey(failure), { name })
-    if (!isAdministratorFault(failure)) return sentence
-    return `${sentence} ${t(isAdmin ? 'sync.external.adminCheck' : 'sync.external.askAdmin')}`
+    // A member is told whom to ask; an administrator gets the link to the card that says what is wrong.
+    if (!isAdministratorFault(failure) || isAdmin) return sentence
+    return `${sentence} ${t('sync.external.askAdmin')}`
   }
   const fail = (failure: string) => setError(say(failure), failure)
   /** A refused request: its code, and for a rate limit how long the API says to wait. */
@@ -268,8 +271,11 @@ function Panel({ connector, onConnected }: ExternalConnectorPanelProps) {
       >
         {unavailable && (
           <Text type="supporting" color="secondary">
-            {t('sync.external.unavailable')} {t(isAdmin ? 'sync.external.adminCheck' : 'sync.external.askAdmin')}
+            {t('sync.external.unavailable')}{!isAdmin && ` ${t('sync.external.askAdmin')}`}
           </Text>
+        )}
+        {isAdmin && (unavailable || isAdministratorFault(shownCode)) && (
+          <Link href={EXTERNAL_CONNECTORS_SETTINGS_PATH} type="supporting">{t('sync.external.adminLink')}</Link>
         )}
         {connected && syncing && (
           <ConnectorNote>{t(session.syncStatus === 'QUEUED' ? 'sync.external.queued' : 'sync.external.syncing')}</ConnectorNote>

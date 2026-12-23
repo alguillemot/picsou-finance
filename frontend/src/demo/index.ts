@@ -1989,6 +1989,7 @@ handlers.set(key('DELETE', '/fortuneo/session'), () => null)
 
 // Connectors that live outside the repository are the operator's to declare: the demo has none.
 handlers.set(key('GET', '/external-connectors'), () => [])
+handlers.set(key('GET', '/admin/external-connectors'), () => [])
 handlers.set(key('GET', '/external-connectors/:id/status'), () => ({
   connected: false, isActive: false, syncStatus: 'IDLE',
 }))

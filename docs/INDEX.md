@@ -211,7 +211,7 @@
 | First-launch Setup Wizard | 2026-11-04 | [setup-wizard.md](./features/setup-wizard.md) |
 | Settings page (a list of sections, Administration included) | 2026-12-19 | [settings-page.md](./features/settings-page.md) |
 | Admin page (instance settings) | 2026-12-16 | [admin-page.md](./features/admin-page.md) |
-| Admin instance-status alert (sidecar health, update available) | 2026-10-31 | [admin-instance-status.md](./features/admin-instance-status.md) |
+| Admin instance-status alert (sidecar health, update available) | 2026-12-23 | [admin-instance-status.md](./features/admin-instance-status.md) |
 | Admin recovery (lost-admin console reset) | 2026-11-04 | [admin-recovery.md](./features/admin-recovery.md) |
 | Frontend error display (`extractErrorMessage`) | 2026-12-14 | [frontend-error-display.md](./features/frontend-error-display.md) |
 | Loan accounts (LOAN type, amortization view) | 2026-04-26 | [loans.md](./features/loans.md) |

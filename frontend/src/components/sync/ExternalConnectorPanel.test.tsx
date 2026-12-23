@@ -676,11 +676,49 @@ describe('ExternalConnectorPanel', () => {
       expect(screen.queryByRole('button')).not.toBeInTheDocument()
     })
 
-    it('tells an administrator what to check instead of whom to tell', () => {
+    it('gives an administrator the way to the card that says what is wrong, instead of whom to tell', () => {
       status = ACTIVE
       useAuthStore.setState({ user: { username: 'ada', role: 'ADMIN' } as never })
       render(<Harness connector={GONE} />)
-      expect(screen.getByText(/sync\.external\.unavailable sync\.external\.adminCheck/)).toBeInTheDocument()
+      expect(screen.getByText('sync.external.unavailable')).toBeInTheDocument()
+      expect(screen.queryByText(/askAdmin/)).not.toBeInTheDocument()
+      expect(screen.getByRole('link', { name: 'sync.external.adminLink' }))
+        .toHaveAttribute('href', '/settings?tab=integrations#external-connectors')
+    })
+
+    it('gives a member no link to settings they cannot open', () => {
+      status = ACTIVE
+      render(<Harness connector={GONE} />)
+      expect(screen.queryByRole('link')).not.toBeInTheDocument()
+    })
+  })
+
+  describe('a fault of the deployment', () => {
+    it('sends a member to the administrator, and an administrator to the card', async () => {
+      apiPost.mockRejectedValue(refusal('SIDECAR_UNAUTHORIZED'))
+      const { unmount } = render(<Harness connector={CLUB} />)
+      await fillLogin()
+      submit()
+      expect(await findBanner()).toHaveTextContent('sync.external.errors.unauthorized|Demo Club sync.external.askAdmin')
+      expect(screen.queryByRole('link')).not.toBeInTheDocument()
+      unmount()
+
+      useAuthStore.setState({ user: { username: 'ada', role: 'ADMIN' } as never })
+      render(<Harness connector={CLUB} />)
+      await fillLogin()
+      submit()
+      expect(await findBanner()).not.toHaveTextContent('askAdmin')
+      expect(screen.getByRole('link', { name: 'sync.external.adminLink' })).toBeInTheDocument()
+    })
+
+    it('offers no such link for a refusal of the provider', async () => {
+      useAuthStore.setState({ user: { username: 'ada', role: 'ADMIN' } as never })
+      apiPost.mockRejectedValue(refusal('INVALID_CREDENTIALS'))
+      render(<Harness connector={CLUB} />)
+      await fillLogin()
+      submit()
+      await findBanner()
+      expect(screen.queryByRole('link')).not.toBeInTheDocument()
     })
   })
 

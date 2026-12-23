@@ -4,3 +4,6 @@
   disconnect.
 - **External connectors in "Add account" and "Sync all" (#1264).** A declared connector is a
   source of "Add account", and each connection to one is a row of "Sync all".
+- **The declared connectors in Settings (#1264).** An administrator sees each connector the
+  instance declares, its state and what to do when it is not ready; the instance alert reports
+  one that members use and that stopped answering.
