@@ -145,7 +145,7 @@ async fn the_connectors_are_listed_with_their_form_and_the_members_connection() 
     assert_eq!(status(&alice, "down").await, never);
     let refused = sign_in(&alice, "down", "ada@example.org").await;
     assert_eq!(
-        (refused.status, refused.json()["code"].clone()),
+        (refused.status.as_u16(), refused.json()["code"].clone()),
         (422, json!("CONNECTOR_UNAVAILABLE"))
     );
     let removed = alice.delete("/api/external-connectors/down/session");
@@ -206,7 +206,7 @@ async fn signing_in_stores_a_session_bound_to_the_connector() {
     .await;
     let refused = sign_in(&alice, "my-club", "ada@example.org").await;
     assert_eq!(
-        (refused.status, refused.json()["code"].clone()),
+        (refused.status.as_u16(), refused.json()["code"].clone()),
         (422, json!("INVALID_CREDENTIALS"))
     );
     assert_eq!(stored(&app, "my-club", alice_id).await.unwrap().id, row.id);
@@ -357,7 +357,7 @@ async fn a_second_factor_is_finished_by_the_member_who_started_it() {
         .json(&json!({"processId": process_id, "code": CODE}));
     let stolen = stolen.send().await;
     assert_eq!(
-        (stolen.status, stolen.json()["code"].clone()),
+        (stolen.status.as_u16(), stolen.json()["code"].clone()),
         (422, json!("AUTH_ATTEMPT_EXPIRED"))
     );
     // A code is needed for a factor that is typed.
@@ -379,7 +379,7 @@ async fn a_second_factor_is_finished_by_the_member_who_started_it() {
         .json(&json!({"processId": process_id, "code": "000000"}));
     let refused = refused.send().await;
     assert_eq!(
-        (refused.status, refused.json()["code"].clone()),
+        (refused.status.as_u16(), refused.json()["code"].clone()),
         (422, json!("INVALID_OTP"))
     );
     drop(wrong);
@@ -438,7 +438,7 @@ async fn a_second_factor_the_manifest_does_not_declare_is_refused() {
     let refused = sign_in(&alice, "my-club", "ada@example.org").await;
 
     assert_eq!(
-        (refused.status, refused.json()["code"].clone()),
+        (refused.status.as_u16(), refused.json()["code"].clone()),
         (422, json!("MFA_TYPE_UNSUPPORTED"))
     );
 }
@@ -837,7 +837,10 @@ async fn removing_a_connection_wins_over_a_sign_in_on_its_way() {
     let slow = ok(json!({"sessionState": SESSION})).set_delay(Duration::from_millis(1500));
     let _initiate = answers(&server, KEY, "/initiate", slow).await;
     // The manifest is read once before, so that the sign-in reaches the connector at once.
-    assert_eq!(alice.get("/api/external-connectors").send().await.status, 200);
+    assert_eq!(
+        alice.get("/api/external-connectors").send().await.status,
+        200
+    );
 
     let removal = async {
         tokio::time::sleep(Duration::from_millis(500)).await;
@@ -850,7 +853,7 @@ async fn removing_a_connection_wins_over_a_sign_in_on_its_way() {
 
     assert_eq!(removed.status, 204);
     assert_eq!(
-        (signed_in.status, signed_in.json()["code"].clone()),
+        (signed_in.status.as_u16(), signed_in.json()["code"].clone()),
         (422, json!("AUTH_ATTEMPT_EXPIRED"))
     );
     assert!(stored(&app, "my-club", alice_id).await.is_none());
@@ -889,7 +892,7 @@ async fn sign_ins_are_limited_by_address_and_connector() {
     // The budget of one connector is not another's.
     let elsewhere = sign_in(&alice, "other", "ada@example.org").await;
     assert_eq!(
-        (elsewhere.status, elsewhere.json()["code"].clone()),
+        (elsewhere.status.as_u16(), elsewhere.json()["code"].clone()),
         (422, json!("CAPTCHA_BLOCKED"))
     );
     app.clock.advance(Duration::from_secs(15 * 60));
