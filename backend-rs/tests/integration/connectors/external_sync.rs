@@ -592,12 +592,22 @@ async fn a_connector_in_use_that_is_not_ready_is_an_issue_of_the_instance() {
     app.clock.advance(Duration::from_secs(11 * 60));
     assert_eq!(
         issues(&administrator).await,
-        json!([{"code": "CONNECTOR_UNAUTHORIZED", "sidecar": "my-club", "expectedBase": null}])
+        json!([{"code": "CONNECTOR_UNAUTHORIZED", "sidecar": "my-club", "expectedBase": null, "name": "My Club"}])
     );
     drop(refuses);
     app.clock.advance(Duration::from_secs(60));
     assert_eq!(
         issues(&administrator).await,
-        json!([{"code": "CONNECTOR_UNREACHABLE", "sidecar": "my-club", "expectedBase": null}])
+        json!([{"code": "CONNECTOR_UNREACHABLE", "sidecar": "my-club", "expectedBase": null, "name": "My Club"}])
+    );
+    // Named as its members know it, here and in the administrator's list: the name their
+    // connections kept. A connector nobody ever connected to has its id alone.
+    let listed = administrator.get("/api/admin/external-connectors");
+    assert_eq!(
+        listed.send().await.json(),
+        json!([
+            {"id": "my-club", "status": "UNREACHABLE", "name": "My Club", "connections": 1},
+            {"id": "unused", "status": "UNREACHABLE", "connections": 0}
+        ])
     );
 }

@@ -121,6 +121,10 @@ struct SidecarIssue {
     sidecar: &'static str,
     /// Always present, null when no base is declared.
     expected_base: Option<&'static str>,
+    /// A declared connector's name, as its members' connections kept it: what they know it by.
+    /// Absent for a built-in service, whose `sidecar` already names it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -283,6 +287,7 @@ fn health_issue(
         code: IssueCode::SidecarOutdated,
         sidecar: name,
         expected_base: Some(expected),
+        name: None,
     })
 }
 
@@ -296,6 +301,7 @@ async fn probe(
         code,
         sidecar: name,
         expected_base: Some(expected),
+        name: None,
     };
     let url = sidecar_url(state, name).await;
     if url.trim().is_empty() {
@@ -378,9 +384,9 @@ async fn connectors_in_use(state: &AppState) -> Vec<SidecarIssue> {
     let now = state.clock.now();
     let mut issues = Vec::new();
     for connector in registry.declared() {
-        if !connected.iter().any(|(id, ..)| id == connector.id) {
+        let Some((_, name, _)) = connected.iter().find(|(id, ..)| id == connector.id) else {
             continue;
-        }
+        };
         let code = match registry.manifest(connector, now).await {
             ManifestState::Ready(_) => continue,
             ManifestState::Unreachable => IssueCode::ConnectorUnreachable,
@@ -392,6 +398,7 @@ async fn connectors_in_use(state: &AppState) -> Vec<SidecarIssue> {
             code,
             sidecar: connector.id,
             expected_base: None,
+            name: name.clone(),
         });
     }
     issues
