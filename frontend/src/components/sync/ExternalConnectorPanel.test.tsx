@@ -4,6 +4,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ExternalConnector, ExternalSession } from '@/features/sync/external-connectors'
 import { syncKeys } from '@/features/sync/keys'
+import { useAppStore } from '@/stores/app-store'
 import { useAuthStore } from '@/stores/auth-store'
 import { useProfileStore } from '@/stores/profile-store'
 import { chooseSelectorOption } from '@/test/astryx-selector'
@@ -132,6 +133,7 @@ describe('ExternalConnectorPanel', () => {
     apiGet.mockImplementation(() => Promise.resolve({ data: status }))
     useAuthStore.setState({ user: { username: 'ada', role: 'MEMBER' } as never, isAuthenticated: true })
     useProfileStore.setState({ activeMemberId: null })
+    useAppStore.setState({ desktopMode: false, advancedMode: true })
   })
 
   afterEach(() => {
@@ -733,6 +735,16 @@ describe('ExternalConnectorPanel', () => {
       expect(screen.queryByText(/askAdmin/)).not.toBeInTheDocument()
       expect(screen.getByRole('link', { name: 'sync.external.adminLink' }))
         .toHaveAttribute('href', '/settings?tab=integrations#external-connectors')
+    })
+
+    it('tells an administrator what to check where Administration is not open to them', () => {
+      status = ACTIVE
+      useAuthStore.setState({ user: { username: 'ada', role: 'ADMIN' } as never })
+      // The desktop app keeps advanced mode, and Administration with it, off until asked.
+      useAppStore.setState({ desktopMode: true, advancedMode: false })
+      render(<Harness connector={GONE} />)
+      expect(screen.getByText('sync.external.adminCheck')).toBeInTheDocument()
+      expect(screen.queryByRole('link')).not.toBeInTheDocument()
     })
 
     it('gives a member no link to settings they cannot open', () => {

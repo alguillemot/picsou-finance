@@ -2573,6 +2573,7 @@
       "unavailableLabel": "Conector no disponible",
       "unavailable": "Este conector no está disponible por ahora.",
       "askAdmin": "Avise al administrador de su instancia.",
+      "adminCheck": "Comprueba su declaración y su contenedor.",
       "adminLink": "Ver el estado de los conectores externos",
       "sync": "Sincronizar",
       "queued": "Sincronización en espera…",
@@ -3362,7 +3363,8 @@
       "connectorUnauthorized": "Este conector externo ha rechazado su clave.",
       "connectorIncompatible": "Este conector externo habla otra versión del contrato.",
       "connectorManifestInvalid": "El manifiesto de este conector externo no respeta el contrato.",
-      "connectorsLink": "Ver los conectores externos en los ajustes"
+      "connectorsLink": "Ver los conectores externos en los ajustes",
+      "connectorUnreachable": "Este conector externo no responde."
     },
     "tabs": {
       "members": "Miembros y Acceso",
@@ -3412,11 +3414,12 @@
         "UNKNOWN": "Estado desconocido"
       },
       "fix": {
-        "UNREACHABLE": "Sin respuesta. Compruebe que el contenedor está en marcha y que la dirección es correcta.",
-        "UNAUTHORIZED": "El conector ha rechazado su clave. Dé la misma clave a ambos lados.",
-        "INCOMPATIBLE": "Habla la versión {{version}} del contrato. Actualice el conector o Picsou.",
-        "MANIFEST_INVALID": "Su manifiesto no respeta el contrato. Corrija estos campos en el conector.",
-        "UNKNOWN": "Esta versión de Picsou no conoce este estado. Actualice Picsou."
+        "UNREACHABLE": "Sin respuesta. Comprueba que el contenedor está en marcha y que la dirección es correcta.",
+        "UNAUTHORIZED": "El conector ha rechazado su clave. Da la misma clave a ambos lados.",
+        "INCOMPATIBLE": "Habla la versión {{version}} del contrato. Actualiza el conector o Picsou.",
+        "INCOMPATIBLE_UNSAID": "Habla otra versión del contrato. Actualiza el conector o Picsou.",
+        "MANIFEST_INVALID": "Su manifiesto no respeta el contrato. Corrige estos campos en el conector.",
+        "UNKNOWN": "Esta versión de Picsou no conoce este estado. Actualiza Picsou."
       }
     }
   },

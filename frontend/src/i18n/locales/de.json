@@ -2573,6 +2573,7 @@
       "unavailableLabel": "Konnektor nicht verfügbar",
       "unavailable": "Dieser Konnektor ist derzeit nicht verfügbar.",
       "askAdmin": "Informieren Sie den Administrator Ihrer Instanz.",
+      "adminCheck": "Seine Deklaration und seinen Container prüfen.",
       "adminLink": "Zustand der externen Konnektoren anzeigen",
       "sync": "Synchronisieren",
       "queued": "Synchronisierung in der Warteschlange…",
@@ -3362,7 +3363,8 @@
       "connectorUnauthorized": "Dieser externe Konnektor hat seinen Schlüssel abgelehnt.",
       "connectorIncompatible": "Dieser externe Konnektor spricht eine andere Version des Vertrags.",
       "connectorManifestInvalid": "Das Manifest dieses externen Konnektors verletzt den Vertrag.",
-      "connectorsLink": "Externe Konnektoren in den Einstellungen anzeigen"
+      "connectorsLink": "Externe Konnektoren in den Einstellungen anzeigen",
+      "connectorUnreachable": "Dieser externe Konnektor antwortet nicht."
     },
     "tabs": {
       "members": "Mitglieder & Zugriff",
@@ -3412,11 +3414,12 @@
         "UNKNOWN": "Unbekannter Zustand"
       },
       "fix": {
-        "UNREACHABLE": "Keine Antwort. Prüfen Sie, ob der Container läuft und die Adresse stimmt.",
-        "UNAUTHORIZED": "Der Konnektor hat seinen Schlüssel abgelehnt. Geben Sie beiden Seiten denselben Schlüssel.",
-        "INCOMPATIBLE": "Er spricht Version {{version}} des Vertrags. Aktualisieren Sie den Konnektor oder Picsou.",
-        "MANIFEST_INVALID": "Sein Manifest verletzt den Vertrag. Korrigieren Sie diese Felder im Konnektor.",
-        "UNKNOWN": "Diese Version von Picsou kennt diesen Zustand nicht. Aktualisieren Sie Picsou."
+        "UNREACHABLE": "Keine Antwort. Prüfen, ob der Container läuft und die Adresse stimmt.",
+        "UNAUTHORIZED": "Der Konnektor hat seinen Schlüssel abgelehnt. Beiden Seiten denselben Schlüssel geben.",
+        "INCOMPATIBLE": "Er spricht Version {{version}} des Vertrags. Den Konnektor oder Picsou aktualisieren.",
+        "INCOMPATIBLE_UNSAID": "Er spricht eine andere Version des Vertrags. Den Konnektor oder Picsou aktualisieren.",
+        "MANIFEST_INVALID": "Sein Manifest verletzt den Vertrag. Diese Felder im Konnektor korrigieren.",
+        "UNKNOWN": "Diese Version von Picsou kennt diesen Zustand nicht. Picsou aktualisieren."
       }
     }
   },

@@ -1,6 +1,7 @@
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, waitFor, within } from '@testing-library/react'
+import { MemoryRouter } from 'react-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const { apiGet } = vi.hoisted(() => ({ apiGet: vi.fn() }))
@@ -17,10 +18,12 @@ vi.mock('react-i18next', () => ({
 
 const { ExternalConnectorsSection } = await import('./ExternalConnectorsSection')
 
-function renderSection() {
+function renderSection(at = '/settings?tab=integrations') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
-    <QueryClientProvider client={client}><ExternalConnectorsSection /></QueryClientProvider>,
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={[at]}><ExternalConnectorsSection /></MemoryRouter>
+    </QueryClientProvider>,
   )
 }
 
@@ -74,6 +77,33 @@ describe('ExternalConnectorsSection', () => {
     // Each field of a manifest that breaks the contract, with what is wrong with it.
     const fields = within(await row('broken')).getAllByRole('listitem').map((item) => item.textContent)
     expect(fields).toEqual(['name is too long', 'login.fields[0].type is not a field type'])
+  })
+
+  it('shows nothing of a manifest that was not accepted, a name included', async () => {
+    apiGet.mockResolvedValue({ data: [{ id: 'broken', status: 'MANIFEST_INVALID', name: 'A name nobody checked', errors: {} }] })
+    renderSection()
+    expect(await row('broken')).not.toHaveTextContent('A name nobody checked')
+  })
+
+  it('says an incompatible connector without a version when it gave none', async () => {
+    apiGet.mockResolvedValue({ data: [{ id: 'ahead', status: 'INCOMPATIBLE' }] })
+    renderSection()
+    expect(await row('ahead')).toHaveTextContent('admin.externalConnectors.fix.INCOMPATIBLE_UNSAID')
+  })
+
+  it('comes into view when a link names it, once its list is there', async () => {
+    const scrollIntoView = vi.fn()
+    Element.prototype.scrollIntoView = scrollIntoView
+    apiGet.mockResolvedValue({ data: [{ id: 'demo-club', status: 'READY', name: 'Demo Club' }] })
+    const { unmount } = renderSection()
+    await screen.findByText('Demo Club')
+    expect(scrollIntoView).not.toHaveBeenCalled()
+    unmount()
+
+    renderSection('/settings?tab=integrations#external-connectors')
+    await screen.findByText('Demo Club')
+    expect(scrollIntoView).toHaveBeenCalledTimes(1)
+    expect(document.getElementById('external-connectors')).toContainElement(screen.getByText('Demo Club'))
   })
 
   it('says a state it does not know as such, without guessing what to do', async () => {

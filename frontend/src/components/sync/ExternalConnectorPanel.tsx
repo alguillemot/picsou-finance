@@ -15,7 +15,8 @@ import {
 } from '@/features/sync/external-hooks'
 import { isLostRequest } from '@/features/sync/sidecar-errors'
 import { useConnectorError } from '@/features/sync/use-connector-error'
-import { EXTERNAL_CONNECTORS_SETTINGS_PATH } from '@/features/admin/external-connectors'
+import { EXTERNAL_CONNECTORS_SETTINGS_PATH } from '@/pages/settings/settings-paths'
+import { selectIsAdvancedMode, useAppStore } from '@/stores/app-store'
 import { formatDateTime, formatSince } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 import {
@@ -57,6 +58,8 @@ function Panel({ connector, onConnected }: ExternalConnectorPanelProps) {
   const { t, i18n } = useTranslation()
   const language = i18n.resolvedLanguage ?? i18n.language ?? 'en'
   const isAdmin = useAuthStore((s) => s.user?.role === 'ADMIN')
+  // Administration's sections wait for advanced mode, which the desktop app keeps off until asked.
+  const opensAdministration = useAppStore(selectIsAdvancedMode)
   const name = connectorName(connector)
   const fields = connector.login?.fields ?? []
 
@@ -268,7 +271,9 @@ function Panel({ connector, onConnected }: ExternalConnectorPanelProps) {
           </Text>
         )}
         {isAdmin && (unavailable || isAdministratorFault(shownCode)) && (
-          <Link href={EXTERNAL_CONNECTORS_SETTINGS_PATH} type="supporting">{t('sync.external.adminLink')}</Link>
+          opensAdministration
+            ? <Link href={EXTERNAL_CONNECTORS_SETTINGS_PATH} type="supporting">{t('sync.external.adminLink')}</Link>
+            : <Text type="supporting" color="secondary">{t('sync.external.adminCheck')}</Text>
         )}
         {connected && syncing && (
           <ConnectorNote>{t(session.syncStatus === 'QUEUED' ? 'sync.external.queued' : 'sync.external.syncing')}</ConnectorNote>

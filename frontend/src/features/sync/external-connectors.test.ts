@@ -5,8 +5,9 @@ import es from '@/i18n/locales/es.json'
 import fr from '@/i18n/locales/fr.json'
 import {
   codeBounds, completeWindowMs, connectorCategory, connectorColor, connectorName, connectorSearchWords,
-  externalConnectorPath, externalErrorCode, externalErrorKey, isAdministratorFault, isListed, localized,
-  loginPayload, needsReconnect, refusedFields, retryAfterMinutes, secondFactorOf, syncsOnDemandOnly,
+  externalConnectorPath, externalErrorCode, externalErrorKey, isAdministratorFault, isListed, lastSuccessAt,
+  localized, loginPayload, needsReconnect, refusalSentence, refusedFields, retryAfterMinutes, secondFactorOf,
+  syncsOnDemandOnly,
   type ExternalConnector,
 } from './external-connectors'
 
@@ -106,6 +107,12 @@ describe('the member\'s connection', () => {
     expect(needsReconnect({ connected: false, isActive: false, syncStatus: 'IDLE' })).toBe(false)
   })
 
+  it('reads the last success from either time the status gives, and none from a failure', () => {
+    expect(lastSuccessAt({ connected: true, isActive: true, syncStatus: 'FAILED', lastSuccessfulSyncAt: 'T1', lastSyncCompletedAt: 'T2' })).toBe('T1')
+    expect(lastSuccessAt({ connected: true, isActive: true, syncStatus: 'SUCCESS', lastSyncCompletedAt: 'T2' })).toBe('T2')
+    expect(lastSuccessAt({ connected: true, isActive: true, syncStatus: 'FAILED', lastSyncCompletedAt: 'T2' })).toBeUndefined()
+  })
+
   it('says a connector the scheduled sync leaves out, unless its manifest says it is covered', () => {
     expect(syncsOnDemandOnly(READY)).toBe(true)
     expect(syncsOnDemandOnly({ ...READY, capabilities: { unattendedSync: false } })).toBe(true)
@@ -176,6 +183,20 @@ describe('errors', () => {
     expect(isAdministratorFault('CONNECTOR_UNAVAILABLE')).toBe(true)
     expect(isAdministratorFault('SIDECAR_UNAUTHORIZED')).toBe(true)
     expect(isAdministratorFault('INVALID_CREDENTIALS')).toBe(false)
+  })
+
+  it('says a refusal in one sentence: the code, the wait, and whom a member should ask', () => {
+    const t = ((key: string, options?: { name?: string; minutes?: number }) =>
+      [key, options?.name, options?.minutes].filter((part) => part !== undefined).join('|')) as never
+    expect(refusalSentence(t, apiError(422, { code: 'INVALID_OTP' }), 'Demo Club', false))
+      .toBe('sync.external.errors.invalidCode|Demo Club')
+    expect(refusalSentence(t, apiError(429, {}, { 'retry-after': '61' }), 'Demo Club', false))
+      .toBe('sync.external.errors.rateLimitedRetryAfter|Demo Club|2')
+    expect(refusalSentence(t, apiError(422, { code: 'SIDECAR_UNAUTHORIZED' }), 'Demo Club', false))
+      .toBe('sync.external.errors.unauthorized|Demo Club sync.external.askAdmin')
+    // An administrator is shown the way to the connectors' card instead.
+    expect(refusalSentence(t, apiError(422, { code: 'SIDECAR_UNAUTHORIZED' }), 'Demo Club', true))
+      .toBe('sync.external.errors.unauthorized|Demo Club')
   })
 
   it('reads the ids of the fields a 422 refuses, not what it says of them', () => {

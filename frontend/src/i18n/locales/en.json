@@ -2894,6 +2894,7 @@
       "unavailableLabel": "Connector unavailable",
       "unavailable": "This connector is unavailable for now.",
       "askAdmin": "Tell the administrator of your instance.",
+      "adminCheck": "Check its declaration and its container.",
       "adminLink": "See the state of the external connectors",
       "sync": "Sync",
       "queued": "Sync queued…",
@@ -3781,7 +3782,8 @@
       "connectorUnauthorized": "This external connector refused its key.",
       "connectorIncompatible": "This external connector speaks another version of the contract.",
       "connectorManifestInvalid": "The manifest of this external connector breaks the contract.",
-      "connectorsLink": "See the external connectors in the settings"
+      "connectorsLink": "See the external connectors in the settings",
+      "connectorUnreachable": "This external connector is not responding."
     },
     "tabs": {
       "members": "Members & Access",
@@ -3834,6 +3836,7 @@
         "UNREACHABLE": "No answer. Check that the container is running and that the address is right.",
         "UNAUTHORIZED": "The connector refused its key. Give both sides the same key.",
         "INCOMPATIBLE": "It speaks version {{version}} of the contract. Update the connector or Picsou.",
+        "INCOMPATIBLE_UNSAID": "It speaks another version of the contract. Update the connector or Picsou.",
         "MANIFEST_INVALID": "Its manifest breaks the contract. Fix these fields in the connector.",
         "UNKNOWN": "This version of Picsou does not know this state. Update Picsou."
       }

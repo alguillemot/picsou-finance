@@ -1,10 +1,12 @@
+import { useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
+import { useLocation } from 'react-router'
 import { Badge } from '@astryxdesign/core/Badge'
 import { Card } from '@astryxdesign/core/Card'
 import { Code } from '@astryxdesign/core/Code'
 import { Text } from '@astryxdesign/core/Text'
 import { CardHeader } from '@/components/shared/CardHeader'
-import { EXTERNAL_CONNECTORS_ANCHOR } from '@/features/admin/external-connectors'
+import { EXTERNAL_CONNECTORS_ANCHOR } from '@/pages/settings/settings-paths'
 import { useAdminExternalConnectors } from '@/features/admin/hooks'
 import type { AdminExternalConnector, AdminExternalConnectorStatus } from '@/features/admin/api'
 
@@ -20,10 +22,21 @@ const KNOWN: ReadonlySet<string> = new Set<AdminExternalConnectorStatus>([
 export function ExternalConnectorsSection() {
   const { t } = useTranslation()
   const { data } = useAdminExternalConnectors()
-  if (!data || data.length === 0) return null
+  const { hash } = useLocation()
+  const card = useRef<HTMLDivElement>(null)
+  const shown = data !== undefined && data.length > 0
+
+  // A link from a panel or from the instance alert names this card, which sits under the bank
+  // connector's and is drawn only once its list has come: it is brought into view then.
+  useEffect(() => {
+    if (shown && hash === `#${EXTERNAL_CONNECTORS_ANCHOR}`) card.current?.scrollIntoView({ block: 'start' })
+  }, [hash, shown])
+
+  if (!shown) return null
 
   return (
-    <Card padding={5} id={EXTERNAL_CONNECTORS_ANCHOR}>
+    <div ref={card} id={EXTERNAL_CONNECTORS_ANCHOR}>
+    <Card padding={5}>
       <CardHeader title={t('admin.externalConnectors.title')} help={t('admin.externalConnectors.help')} />
       <ul className="flex flex-col">
         {data.map((connector) => (
@@ -36,6 +49,7 @@ export function ExternalConnectorsSection() {
         ))}
       </ul>
     </Card>
+    </div>
   )
 }
 
@@ -49,7 +63,7 @@ function ConnectorLine({ connector }: { connector: AdminExternalConnector }) {
     <>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         {/* Nothing of a manifest is shown before it is accepted: a connector that is not ready has its id alone. */}
-        <Text weight="semibold">{connector.name ?? connector.id}</Text>
+        <Text weight="semibold">{(ready && connector.name) || connector.id}</Text>
         <Badge variant={ready ? 'neutral' : 'error'} label={t(`admin.externalConnectors.status.${status}`)} />
       </div>
       {ready ? (
@@ -59,14 +73,17 @@ function ConnectorLine({ connector }: { connector: AdminExternalConnector }) {
         </Text>
       ) : (
         <Text type="supporting" color="secondary">
-          {t(`admin.externalConnectors.fix.${status}`, { version: connector.contractVersion ?? '?' })}
+          {status === 'INCOMPATIBLE' && connector.contractVersion === undefined
+            ? t('admin.externalConnectors.fix.INCOMPATIBLE_UNSAID')
+            : t(`admin.externalConnectors.fix.${status}`, { version: connector.contractVersion })}
         </Text>
       )}
       {fields.length > 0 && (
         <ul className="flex flex-col gap-0.5">
           {fields.map(([field, problem]) => (
             <li key={field}>
-              <Text type="supporting" color="secondary"><Code>{field}</Code> {problem}</Text>
+              {/* A path into a manifest can be long: it breaks rather than widen the card. */}
+              <Text type="supporting" color="secondary" wordBreak="break-all"><Code>{field}</Code> {problem}</Text>
             </li>
           ))}
         </ul>
