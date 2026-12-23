@@ -93,6 +93,15 @@ describe('ExternalConnectorsSection', () => {
     expect(await row('ahead')).toHaveTextContent('admin.externalConnectors.fix.INCOMPATIBLE_UNSAID')
   })
 
+  it('keeps the name its members know for a connector that stopped answering, with its id beside', async () => {
+    apiGet.mockResolvedValue({ data: [{ id: 'demo-club', status: 'UNREACHABLE', name: 'Demo Club', connections: 2 }] })
+    renderSection()
+    const line = (await screen.findByText('Demo Club')).closest('li') as HTMLElement
+    expect(line).toHaveTextContent('admin.externalConnectors.status.UNREACHABLE')
+    expect(line).toHaveTextContent('demo-club')
+    expect(line).toHaveTextContent('admin.externalConnectors.fix.UNREACHABLE')
+  })
+
   it('comes into view when a link names it, once its list is there', async () => {
     const scrollIntoView = vi.fn()
     Element.prototype.scrollIntoView = scrollIntoView

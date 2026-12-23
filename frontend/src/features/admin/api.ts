@@ -159,6 +159,8 @@ export interface InstanceStatusIssue {
   code: SidecarIssueCode
   sidecar: string
   expectedBase: string | null
+  /** A declared connector's name, as its members' connections kept it; absent for a built-in service. */
+  name?: string
 }
 
 export interface InstanceStatusUpdate {

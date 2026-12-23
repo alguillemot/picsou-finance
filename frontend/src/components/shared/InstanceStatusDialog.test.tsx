@@ -64,7 +64,7 @@ function telemetry(available: boolean, consent: 'ENABLED' | 'DISABLED' | 'UNSET'
 function instanceStatus(body: {
   currentVersion?: string
   update: { latestVersion: string; releaseUrl: string } | null
-  issues: { code: string; sidecar: string; expectedBase: string | null }[]
+  issues: { code: string; sidecar: string; expectedBase: string | null; name?: string }[]
 }) {
   api.getInstanceStatus.mockResolvedValue({
     currentVersion: body.currentVersion ?? '1.1.0',
@@ -132,7 +132,7 @@ describe('InstanceStatusDialog', () => {
     instanceStatus({
       update: null,
       issues: [
-        { code: 'CONNECTOR_UNREACHABLE', sidecar: 'silent-club', expectedBase: null },
+        { code: 'CONNECTOR_UNREACHABLE', sidecar: 'silent-club', expectedBase: null, name: 'Silent Club' },
         { code: 'CONNECTOR_UNAUTHORIZED', sidecar: 'demo-club', expectedBase: null },
         { code: 'CONNECTOR_INCOMPATIBLE', sidecar: 'second-club', expectedBase: null },
         { code: 'CONNECTOR_MANIFEST_INVALID', sidecar: 'third-club', expectedBase: null },
@@ -140,6 +140,13 @@ describe('InstanceStatusDialog', () => {
     })
     renderDialog()
     expect(await screen.findByText('demo-club')).toBeInTheDocument()
+    // Called as its members know it once a connection kept its name, by its id otherwise.
+    expect(screen.getByText('Silent Club')).toBeInTheDocument()
+    expect(screen.queryByText('silent-club')).not.toBeInTheDocument()
+    // Nothing else is wrong: the alert says it is about external connectors, not a misconfiguration.
+    expect(screen.getByText('admin.instanceStatus.connectorsDescription')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'admin.instanceStatus.connectorsIssuesTitle' })).toBeInTheDocument()
+    expect(screen.queryByText('admin.instanceStatus.description')).not.toBeInTheDocument()
     expect(screen.getByText('admin.instanceStatus.connectorUnreachable')).toBeInTheDocument()
     expect(screen.getByText('admin.instanceStatus.connectorUnauthorized')).toBeInTheDocument()
     expect(screen.getByText('admin.instanceStatus.connectorIncompatible')).toBeInTheDocument()

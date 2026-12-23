@@ -3361,7 +3361,9 @@
       "connectorIncompatible": "Este conector externo habla otra versión del contrato.",
       "connectorManifestInvalid": "El manifiesto de este conector externo no respeta el contrato.",
       "connectorsLink": "Ver los conectores externos en los ajustes",
-      "connectorUnreachable": "Este conector externo no responde."
+      "connectorUnreachable": "Este conector externo no responde.",
+      "connectorsDescription": "Un conector externo que usa un miembro no funciona.",
+      "connectorsIssuesTitle": "Conectores externos"
     },
     "tabs": {
       "members": "Miembros y Acceso",

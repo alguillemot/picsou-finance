@@ -79,12 +79,12 @@ export function ExternalConnectorsSection() {
 }
 
 /**
- * Nothing of a manifest is shown before it is accepted: a connector that is not ready has its id
- * alone. One that is no longer declared has the name its connections were opened with, which
- * was accepted then.
+ * Nothing of a manifest is shown before it is accepted. A connector that is ready has its name;
+ * one that is not, or is no longer declared, has the name its members' connections were opened
+ * with, which was accepted then. Without a connection there is no such name: its id alone.
  */
 function shownName(connector: AdminExternalConnector): string {
-  const named = connector.status === 'READY' || connector.status === 'REMOVED'
+  const named = connector.status === 'READY' || (connector.connections ?? 0) > 0
   return (named && connector.name) || connector.id
 }
 
@@ -117,6 +117,7 @@ function ConnectorLine({ connector, onForget }: { connector: AdminExternalConnec
         </Text>
       ) : (
         <Text type="supporting" color="secondary">
+          {shownName(connector) !== connector.id && <><Code>{connector.id}</Code>{' '}</>}
           {status === 'INCOMPATIBLE' && connector.contractVersion === undefined
             ? t('admin.externalConnectors.fix.INCOMPATIBLE_UNSAID')
             : t(`admin.externalConnectors.fix.${status}`, { version: connector.contractVersion })}
