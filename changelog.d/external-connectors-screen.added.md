@@ -1,0 +1,4 @@
+- **External connectors on the Connections page (#1264).** A connector the operator declares is
+  listed in its category with an "External" badge, and opens a panel drawn from its manifest:
+  sign-in form, second factor by code or by approval in the provider's app, status, sync and
+  disconnect.

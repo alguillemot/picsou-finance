@@ -43,7 +43,7 @@ export interface Credentials extends LoginCredentials {
 export type SecondFactor = { processId: string; code?: string }
 
 /** Also the views fed by the real-estate and SCPI positions a portfolio sidecar imports. */
-const PORTFOLIO_VIEWS = [
+export const PORTFOLIO_VIEWS = [
   ...ACCOUNT_VIEWS,
   ['real-estate'],
   ['analysis'],
