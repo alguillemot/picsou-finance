@@ -1,6 +1,6 @@
 # Feature: Add Account Modal
 
-> Last updated: 2026-12-17
+> Last updated: 2026-12-23
 
 ## Context
 
@@ -25,6 +25,10 @@ Adding a bank takes three steps, and a stepper over the dialog says which one th
    and Done. A hidden account keeps syncing; it only leaves the screens. A bank reached through
    Enable Banking comes back to `/sync/callback`, and `BankSyncTab` shows the same list there,
    for the accounts the bank shared, then sends the member to Accounts.
+
+A connector the operator declared ([external connectors](./external-connectors.md)) joins the
+category its manifest names, with an "External" badge, and its panel is the connection step. It
+is not part of the catalog: the list comes from the API, and only a usable connector is offered.
 
 The Manual row opens the existing `AccountForm` in a separate dialog; the property row opens the
 property form. Finary keeps its own three steps, so the dialog hides its stepper there rather

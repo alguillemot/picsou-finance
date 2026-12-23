@@ -99,6 +99,11 @@ vi.mock('@/features/accounts/hooks', () => ({
   useToggleAccountVisibility: () => ({ mutate: toggleVisibility, isPending: false }),
 }))
 
+// This instance declares no connector of its own: AddAccountModal.external.test.tsx covers those.
+vi.mock('@/features/sync/external-hooks', () => ({
+  useExternalConnectors: () => ({ connectors: [], isLoading: false }),
+}))
+
 vi.mock('@/features/sync/hooks', () => ({
   useSearchInstitutions: () => institutionSearch.current,
   useBankCountries: () => ({ data: undefined }),
