@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useInvalidatingMutation } from '@/hooks/use-invalidating-mutation'
 import { managedMemberId } from '@/lib/managed-member'
 import { externalConnectorsApi } from './api'
@@ -14,6 +14,16 @@ import { syncKeys } from './keys'
 import { PORTFOLIO_VIEWS } from './providers'
 
 const NONE: ExternalConnector[] = []
+
+const statusQuery = (id: string) => ({
+  queryKey: syncKeys.externalStatus(id),
+  queryFn: () => externalConnectorsApi.getStatus(id),
+  staleTime: 0,
+  refetchInterval: (current: { state: { data?: ExternalSession } }) => {
+    const state = current.state.data?.syncStatus
+    return state === 'QUEUED' || state === 'RUNNING' ? 1_500 : 30_000
+  },
+})
 
 /**
  * The declared connectors with the member's connection to each. An instance that declares none,
@@ -36,15 +46,7 @@ export function useExternalConnectors(enabled = true) {
  * list said. The status reads what is stored, so it answers for an unavailable connector too.
  */
 export function useExternalSession(connector: ExternalConnector) {
-  const query = useQuery({
-    queryKey: syncKeys.externalStatus(connector.id),
-    queryFn: () => externalConnectorsApi.getStatus(connector.id),
-    staleTime: 0,
-    refetchInterval: (current) => {
-      const state = current.state.data?.syncStatus
-      return state === 'QUEUED' || state === 'RUNNING' ? 1_500 : 30_000
-    },
-  })
+  const query = useQuery(statusQuery(connector.id))
   const session = query.data ?? connector.session
 
   useRefreshOnSyncCompletion(
@@ -118,8 +120,14 @@ export function useExternalLogin(connector: ExternalConnector) {
       run('initiate', (signal) => externalConnectorsApi.initiateAuth(id, fields, signal), {
         ...handlers,
         onSuccess: (result) => {
-          // No second factor: the connection is stored and its first sync queued.
-          if (!result.mfaRequired) refresh()
+          // No second factor: the connection is stored and its first sync queued at once. The
+          // status says so from that moment, and the panel does not wait for its next read.
+          if (!result.mfaRequired) {
+            queryClient.setQueryData<ExternalSession>(syncKeys.externalStatus(id), (known) => ({
+              ...known, connected: true, isActive: true, syncStatus: 'QUEUED', lastSyncError: undefined,
+            }))
+            refresh()
+          }
           handlers.onSuccess(result)
         },
       }),
@@ -152,4 +160,60 @@ export function useExternalDisconnect(id: string) {
     mutationFn: () => externalConnectorsApi.clearSession(id),
     invalidates: [syncKeys.externalStatus(id), syncKeys.externalConnectors(), ...PORTFOLIO_VIEWS],
   })
+}
+
+/** One row of "Sync all": a connector the member is connected to, and what a sync of it takes. */
+export interface ExternalSyncRow {
+  connector: ExternalConnector
+  session: ExternalSession
+  /**
+   * Queues a sync, with the callbacks of this call alone: the rows of a batch each have their
+   * own, which one shared mutation would not run.
+   */
+  sync: (variables: undefined, callbacks: { onSuccess: () => void; onError: (error: unknown) => void; onSettled: () => void }) => void
+}
+
+/**
+ * The connections "Sync all" lists beside the built-in ones: every declared connector the member
+ * is connected to, with its status polled as on its own page. A sync that completes refreshes
+ * the views its accounts feed.
+ */
+export function useExternalSyncRows(): ExternalSyncRow[] {
+  const queryClient = useQueryClient()
+  const { connectors } = useExternalConnectors()
+  const connected = connectors.filter((connector) => connector.session.connected)
+  const statuses = useQueries({ queries: connected.map((connector) => statusQuery(connector.id)) })
+  const rows = connected.map((connector, index) => ({
+    connector,
+    session: statuses[index]?.data ?? connector.session,
+    sync: ((_variables, callbacks) => {
+      const sentFor = managedMemberId()
+      const key = syncKeys.externalStatus(connector.id)
+      externalConnectorsApi.sync(connector.id).then(
+        (session) => {
+          if (managedMemberId() === sentFor) queryClient.setQueryData(key, session)
+          void queryClient.invalidateQueries({ queryKey: key })
+          callbacks.onSuccess()
+        },
+        (error: unknown) => callbacks.onError(error),
+      ).finally(callbacks.onSettled)
+    }) satisfies ExternalSyncRow['sync'],
+  }))
+
+  // What each row's last completed sync was when last looked at: a new one refreshes the views.
+  const seen = useRef(new Map<string, string | undefined>())
+  const completed = rows.map(({ connector, session }) =>
+    `${connector.id}=${session.syncStatus === 'SUCCESS' ? session.lastSyncCompletedAt ?? '' : ''}`).join('|')
+  useEffect(() => {
+    let refresh = false
+    for (const entry of completed === '' ? [] : completed.split('|')) {
+      const [id, at] = [entry.slice(0, entry.indexOf('=')), entry.slice(entry.indexOf('=') + 1)]
+      // The first sight of a row is its baseline: a sync that ended before is not news.
+      if (seen.current.has(id) && at !== '' && seen.current.get(id) !== at) refresh = true
+      if (at !== '' || !seen.current.has(id)) seen.current.set(id, at === '' ? undefined : at)
+    }
+    if (refresh) for (const queryKey of PORTFOLIO_VIEWS) void queryClient.invalidateQueries({ queryKey })
+  }, [completed, queryClient])
+
+  return rows
 }

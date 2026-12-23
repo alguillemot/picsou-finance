@@ -2883,6 +2883,7 @@
     "external": {
       "badge": "Externe",
       "groupTitle": "Connecteurs externes",
+      "openOne": "Ouvrir la page de {{name}}",
       "connect": "Se connecter",
       "reconnect": "Se reconnecter",
       "connecting": "Connexion en cours…",
@@ -2902,7 +2903,7 @@
       "remove": "Supprimer la connexion",
       "removeConfirm": "Supprimer cette connexion ? Les comptes déjà importés sont conservés, mais ne seront plus mis à jour.",
       "appHint": "Cette page se met à jour dès que vous avez validé.",
-      "abandoned": "Connexion abandonnée ici. La demande peut rester active sur votre téléphone : ne la validez pas.",
+      "abandoned": "Connexion abandonnée ici. La demande reste peut-être active sur votre téléphone : si vous la validez, la connexion se fera quand même.",
       "errors": {
         "unavailable": "{{name}} est indisponible pour le moment.",
         "invalidCredentials": "{{name}} a refusé ces identifiants. Vérifiez-les puis réessayez.",

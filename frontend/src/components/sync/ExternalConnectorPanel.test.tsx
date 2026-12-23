@@ -316,6 +316,109 @@ describe('ExternalConnectorPanel', () => {
       expect(screen.getByLabelText('Password')).toHaveValue('')
     })
 
+    it('keeps the attempt when a code is sent too often: waiting spends no new sign-in', async () => {
+      apiPost.mockImplementation((url: string) => url === `${BASE}/auth`
+        ? Promise.resolve({ data: { mfaRequired: true, processId: 'p-1', mfaType: 'OTP' } })
+        : Promise.reject(refusal('', 429, { 'retry-after': '120' })))
+      render(<Harness connector={CLUB} />)
+      await fillLogin()
+      submit()
+      fireEvent.change(await screen.findByLabelText('Code received by e-mail'), { target: { value: '123456' } })
+      fireEvent.click(screen.getByRole('button', { name: 'sync.external.validate' }))
+      expect(await findBanner()).toHaveTextContent('sync.external.errors.rateLimitedRetryAfter|Demo Club')
+      expect(screen.getByLabelText('Code received by e-mail')).toHaveValue('')
+      expect(screen.queryByLabelText('Password')).not.toBeInTheDocument()
+    })
+
+    it('waits on the status when a typed code gets no answer: the sign-in ends on the server', async () => {
+      apiPost.mockImplementation((url: string) => url === `${BASE}/auth`
+        ? Promise.resolve({ data: { mfaRequired: true, processId: 'p-1', mfaType: 'OTP' } })
+        : Promise.reject(Object.assign(new Error('Network Error'), { code: 'ERR_NETWORK' })))
+      render(<Harness connector={CLUB} />)
+      await fillLogin()
+      submit()
+      fireEvent.change(await screen.findByLabelText('Code received by e-mail'), { target: { value: '123456' } })
+      vi.useFakeTimers()
+      fireEvent.click(screen.getByRole('button', { name: 'sync.external.validate' }))
+      await act(() => vi.advanceTimersByTimeAsync(10))
+      expect(screen.getByText('sync.external.validating')).toBeInTheDocument()
+      expect(screen.queryByLabelText('Code received by e-mail')).not.toBeInTheDocument()
+      expect(banners()).toHaveLength(0)
+
+      status = ACTIVE
+      await act(() => vi.advanceTimersByTimeAsync(3_000))
+      await act(() => vi.advanceTimersByTimeAsync(10))
+      expect(screen.getByText('sync.external.active')).toBeInTheDocument()
+      expect(authCalls()).toHaveLength(1)
+    })
+
+    it('goes back to the form on Cancel at the code step, with nothing to say of a phone', async () => {
+      apiPost.mockResolvedValueOnce({ data: { mfaRequired: true, processId: 'p-1', mfaType: 'OTP' } })
+      render(<Harness connector={CLUB} />)
+      await fillLogin()
+      submit()
+      fireEvent.change(await screen.findByLabelText('Code received by e-mail'), { target: { value: '12' } })
+      fireEvent.click(screen.getByRole('button', { name: 'common.cancel' }))
+      expect(screen.getByLabelText('Password')).toHaveValue('')
+      expect(screen.queryByText('sync.external.abandoned')).not.toBeInTheDocument()
+      expect(completeCalls()).toHaveLength(0)
+    })
+
+    it('says the connection at once after a sign-in without a second factor, before any read of the status', async () => {
+      apiPost.mockResolvedValue({ data: { mfaRequired: false } })
+      render(<Harness connector={CLUB} />)
+      await fillLogin()
+      apiGet.mockRejectedValue(new Error('offline'))
+      submit()
+      expect(await screen.findByText('sync.external.active')).toBeInTheDocument()
+      expect(screen.getByText('sync.external.queued')).toBeInTheDocument()
+      expect(screen.queryByLabelText('Password')).not.toBeInTheDocument()
+    })
+
+    it('reports a connection once, when the sync its sign-in brought has succeeded', async () => {
+      const onConnected = vi.fn()
+      apiPost.mockImplementation((url: string) => {
+        if (url === `${BASE}/auth`) return Promise.resolve({ data: { mfaRequired: true, processId: 'p-1', mfaType: 'OTP' } })
+        status = { connected: true, isActive: true, syncStatus: 'RUNNING' }
+        return Promise.resolve({ data: status })
+      })
+      // A caller that hands a new function at every render, as a dialog's step does.
+      const { rerender } = render(<Harness connector={CLUB} onConnected={() => onConnected()} />)
+      await fillLogin()
+      submit()
+      fireEvent.change(await screen.findByLabelText('Code received by e-mail'), { target: { value: '123456' } })
+      fireEvent.click(screen.getByRole('button', { name: 'sync.external.validate' }))
+      await screen.findByText('sync.external.active')
+      rerender(<Harness connector={CLUB} onConnected={() => onConnected()} />)
+      expect(onConnected).not.toHaveBeenCalled()
+
+      status = ACTIVE
+      await act(() => client.invalidateQueries({ queryKey: syncKeys.externalStatus('demo-club') }))
+      await waitFor(() => expect(onConnected).toHaveBeenCalledTimes(1))
+      rerender(<Harness connector={CLUB} onConnected={() => onConnected()} />)
+      await act(() => client.invalidateQueries({ queryKey: syncKeys.externalStatus('demo-club') }))
+      expect(onConnected).toHaveBeenCalledTimes(1)
+    })
+
+    it('does not take the sync from before a reconnection for the one it brings', async () => {
+      const onConnected = vi.fn()
+      const lapsed: ExternalSession = { ...ACTIVE, isActive: false }
+      status = lapsed
+      apiPost.mockResolvedValue({ data: { mfaRequired: false } })
+      render(<Harness connector={{ ...CLUB, session: lapsed }} onConnected={onConnected} />)
+      await fillLogin()
+      // The status still reads the earlier success until the new sync has run.
+      status = { ...ACTIVE }
+      submit()
+      await screen.findByText('sync.external.active')
+      await act(() => client.invalidateQueries({ queryKey: syncKeys.externalStatus('demo-club') }))
+      expect(onConnected).not.toHaveBeenCalled()
+
+      status = { ...ACTIVE, lastSyncCompletedAt: '2026-01-10T12:00:00Z', lastSuccessfulSyncAt: '2026-01-10T12:00:00Z' }
+      await act(() => client.invalidateQueries({ queryKey: syncKeys.externalStatus('demo-club') }))
+      await waitFor(() => expect(onConnected).toHaveBeenCalledTimes(1))
+    })
+
     it('refuses a second factor its manifest does not describe', async () => {
       apiPost.mockResolvedValueOnce({ data: { mfaRequired: true, processId: 'p-1', mfaType: 'HARDWARE_KEY' } })
       render(<Harness connector={CLUB} />)
@@ -377,6 +480,12 @@ describe('ExternalConnectorPanel', () => {
       await act(async () => approval.resolve({ data: ACTIVE }))
       expect(screen.queryByText('sync.external.active')).not.toBeInTheDocument()
       expect(client.getQueryData(syncKeys.externalStatus('demo-club'))).toEqual(NO_SESSION)
+
+      // Approved on the phone all the same: the sign-in ends on the server, and the status shows it.
+      status = ACTIVE
+      await act(() => client.invalidateQueries({ queryKey: syncKeys.externalStatus('demo-club') }))
+      expect(await screen.findByText('sync.external.active')).toBeInTheDocument()
+      expect(screen.queryByText('sync.external.abandoned')).not.toBeInTheDocument()
     })
 
     it('reads the status when the call gets no answer: the approval may still go through', async () => {
@@ -392,8 +501,11 @@ describe('ExternalConnectorPanel', () => {
       expect(banners()).toHaveLength(0)
 
       status = ACTIVE
+      // One turn of the poll, then the moment the cache takes to tell the page.
       await act(() => vi.advanceTimersByTimeAsync(3_000))
+      await act(() => vi.advanceTimersByTimeAsync(10))
       expect(screen.getByText('sync.external.active')).toBeInTheDocument()
+      expect(queryWaiting()).not.toBeInTheDocument()
     })
 
     it('gives the attempt up once the connector\'s own limit has passed since the call left', async () => {
@@ -403,13 +515,31 @@ describe('ExternalConnectorPanel', () => {
       submit()
       await findWaiting()
 
+      // Lost half a minute after it left: the connector's 60 s run from the departure.
+      vi.useFakeTimers()
+      await act(() => vi.advanceTimersByTimeAsync(30_000))
+      await act(async () => approval.reject(Object.assign(new Error('Network Error'), { code: 'ERR_NETWORK' })))
+      await act(() => vi.advanceTimersByTimeAsync(27_000))
+      expect(queryWaiting()).toBeInTheDocument()
+      await act(() => vi.advanceTimersByTimeAsync(3_100))
+      expect(banners()[0]).toHaveTextContent('sync.external.errors.appTimeout|Demo Club')
+      expect(screen.getByLabelText('Password')).toBeInTheDocument()
+    })
+
+    it('reads the status one last time before giving up: an approval at the last second counts', async () => {
+      const { approval } = approvalPending()
+      render(<Harness connector={CLUB} />)
+      await fillLogin()
+      submit()
+      await findWaiting()
+
       vi.useFakeTimers()
       await act(async () => approval.reject(Object.assign(new Error('Network Error'), { code: 'ERR_NETWORK' })))
       await act(() => vi.advanceTimersByTimeAsync(57_000))
-      expect(queryWaiting()).toBeInTheDocument()
-      await act(() => vi.advanceTimersByTimeAsync(3_000))
-      expect(banners()[0]).toHaveTextContent('sync.external.errors.appTimeout|Demo Club')
-      expect(screen.getByLabelText('Password')).toBeInTheDocument()
+      status = ACTIVE
+      await act(() => vi.advanceTimersByTimeAsync(3_100))
+      expect(screen.getByText('sync.external.active')).toBeInTheDocument()
+      expect(banners()).toHaveLength(0)
     })
   })
 
@@ -531,6 +661,16 @@ describe('ExternalConnectorPanel', () => {
       expect(apiPost).not.toHaveBeenCalled()
     })
 
+    it('says that removing the connection failed', async () => {
+      status = ACTIVE
+      apiDelete.mockRejectedValue(refusal('INTERNAL_ERROR'))
+      render(<Harness connector={GONE} />)
+      fireEvent.click(screen.getByRole('button', { name: 'sync.external.remove' }))
+      const [, confirm] = screen.getAllByRole('button', { name: 'sync.external.remove' })
+      fireEvent.click(confirm)
+      expect(await findBanner()).toHaveTextContent('sync.external.errors.internal|Demo Club')
+    })
+
     it('has nothing to remove for a member who never connected', () => {
       render(<Harness connector={{ ...GONE, session: NO_SESSION }} />)
       expect(screen.queryByRole('button')).not.toBeInTheDocument()
@@ -593,6 +733,48 @@ describe('ExternalConnectorPanel', () => {
 
       await act(async () => approval.resolve({ data: ACTIVE }))
       expect(screen.queryByText('sync.external.active')).not.toBeInTheDocument()
+    })
+
+    it('never follows the page to another connector: its fields may bear the same ids', async () => {
+      const other: ExternalConnector = { ...CLUB, id: 'other-club', name: 'Other Club' }
+      apiPost.mockResolvedValueOnce({ data: { mfaRequired: true, processId: 'p-1', mfaType: 'OTP' } })
+      const { rerender } = render(<Harness connector={CLUB} />)
+      await fillLogin()
+      rerender(<Harness connector={other} />)
+      expect(await screen.findByLabelText('Password')).toHaveValue('')
+      expect(screen.getByLabelText('E-mail')).toHaveValue('')
+
+      // Nor does a second factor asked of the first: its attempt is not the other's.
+      rerender(<Harness connector={CLUB} />)
+      await fillLogin()
+      submit()
+      await screen.findByLabelText('Code received by e-mail')
+      rerender(<Harness connector={other} />)
+      expect(screen.queryByLabelText('Code received by e-mail')).not.toBeInTheDocument()
+      expect(screen.getByLabelText('Password')).toHaveValue('')
+    })
+
+    it('is gone once the connection opens elsewhere, and does not come back when it is removed', async () => {
+      apiPost.mockResolvedValueOnce({ data: { mfaRequired: true, processId: 'p-1', mfaType: 'OTP' } })
+      apiDelete.mockImplementation(() => {
+        status = NO_SESSION
+        return Promise.resolve({ status: 204 })
+      })
+      render(<Harness connector={CLUB} />)
+      await fillLogin()
+      submit()
+      fireEvent.change(await screen.findByLabelText('Code received by e-mail'), { target: { value: '4242' } })
+
+      // Signed in from another tab: the status says so at its next read.
+      status = ACTIVE
+      await act(() => client.invalidateQueries({ queryKey: syncKeys.externalStatus('demo-club') }))
+      fireEvent.click(await screen.findByRole('button', { name: 'sync.external.clearSession' }))
+      const [, confirm] = screen.getAllByRole('button', { name: 'sync.external.clearSession' })
+      fireEvent.click(confirm)
+      expect(await screen.findByLabelText('Password')).toHaveValue('')
+      expect(screen.getByLabelText('E-mail')).toHaveValue('')
+      expect(screen.queryByLabelText('Code received by e-mail')).not.toBeInTheDocument()
+      expect(document.body.innerHTML).not.toContain('4242')
     })
 
     it('drops the answer of a sign-in sent for the profile shown before', async () => {

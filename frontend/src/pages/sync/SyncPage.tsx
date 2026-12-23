@@ -222,15 +222,18 @@ function ConnectorRow({ connector, unavailable }: { connector: SyncConnectorEntr
 
 function ExternalConnectorRow({ connector }: { connector: ExternalConnector }) {
   const { t } = useTranslation()
+  // Said on every row: a connector of the operator's is not one the project maintains. One that
+  // is unavailable says that instead: its group already says it is external.
+  const mark = t(connector.status === 'UNAVAILABLE' ? 'sync.external.unavailableLabel' : 'sync.external.badge')
   return (
     <ListItem
       href={externalConnectorPath(connector.id)}
-      label={<span>{connectorName(connector)}</span>}
+      // The badge sits outside the link: its words join the link's name for a screen reader.
+      label={<span>{connectorName(connector)}<span className="sr-only">, {mark}</span></span>}
       startContent={<ExternalConnectorDisc connector={connector} />}
-      // Said on every row: a connector of the operator's is not one the project maintains.
       endContent={
         <span className="flex items-center gap-2">
-          <Badge label={t('sync.external.badge')} />
+          <span aria-hidden="true" className="flex"><Badge label={mark} /></span>
           <CaretRight className="size-4 text-muted-foreground" aria-hidden="true" />
         </span>
       }

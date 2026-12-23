@@ -2562,6 +2562,7 @@
     "external": {
       "badge": "Externo",
       "groupTitle": "Conectores externos",
+      "openOne": "Abrir la página de {{name}}",
       "connect": "Conectar",
       "reconnect": "Volver a conectar",
       "connecting": "Conectando…",
@@ -2581,7 +2582,7 @@
       "remove": "Eliminar la conexión",
       "removeConfirm": "¿Eliminar esta conexión? Las cuentas ya importadas se conservan, pero dejarán de actualizarse.",
       "appHint": "Esta página se actualiza en cuanto haya validado.",
-      "abandoned": "Conexión abandonada aquí. La solicitud puede seguir activa en su teléfono: no la valide.",
+      "abandoned": "Conexión abandonada aquí. La solicitud puede seguir activa en su teléfono: si la valida, la conexión se establecerá igualmente.",
       "errors": {
         "unavailable": "{{name}} no está disponible por ahora.",
         "invalidCredentials": "{{name}} ha rechazado estas credenciales. Compruébelas e inténtelo de nuevo.",
