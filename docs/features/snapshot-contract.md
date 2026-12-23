@@ -145,7 +145,10 @@ without agree.
 
 A position is stored under its `ticker`, else its `isin`, else a code derived from its account's
 key and its id (`UNLISTED-…`) that no price source is ever asked for: the same from one snapshot
-to the next whatever the names, and never shared with another account.
+to the next whatever the names, and never shared with another account. That code is Picsou's
+own key: the app keeps it as the line's key and never prints it (`frontend/src/lib/line-code.ts`),
+so such a line shows its name alone, while an ISIN or a ticker a source gave is shown as before.
+The exports keep it, as the key their rows are joined by.
 
 ### Who sends it
 
