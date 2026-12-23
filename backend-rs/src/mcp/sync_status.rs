@@ -39,6 +39,12 @@ pub async fn describe(state: &AppState, member_id: i64) -> String {
     push_reader(&mut lines, "wallets", wallets(state, member_id).await);
     push_reader(&mut lines, "finary", finary(state, member_id).await);
     push_reader(&mut lines, "degiro", degiro(state, member_id).await);
+    // The connectors the operator declared come last, as in a sync. One the member never
+    // connected to says nothing: unlike a built-in source, an assistant cannot offer it.
+    match external(state, member_id).await {
+        Ok(produced) => lines.extend(produced),
+        Err(e) => tracing::warn!("SyncStatusService failed reading external connectors: {e}"),
+    }
     lines.join("\n")
 }
 
@@ -156,6 +162,33 @@ async fn sidecar_broker(
         succeeded,
         error.as_deref(),
     )])
+}
+
+/// One line per declared connector the member holds a connection with, under the source a sync
+/// names it by (`ext-<id>`), in the order of the declaration.
+async fn external(state: &AppState, member_id: i64) -> Result<Vec<String>, sqlx::Error> {
+    let mut lines = Vec::new();
+    for connector in state.connectors.external.declared() {
+        let row: Option<BrokerSessionRow> = crate::db::query_as(
+            "SELECT is_active, sync_status, last_successful_sync_at, last_sync_error \
+             FROM sidecar_session WHERE bank = 'EXTERNAL' AND connector_id = $1 AND member_id = $2",
+        )
+        .bind(connector.id)
+        .bind(member_id)
+        .fetch_optional(&state.db)
+        .await?;
+        if let Some((active, sync_status, succeeded, error)) = row {
+            lines.push(broker_as(
+                SidecarBank::External,
+                connector.owner().source(),
+                active,
+                &sync_status,
+                succeeded,
+                error.as_deref(),
+            ));
+        }
+    }
+    Ok(lines)
 }
 
 async fn lbp_broker(state: &AppState, member_id: i64) -> Result<Vec<String>, sqlx::Error> {
@@ -382,6 +415,19 @@ fn broker(
     succeeded: Option<DateTime<Utc>>,
     error_name: Option<&str>,
 ) -> String {
+    let source = bank.source();
+    broker_as(bank, source, active, sync_status, succeeded, error_name)
+}
+
+/// The line of a session of `bank`, under `source`: a built-in bank's own, or a connector's.
+fn broker_as(
+    bank: SidecarBank,
+    source: &str,
+    active: bool,
+    sync_status: &str,
+    succeeded: Option<DateTime<Utc>>,
+    error_name: Option<&str>,
+) -> String {
     let reauth = bank
         .parse(error_name)
         .is_some_and(|error| bank.needs_reauth(error));
@@ -398,7 +444,7 @@ fn broker(
     } else {
         "CONNECTED"
     };
-    line(bank.source(), status, succeeded, reauth, error_name)
+    line(source, status, succeeded, reauth, error_name)
 }
 
 fn reauth_text(value: Option<&str>) -> bool {

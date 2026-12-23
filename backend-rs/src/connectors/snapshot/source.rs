@@ -20,6 +20,16 @@ pub fn is_source_id(id: &str) -> bool {
     SOURCE.is_match(id)
 }
 
+/// The source an account was written for, read from its stored key (`ext_<source>_<id>`): the
+/// id of an external connector, or the name a script gave its pushes. None for any other account.
+pub fn source_of(external_account_id: &str) -> Option<&str> {
+    let (source, _) = external_account_id.strip_prefix(PREFIX)?.split_once('_')?;
+    is_source_id(source).then_some(source)
+}
+
+/// What the stored key of every account written for a source outside Picsou starts with.
+const PREFIX: &str = "ext_";
+
 /// Whose accounts a snapshot writes. A sender outside Picsou gets it from [`ExternalSource`];
 /// a built-in connector names its own prefix and provider.
 #[derive(Debug, Clone, Copy)]
@@ -78,7 +88,7 @@ impl ExternalSource {
             return Err(Refusal::Invalid(found.0));
         }
         Ok(Self {
-            id_prefix: format!("ext_{source}_"),
+            id_prefix: format!("{PREFIX}{source}_"),
             provider: name.to_owned(),
         })
     }
@@ -96,6 +106,22 @@ impl ExternalSource {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_source_of_an_account_is_read_from_its_key_alone() {
+        assert_eq!(source_of("ext_my-club_portfolio"), Some("my-club"));
+        // The account's own id may hold underscores: the source has none.
+        assert_eq!(source_of("ext_my-club_wallet_2"), Some("my-club"));
+        for other in [
+            "premiere_brique_1",
+            "ext_",
+            "ext_my-club",
+            "ext_My-Club_1",
+            "ext__1",
+        ] {
+            assert_eq!(source_of(other), None, "{other}");
+        }
+    }
 
     #[test]
     fn an_external_source_keeps_its_own_prefix_and_never_a_built_in_name() {

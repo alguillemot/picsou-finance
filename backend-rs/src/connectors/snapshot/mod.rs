@@ -17,7 +17,7 @@ pub use model::{
     Amount, OperationType, Snapshot, SnapshotAccount, SnapshotHolding, SnapshotTransaction,
 };
 pub use operations::OperationsWritten;
-pub use source::{ExternalSource, Target};
+pub use source::{ExternalSource, Target, source_of};
 pub use validate::{Checked, CheckedAccount, Refusal, validate};
 pub use write::{Outcome, Written, price_needs, write};
 

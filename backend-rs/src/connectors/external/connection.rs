@@ -24,18 +24,19 @@ use crate::AppState;
 use crate::auth::Auth;
 use crate::connectors::sidecar::keypad::{no_store, spend_token_of};
 use crate::connectors::sidecar::removals::SignIn;
-use crate::connectors::sidecar::session::NewSession;
+use crate::connectors::sidecar::session::{NewSession, SessionKey};
 use crate::connectors::sidecar::template::error;
 use crate::connectors::sidecar::{
     AuthInitResponse, SessionStatusResponse, SidecarInitiate, SidecarSession, SidecarSessionState,
     SyncError, session,
 };
+use crate::db::{AsDbHandle, DbHandle};
 use crate::error::{AppError, AppResult, FieldErrors};
 use crate::http::client_ip::ClientIp;
 use crate::http::json::{Errors, Json, Validate};
 use crate::http::rate_limit::{Policy, policies};
 use crate::ledger::members;
-use crate::ledger::sidecar::SidecarErrorCode;
+use crate::ledger::sidecar::{SidecarBank, SidecarErrorCode};
 use crate::routes::Routes;
 
 /// A connector that is declared but cannot be used now; the administrator's list says why.
@@ -629,39 +630,66 @@ async fn remove(
 }
 
 async fn forget(state: AppState, connector: Declared, member_id: i64) -> AppResult<()> {
-    let registry = &state.connectors.external;
     let mut tx = state.db.begin().await?;
     members::lock_or_throw(&mut tx, member_id).await?;
-    let owner = connector.owner();
-    state
-        .connectors
-        .removals
-        .record(owner.connection(), member_id)
-        .await;
-    registry
-        .attempts
-        .end_any(connector.id, member_id, state.clock.now());
-    let key = owner.key();
-    let existing = session::find_for_update(&mut tx, key, member_id).await?;
-    if let Some(existing) = &existing {
-        session::delete(&mut tx, existing.id).await?;
-    }
+    let existing = take_stored(&state, &mut tx.as_handle(), connector.id, member_id).await?;
     tx.commit().await?;
-    let Some(existing) = existing else {
-        return Ok(());
+    if let Some(existing) = existing {
+        sign_out(&state, connector.id, &existing, member_id).await;
+    }
+    Ok(())
+}
+
+/// Deletes the member's session with the source `id` and voids the sign-ins on their way, in a
+/// transaction that holds the member's lock. `id` may name no declared connector any more (one
+/// taken out of the declaration) or none at all (a script's pushes): a session left under it
+/// goes all the same. The session, when there was one.
+pub async fn take_stored(
+    state: &AppState,
+    conn: &mut DbHandle<'_>,
+    id: &str,
+    member_id: i64,
+) -> AppResult<Option<SidecarSession>> {
+    let registry = &state.connectors.external;
+    if let Some(connector) = registry.find(id) {
+        let removals = &state.connectors.removals;
+        removals
+            .record(connector.owner().connection(), member_id)
+            .await;
+        registry
+            .attempts
+            .end_any(connector.id, member_id, state.clock.now());
+    }
+    let key = SessionKey {
+        bank: SidecarBank::External,
+        connector_id: id,
     };
-    let ManifestState::Ready(manifest) = registry.manifest(&connector, state.clock.now()).await
+    let existing = session::find_for_update(&mut *conn, key, member_id).await?;
+    if let Some(existing) = &existing {
+        session::delete(&mut *conn, existing.id).await?;
+    }
+    Ok(existing)
+}
+
+/// Asks the connector to sign out of a session Picsou has just forgotten, when it says it can:
+/// its answer changes nothing. A connector that is no longer declared, or not ready, is not asked.
+pub async fn sign_out(state: &AppState, id: &str, existing: &SidecarSession, member_id: i64) {
+    let registry = &state.connectors.external;
+    let Some(connector) = registry.find(id) else {
+        return;
+    };
+    let ManifestState::Ready(manifest) = registry.manifest(connector, state.clock.now()).await
     else {
-        return Ok(());
+        return;
     };
     // A session is only ever sent to the connector it was opened with.
-    if !manifest.can_logout() || !bound(&existing, &connector, Some(&manifest.name)) {
-        return Ok(());
+    if !manifest.can_logout() || !bound(existing, connector, Some(&manifest.name)) {
+        return;
     }
     let Ok(plain) = state.crypto.decrypt(&existing.session_state) else {
-        return Ok(());
+        return;
     };
-    let client = registry.client(&connector, SidecarErrorCode::SessionExpired);
+    let client = registry.client(connector, SidecarErrorCode::SessionExpired);
     let request = json!({ "sessionState": plain });
     let signed_out = client.post_raw("/logout", &request, LOGOUT_TIMEOUT).await;
     if !signed_out.is_ok_and(|answer| answer.is_success()) {
@@ -670,5 +698,4 @@ async fn forget(state: AppState, connector: Declared, member_id: i64) -> AppResu
             connector.owner().label()
         );
     }
-    Ok(())
 }

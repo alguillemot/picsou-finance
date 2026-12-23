@@ -18,6 +18,7 @@ mod corum;
 mod degiro;
 mod euro_info;
 mod external;
+mod external_accounts;
 mod external_connection;
 mod external_sync;
 mod fortuneo;

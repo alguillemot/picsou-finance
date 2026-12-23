@@ -25,7 +25,7 @@ fn snapshot(accounts: Value) -> Value {
 }
 
 /// A club portfolio of two unlisted deals and a wallet.
-fn club() -> Value {
+pub(super) fn club() -> Value {
     snapshot(json!([
         {
             "id": "portfolio",
@@ -44,12 +44,12 @@ fn club() -> Value {
 }
 
 /// What `/sync` answers: the session to keep and the snapshot.
-fn synced(session: &str, snapshot: Value) -> ResponseTemplate {
+pub(super) fn synced(session: &str, snapshot: Value) -> ResponseTemplate {
     ok(json!({"sessionState": session, "snapshot": snapshot}))
 }
 
 /// The connector opens `SESSION` for any login, until the guard drops.
-async fn opens(server: &MockServer, key: &str) -> MockGuard {
+pub(super) async fn opens(server: &MockServer, key: &str) -> MockGuard {
     answers(
         server,
         key,
@@ -60,14 +60,14 @@ async fn opens(server: &MockServer, key: &str) -> MockGuard {
 }
 
 /// Signs in and waits for the first sync the sign-in queued.
-async fn connect(app: &TestApp, client: &Client, id: &str) {
+pub(super) async fn connect(app: &TestApp, client: &Client, id: &str) {
     let signed_in = sign_in(client, id, "ada@example.org").await;
     assert_eq!(signed_in.status, 200, "{}", signed_in.text());
     settle(app).await;
 }
 
 /// Asks for a sync and waits for it; the answer of the request itself.
-async fn sync(app: &TestApp, client: &Client, id: &str) -> picsou::testing::Response {
+pub(super) async fn sync(app: &TestApp, client: &Client, id: &str) -> picsou::testing::Response {
     let route = format!("/api/external-connectors/{id}/sync");
     let answer = client.post(&route).send().await;
     settle(app).await;
@@ -86,7 +86,7 @@ async fn a_day_later(app: &TestApp, username: &str) -> Client {
     app.login(username, "password-1234").await
 }
 
-async fn accounts_of(app: &TestApp, member_id: i64) -> Vec<Account> {
+pub(super) async fn accounts_of(app: &TestApp, member_id: i64) -> Vec<Account> {
     accounts::find_all_by_member(&app.state.db, member_id)
         .await
         .unwrap()

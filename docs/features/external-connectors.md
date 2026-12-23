@@ -11,8 +11,8 @@ runs in the backend or in the browser. It describes itself with a manifest and a
 [snapshot contract](./snapshot-contract.md).
 
 Declaring a connector, the administrator's list, a member's connection (signing in, its
-status, removing it), the sync and the instance status exist. `externalSource` on an account
-is written below as it will be, ahead of its code.
+status, removing it), the sync, the instance status and what surrounds the accounts
+(`externalSource`, the connection that goes with its last account) exist.
 
 ## How it works
 
@@ -78,7 +78,9 @@ There is no logo: an account of an external connector shows its colour.
 
 | `REMOVED` | the connector is no longer declared, while members still hold a connection to it; `name` is the one it had | declare it again, or remove what it left (below) |
 
-Each entry also says how many members hold a connection to the connector (`connections`).
+Each entry also says how many members hold a connection to the connector (`connections`). A
+connector that is not `READY` and has connections carries `name` too: the one those connections
+were opened with, which was accepted then. Nothing of a manifest that is refused is ever named.
 
 A connector that is not `READY` is unusable on its own: the others, and Picsou, go on. A manifest
 is read again after 10 minutes, a failure after 30 seconds.
@@ -86,7 +88,8 @@ is read again after 10 minutes, a failure after 30 seconds.
 The list is a card of Settings, "Banks and integrations", for an administrator: one line per
 connector, with its state and, when it is not ready, the sentence of the table above; a manifest
 that breaks the contract lists its fields, and a line says how many members are connected when
-some are. A connector that is not ready is shown under its id, since nothing of a manifest is
+some are. A connector that is not ready is shown under the name its members' connections kept,
+with its id beside, and under its id alone when nobody ever connected: nothing of a manifest is
 shown before it is accepted. The card declares and removes no connector (that is configuration
 alone) and is not there when there is nothing to list. Its one action is on a `REMOVED` line,
 shown under the name its connections were opened with: "Forget the connections", which asks
@@ -289,11 +292,31 @@ whether or not one existed, whatever the connector's `status` and whether or not
 `logout`. The accounts stay, like those of any removed connection.
 
 **Accounts.** An account written by an external connector, or pushed by a script, carries
-`"externalSource": "my-club"` in the accounts API (the connector's id), so the app can show which
-connector feeds it. The field is absent on every other account.
+`"externalSource": "my-club"` in the accounts API (the connector's id, or the script's
+`source`), read from the account's stored key. The field is absent on every other account, and
+on one its member keeps by hand since. The app uses it to say, on the account's row and page,
+that the connection behind it no longer works ("Reconnection needed", "Connector
+unavailable"), with a link to the connector's page; a source that is no declared connector says
+nothing.
+
+**Deleting the last account.** Deleting the member's last account of a connector removes the
+connection with it, as for a built-in connector: `GET /api/accounts/{id}/deletion-impact`
+announces it (`removesConnection`, with the connector's name as `connectionLabel`), the
+sign-ins on their way are voided, and the connector is asked to sign out once the deletion is
+committed, when it says it can. Accounts a script pushed have no connection: nothing is
+announced and nothing removed.
+
+**The snapshot hook.** A script cannot push under the id of a declared connector
+(`422`, `errors.source`): it would write into the accounts that connector syncs.
+
+**Assistants.** `get_sync_status` has one line per connector the member holds a connection
+with, under the source a sync names it by (`ext-<id>`), after the built-in sources:
+`CONNECTED`, `QUEUED`, `RUNNING`, `FAILED` with its code, or `NEEDS_REAUTH`. A connector the
+member never connected to has no line.
 
 **Instance status.** A declared connector that at least one member is connected to, and that is
-not `READY`, is an issue of `GET /api/admin/instance-status`, with `sidecar` set to its id:
+not `READY`, is an issue of `GET /api/admin/instance-status`, with `sidecar` set to its id and
+`name` to the name its members' connections kept:
 `CONNECTOR_UNREACHABLE`, `CONNECTOR_UNAUTHORIZED`, `CONNECTOR_INCOMPATIBLE` or
 `CONNECTOR_MANIFEST_INVALID`. A connector nobody uses raises none.
 
@@ -484,7 +507,16 @@ The app holds no code, type or locale key for one connector: it draws what the l
   and keeps the renewed session; a position no market quotes keeps the value the connector
   gave; the daily sync runs only the connectors whose manifest allows it; a session is only
   ever sent to the connector it was opened with; a connector that is not ready syncs nothing,
-  and syncs are limited; a connector in use that is not ready is an issue of the instance.
+  and syncs are limited; a connector in use that is not ready is an issue of the instance,
+  named as its members know it.
+- `backend-rs/tests/integration/connectors/external_accounts.rs`: an account says which
+  connector feeds it and no other account does; deleting the last account of a connector
+  removes its connection and asks the connector to sign out; a script's accounts have no
+  connection to remove; the hook refuses the id of a declared connector; an assistant reads
+  the state of the connectors the member uses.
+- `frontend/src/components/sync/ExternalConnectionAlert.test.tsx`: the alert of an account
+  whose connection ended or whose connector does not answer, nothing for a connection that
+  works or a script's source, the link to the connector's page.
 - `services/example-auth/test_contract.py`: the reference connector keeps the contract from
   the sidecar's side ([the kit](./external-connector-kit.md)).
 - `frontend/src/features/sync/external-connectors.test.ts`: the language of a text, the colour,

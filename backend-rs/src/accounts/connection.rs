@@ -15,6 +15,7 @@ use super::meta::detach_scpi_funds;
 use super::seams::{ConnectionKind, ConnectionRef, RemovalLock};
 use crate::AppState;
 use crate::auth::Auth;
+use crate::connectors::snapshot;
 use crate::db::{self, AsDbHandle, DbExec, DbHandle};
 use crate::error::{AppError, AppResult};
 use crate::http::json::Path;
@@ -136,6 +137,12 @@ fn resolve(account: &Account, links: &ScpiLinks) -> Option<ConnectionRef> {
         {
             return singleton(*kind);
         }
+        if let Some(source) = snapshot::source_of(external) {
+            return Some(ConnectionRef {
+                kind: ConnectionKind::External,
+                discriminator: source.to_owned(),
+            });
+        }
         if external == "degiro-portfolio" {
             return singleton(ConnectionKind::Degiro);
         }
@@ -235,6 +242,12 @@ async fn label(
         K::Simplefin => "SimpleFIN".to_owned(),
         K::Yomoni => "Yomoni".to_owned(),
         K::Wise => "Wise Jars".to_owned(),
+        // The name the connector's snapshots give its accounts; its id when the member renamed it away.
+        K::External => account
+            .provider
+            .clone()
+            .filter(|name| !name.trim().is_empty())
+            .unwrap_or_else(|| connection.discriminator.clone()),
         K::EnableBanking => {
             let name: Option<Option<String>> =
                 match connection.discriminator.parse::<i64>() {
@@ -267,6 +280,13 @@ pub async fn deletion_impact(
         return Ok(axum::Json(DeletionImpact::none()));
     };
     if has_other_live_account(&mut conn, &connection, id, auth.member_id, &links).await? {
+        return Ok(axum::Json(DeletionImpact::none()));
+    }
+    let connections = &state.accounts.connections;
+    if !connections
+        .is_stored(&mut conn, &connection, auth.member_id)
+        .await?
+    {
         return Ok(axum::Json(DeletionImpact::none()));
     }
     Ok(axum::Json(DeletionImpact {
@@ -338,6 +358,7 @@ pub async fn delete_account_with_impact(
         Some(ConnectionKind::Louve) => Some(LockedConnection::Louve),
         Some(ConnectionKind::PremiereBrique) => Some(LockedConnection::PremiereBrique),
         Some(ConnectionKind::Yomoni) => Some(LockedConnection::Yomoni),
+        Some(ConnectionKind::External) => Some(LockedConnection::External),
         _ => None,
     };
     if let Some(locked) = locked {
