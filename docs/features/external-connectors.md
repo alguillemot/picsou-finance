@@ -1,6 +1,6 @@
 # Feature: Connectors that live outside the repository
 
-> Last updated: 2026-12-22
+> Last updated: 2026-12-23
 
 ## Context
 
@@ -288,9 +288,12 @@ The codes of the last sync (`lastSyncError`) are the same ones, `CONNECTOR_UNAVA
   outside the contract names its fields; the list is the administrator's.
 - `backend-rs/src/connectors/external/registry.rs`: the reference connector's manifest
   (`services/example-auth/manifest.json`) is inside the contract.
+- `services/example-auth/test_contract.py`: the reference connector keeps the contract from
+  the sidecar's side ([the kit](./external-connector-kit.md)).
 
 ## Links
 
+- [Writing an external connector (the sidecar kit)](./external-connector-kit.md)
 - [The snapshot contract](./snapshot-contract.md) and its ADR,
   [The snapshot contract, version 1](../decisions/2026-12-22-snapshot-contract-v1.md)
 - Issue: #1264
