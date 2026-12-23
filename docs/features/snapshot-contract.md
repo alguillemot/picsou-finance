@@ -148,7 +148,9 @@ key and its id (`UNLISTED-…`) that no price source is ever asked for: the same
 to the next whatever the names, and never shared with another account. That code is Picsou's
 own key: the app keeps it as the line's key and never prints it (`frontend/src/lib/line-code.ts`),
 so such a line shows its name alone, while an ISIN or a ticker a source gave is shown as before.
-The exports keep it, as the key their rows are joined by.
+The account workbook, the data export and the tools an assistant reads keep it, as the key their
+rows are joined by: hiding it there would leave two unlisted lines of the same name with nothing
+to tell them apart.
 
 ### Who sends it
 
