@@ -331,10 +331,23 @@ The app holds no code, type or locale key for one connector: it draws what the l
   the form and the step in progress; the request still open is aborted, and an answer to a
   sign-in sent for the profile shown before is dropped.
 - **Cancel** during an approval aborts the call from the browser only. The panel says the request
-  may still be active on the phone: nothing tells the provider to withdraw it.
-- **A lost approval** (a phone that slept, a proxy that closed the call) is not a failure: the
-  panel reads the status every 3 s until it is `connected` and `isActive`, or until
-  `completeSeconds` have passed since the request left.
+  may still be active on the phone and that approving it connects all the same: the sign-in ends
+  on the server, and the status then shows the connection.
+- **"Add account"** lists a `READY` connector in its category, with the same badge and disc, and
+  opens the panel as its "connect" step; an unavailable one adds nothing and is left out.
+- **"Sync all"** has one row per connector the member is connected to, built from the list, not
+  written per connector. "Sync all" itself syncs those that are `READY`, `connected` and
+  `isActive`. A connection to reconnect and an unavailable connector open their page instead. A
+  failure is said in the connector's own sentence, with its name.
+- **A second factor that gets no answer** (a phone that slept, a proxy that closed the call) is
+  not a failure, typed code or approval alike: the panel reads the status every 3 s until it is
+  `connected` and `isActive`, or until `completeSeconds` have passed since the request left,
+  with one last read before it gives up. A wrong code, a 429 or an answer that says nothing of
+  the attempt keep the code step and its `processId`: only the API ending the attempt sends the
+  member back to the form, since each new sign-in counts in its budget.
+- **One panel per connector**: it is keyed by the connector's id, so nothing typed for one, nor
+  a second factor asked of it, is there when the page shows another. Once the connection is
+  open, whichever read said so, what was typed and the step under way are dropped.
 - **`unattendedSync` not true**: the panel of a connection says it syncs only when asked.
 - **Demo mode** declares no connector.
 
@@ -348,6 +361,10 @@ The app holds no code, type or locale key for one connector: it draws what the l
 - `frontend/src/components/sync/ExternalConnectorPanel.tsx`, `ExternalLoginForm.tsx`,
   `ExternalConnectorDisc.tsx`: the panel, the form a manifest describes, the disc of a row.
 - `frontend/src/pages/sync/SyncPage.tsx`: the rows and the page of an external connector.
+- `frontend/src/components/shared/AddAccountSourceList.tsx`, `AddAccountModal.tsx`: the rows and
+  the step of "Add account".
+- `frontend/src/components/sync/SyncAllModal.tsx` (`externalRow`), `useExternalSyncRows`: the rows
+  of "Sync all".
 - `backend-rs/src/config.rs`: `external_connectors`, the declaration and its keys.
 - `backend-rs/src/connectors/external/manifest.rs`: the manifest and its rules.
 - `backend-rs/src/connectors/external/registry.rs`: the declared connectors, the reading of a
@@ -420,6 +437,10 @@ The app holds no code, type or locale key for one connector: it draws what the l
   every cache, a profile switch in the middle of a sign-in.
 - `frontend/src/pages/sync/SyncPage.external.test.tsx`: rows by category with their badge, the
   search, an id that is also a built-in page, an unknown id.
+- `frontend/src/components/shared/AddAccountModal.external.test.tsx`: a usable connector is a
+  source, its panel is the step, an unavailable one is not listed.
+- `frontend/src/components/sync/SyncAllModal.external.test.tsx`: one row per connection, the batch
+  syncs the usable ones once each, a connection to reconnect opens its page.
 
 ## Links
 
