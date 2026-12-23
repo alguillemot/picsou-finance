@@ -3820,12 +3820,18 @@
       "title": "Connecteurs externes",
       "help": "Les connecteurs déclarés dans la configuration de l'instance. Ils se déclarent et se retirent là, pas ici.",
       "version": "version {{version}}",
+      "connections_one": "{{count}} membre connecté",
+      "connections_other": "{{count}} membres connectés",
+      "forget": "Oublier les connexions",
+      "forgetTitle": "Oublier les connexions à {{name}} ?",
+      "forgetConfirm": "Les sessions gardées pour ce connecteur sont supprimées. Les comptes et leur historique restent. Pour s'en servir à nouveau, chaque membre devra se reconnecter.",
       "status": {
         "READY": "Prêt",
         "UNREACHABLE": "Injoignable",
         "UNAUTHORIZED": "Clé refusée",
         "INCOMPATIBLE": "Incompatible",
         "MANIFEST_INVALID": "Manifeste invalide",
+        "REMOVED": "Plus déclaré",
         "UNKNOWN": "État inconnu"
       },
       "fix": {
@@ -3834,6 +3840,7 @@
         "INCOMPATIBLE": "Il parle la version {{version}} du contrat. Mettez à jour le connecteur ou Picsou.",
         "INCOMPATIBLE_UNSAID": "Il parle une autre version du contrat. Mettez à jour le connecteur ou Picsou.",
         "MANIFEST_INVALID": "Son manifeste ne respecte pas le contrat. Corrigez ces champs dans le connecteur.",
+        "REMOVED": "Il n'est plus dans la configuration. Les connexions ouvertes avec lui sont gardées, sans servir : déclarez-le à nouveau pour les retrouver, ou oubliez-les.",
         "UNKNOWN": "Cette version de Picsou ne connaît pas cet état. Mettez Picsou à jour."
       }
     }

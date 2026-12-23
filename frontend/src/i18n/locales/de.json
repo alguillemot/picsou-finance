@@ -3401,12 +3401,18 @@
       "title": "Externe Konnektoren",
       "help": "Die in der Konfiguration der Instanz deklarierten Konnektoren. Sie werden dort deklariert und entfernt, nicht hier.",
       "version": "Version {{version}}",
+      "connections_one": "{{count}} Mitglied verbunden",
+      "connections_other": "{{count}} Mitglieder verbunden",
+      "forget": "Verbindungen vergessen",
+      "forgetTitle": "Verbindungen zu {{name}} vergessen?",
+      "forgetConfirm": "Die für diesen Konnektor aufbewahrten Sitzungen werden gelöscht. Die Konten und ihr Verlauf bleiben. Um ihn wieder zu nutzen, muss sich jedes Mitglied erneut verbinden.",
       "status": {
         "READY": "Bereit",
         "UNREACHABLE": "Nicht erreichbar",
         "UNAUTHORIZED": "Schlüssel abgelehnt",
         "INCOMPATIBLE": "Inkompatibel",
         "MANIFEST_INVALID": "Ungültiges Manifest",
+        "REMOVED": "Nicht mehr deklariert",
         "UNKNOWN": "Unbekannter Zustand"
       },
       "fix": {
@@ -3415,6 +3421,7 @@
         "INCOMPATIBLE": "Er spricht Version {{version}} des Vertrags. Den Konnektor oder Picsou aktualisieren.",
         "INCOMPATIBLE_UNSAID": "Er spricht eine andere Version des Vertrags. Den Konnektor oder Picsou aktualisieren.",
         "MANIFEST_INVALID": "Sein Manifest verletzt den Vertrag. Diese Felder im Konnektor korrigieren.",
+        "REMOVED": "Er steht nicht mehr in der Konfiguration. Die mit ihm geöffneten Verbindungen bleiben ungenutzt erhalten: erneut deklarieren, um sie zu nutzen, oder sie vergessen.",
         "UNKNOWN": "Diese Version von Picsou kennt diesen Zustand nicht. Picsou aktualisieren."
       }
     }

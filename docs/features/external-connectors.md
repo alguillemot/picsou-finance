@@ -85,13 +85,16 @@ A connector that is not `READY` is unusable on its own: the others, and Picsou, 
 is read again after 10 minutes, a failure after 30 seconds.
 
 The list is a card of Settings, "Banks and integrations", for an administrator: one line per
-declared connector, with its state and, when it is not ready, the sentence of the table above;
-a manifest that breaks the contract lists its fields. A connector that is not ready is shown
-under its id, since nothing of a manifest is shown before it is accepted. The card changes
-nothing (a connector is declared by configuration alone) and is not there when none is
-declared. A state this version does not know is said as unknown, not guessed. A link that names
-the card (`/settings?tab=integrations#external-connectors`, from a member's panel or from the
-instance alert) brings it into view once its list has come.
+connector, with its state and, when it is not ready, the sentence of the table above; a manifest
+that breaks the contract lists its fields, and a line says how many members are connected when
+some are. A connector that is not ready is shown under its id, since nothing of a manifest is
+shown before it is accepted. The card declares and removes no connector (that is configuration
+alone) and is not there when there is nothing to list. Its one action is on a `REMOVED` line,
+shown under the name its connections were opened with: "Forget the connections", which asks
+first, then calls the route below. A state this version does not know is said as unknown, not
+guessed, and offers nothing. A link that names the card
+(`/settings?tab=integrations#external-connectors`, from a member's panel or from the instance
+alert) brings it into view once its list has come.
 
 Taking a connector out of the declaration deletes nothing: its members' connections are kept,
 unused, and their accounts stay as they are. Declared again at the same address and under the
@@ -341,6 +344,8 @@ The app holds no code, type or locale key for one connector: it draws what the l
 - **A profile switch** remounts the page (`AppLayout` keys it by the profile shown), which drops
   the form and the step in progress; the request still open is aborted, and an answer to a
   sign-in sent for the profile shown before is dropped.
+- **The focus** goes to the first control of the form when the step of a second factor ends
+  without a connection (an attempt the API ended, Cancel): the field that held it is gone.
 - **Cancel** during an approval aborts the call from the browser only. The panel says the request
   may still be active on the phone and that approving it connects all the same: the sign-in ends
   on the server, and the status then shows the connection.
@@ -457,7 +462,8 @@ The app holds no code, type or locale key for one connector: it draws what the l
 - `frontend/src/components/shared/AddAccountModal.external.test.tsx`: a usable connector is a
   source, its panel is the step, an unavailable one is not listed.
 - `frontend/src/pages/admin/sections/ExternalConnectorsSection.test.tsx`: a sentence per state,
-  the fields of an invalid manifest, an unknown state, no card without a connector.
+  the fields of an invalid manifest, an unknown state, no card without a connector, the members
+  connected, a connector no longer declared and its connections forgotten once confirmed.
 - `frontend/src/components/sync/SyncAllModal.external.test.tsx`: one row per connection, the batch
   syncs the usable ones once each, a connection to reconnect opens its page.
 

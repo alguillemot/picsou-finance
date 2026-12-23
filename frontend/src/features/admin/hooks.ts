@@ -145,6 +145,15 @@ export function useAdminExternalConnectors(enabled = true) {
   })
 }
 
+/** Forgets the connections kept for a connector that is no longer declared: its line then goes. */
+export function useForgetExternalConnector() {
+  return useInvalidatingMutation({
+    mutationFn: (id: string) => adminApi.forgetExternalConnector(id),
+    invalidates: [[...adminKeys.all, 'external-connectors']],
+    awaitRefresh: true,
+  })
+}
+
 export function useInstanceStatus(enabled = true) {
   return useQuery({
     queryKey: [...adminKeys.all, 'instance-status'],

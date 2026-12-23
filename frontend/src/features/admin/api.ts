@@ -118,6 +118,10 @@ export const adminApi = {
   getExternalConnectors: () =>
     api.get<AdminExternalConnector[]>('/admin/external-connectors', { skipGlobalErrorRedirect: true }).then(r => r.data),
 
+  /** Forgets the connections kept for a connector that is no longer declared. */
+  forgetExternalConnector: (id: string) =>
+    api.delete<void>(`/admin/external-connectors/${encodeURIComponent(id)}/sessions`).then(r => r.data),
+
   getEbCallLog: () =>
     api.get<EbCallEntry[]>('/admin/enablebanking/call-log').then(r => r.data),
 
@@ -131,9 +135,13 @@ export type SidecarIssueCode =
   | 'CONNECTOR_UNAUTHORIZED' | 'CONNECTOR_INCOMPATIBLE' | 'CONNECTOR_MANIFEST_INVALID'
 
 export type AdminExternalConnectorStatus =
-  | 'READY' | 'UNREACHABLE' | 'UNAUTHORIZED' | 'INCOMPATIBLE' | 'MANIFEST_INVALID'
+  | 'READY' | 'UNREACHABLE' | 'UNAUTHORIZED' | 'INCOMPATIBLE' | 'MANIFEST_INVALID' | 'REMOVED'
 
-/** A declared connector as the administrator's list gives it. Only a `READY` one has a name. */
+/**
+ * A connector as the administrator's list gives it. A `READY` one has the name of its manifest.
+ * A `REMOVED` one is no longer declared and is listed for the connections kept for it, under
+ * the name they were opened with.
+ */
 export interface AdminExternalConnector {
   id: string
   status: AdminExternalConnectorStatus
@@ -143,6 +151,8 @@ export interface AdminExternalConnector {
   contractVersion?: number
   /** The fields of its manifest that break the contract, each with an English diagnostic. */
   errors?: Record<string, string>
+  /** How many members hold a connection to it. */
+  connections?: number
 }
 
 export interface InstanceStatusIssue {

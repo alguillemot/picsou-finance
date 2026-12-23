@@ -3820,12 +3820,18 @@
       "title": "External connectors",
       "help": "The connectors declared in the instance's configuration. They are declared and removed there, not here.",
       "version": "version {{version}}",
+      "connections_one": "{{count}} member connected",
+      "connections_other": "{{count}} members connected",
+      "forget": "Forget the connections",
+      "forgetTitle": "Forget the connections to {{name}}?",
+      "forgetConfirm": "The sessions kept for this connector are deleted. The accounts and their history stay. To use it again, each member will have to connect again.",
       "status": {
         "READY": "Ready",
         "UNREACHABLE": "Unreachable",
         "UNAUTHORIZED": "Key refused",
         "INCOMPATIBLE": "Incompatible",
         "MANIFEST_INVALID": "Invalid manifest",
+        "REMOVED": "No longer declared",
         "UNKNOWN": "Unknown state"
       },
       "fix": {
@@ -3834,6 +3840,7 @@
         "INCOMPATIBLE": "It speaks version {{version}} of the contract. Update the connector or Picsou.",
         "INCOMPATIBLE_UNSAID": "It speaks another version of the contract. Update the connector or Picsou.",
         "MANIFEST_INVALID": "Its manifest breaks the contract. Fix these fields in the connector.",
+        "REMOVED": "It is no longer in the configuration. The connections opened with it are kept, unused: declare it again to use them, or forget them.",
         "UNKNOWN": "This version of Picsou does not know this state. Update Picsou."
       }
     }

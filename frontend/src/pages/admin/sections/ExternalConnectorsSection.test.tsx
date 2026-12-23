@@ -1,18 +1,20 @@
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { apiGet } = vi.hoisted(() => ({ apiGet: vi.fn() }))
+const { apiGet, apiDelete } = vi.hoisted(() => ({ apiGet: vi.fn(), apiDelete: vi.fn() }))
 
-vi.mock('@/lib/api-client', () => ({ api: { get: apiGet, post: vi.fn(), put: vi.fn(), delete: vi.fn() } }))
+vi.mock('@/lib/api-client', () => ({ api: { get: apiGet, post: vi.fn(), put: vi.fn(), delete: apiDelete } }))
 
-// Key-echo translator, with the version a sentence takes.
+// Key-echo translator, with what a sentence takes: a version, a count or a name.
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: string, options?: { version?: string | number }) =>
-      options?.version !== undefined ? `${key}|${options.version}` : key,
+    t: (key: string, options?: { version?: string | number; count?: number; name?: string }) => {
+      const taken = options?.version ?? options?.count ?? options?.name
+      return taken !== undefined ? `${key}|${taken}` : key
+    },
   }),
 }))
 
@@ -107,11 +109,67 @@ describe('ExternalConnectorsSection', () => {
   })
 
   it('says a state it does not know as such, without guessing what to do', async () => {
-    apiGet.mockResolvedValue({ data: [{ id: 'gone', status: 'REMOVED' }] })
+    apiGet.mockResolvedValue({ data: [{ id: 'odd', status: 'SUSPENDED' }] })
     renderSection()
-    const line = await row('gone')
+    const line = await row('odd')
     expect(line).toHaveTextContent('admin.externalConnectors.status.UNKNOWN')
     expect(line).toHaveTextContent('admin.externalConnectors.fix.UNKNOWN')
-    expect(line).not.toHaveTextContent('REMOVED')
+    expect(line).not.toHaveTextContent('SUSPENDED')
+    expect(within(line).queryByRole('button')).not.toBeInTheDocument()
+  })
+
+  it('says how many members are connected, and nothing when none is', async () => {
+    apiGet.mockResolvedValue({
+      data: [
+        { id: 'demo-club', status: 'READY', name: 'Demo Club', connections: 2 },
+        { id: 'silent', status: 'UNREACHABLE', connections: 1 },
+        { id: 'unused', status: 'UNAUTHORIZED', connections: 0 },
+      ],
+    })
+    renderSection()
+    expect((await screen.findByText('Demo Club')).closest('li')).toHaveTextContent('admin.externalConnectors.connections|2')
+    expect(await row('silent')).toHaveTextContent('admin.externalConnectors.connections|1')
+    expect(await row('unused')).not.toHaveTextContent('admin.externalConnectors.connections')
+    // Only a connector that is no longer declared has connections to forget from here.
+    expect(screen.queryByRole('button', { name: 'admin.externalConnectors.forget' })).not.toBeInTheDocument()
+  })
+
+  it('lists a connector that is no longer declared under the name its connections kept, and forgets them once confirmed', async () => {
+    const gone = { id: 'old-club', status: 'REMOVED', name: 'Old Club', connections: 3 }
+    apiGet.mockResolvedValue({ data: [{ id: 'demo-club', status: 'READY', name: 'Demo Club', connections: 0 }, gone] })
+    apiDelete.mockResolvedValue({ data: undefined })
+    renderSection()
+    const line = (await screen.findByText('Old Club')).closest('li') as HTMLElement
+    expect(line).toHaveTextContent('admin.externalConnectors.status.REMOVED')
+    expect(line).toHaveTextContent('old-club')
+    expect(line).toHaveTextContent('admin.externalConnectors.fix.REMOVED')
+    expect(line).toHaveTextContent('admin.externalConnectors.connections|3')
+
+    fireEvent.click(within(line).getByRole('button', { name: 'admin.externalConnectors.forget' }))
+    // Nothing is deleted before the administrator confirms.
+    const dialog = await screen.findByRole('alertdialog')
+    expect(dialog).toHaveTextContent('admin.externalConnectors.forgetTitle|Old Club')
+    expect(apiDelete).not.toHaveBeenCalled()
+
+    apiGet.mockResolvedValue({ data: [{ id: 'demo-club', status: 'READY', name: 'Demo Club', connections: 0 }] })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'admin.externalConnectors.forget' }))
+    await waitFor(() => expect(apiDelete).toHaveBeenCalledWith('/admin/external-connectors/old-club/sessions'))
+    // The list is read again, and the line is gone with its connections.
+    await waitFor(() => expect(screen.queryByText('Old Club')).not.toBeInTheDocument())
+    expect(screen.getByText('Demo Club')).toBeInTheDocument()
+  })
+
+  it('keeps the dialog open and says why when the connections could not be forgotten', async () => {
+    apiGet.mockResolvedValue({ data: [{ id: 'old-club', status: 'REMOVED', connections: 1 }] })
+    apiDelete.mockRejectedValue(Object.assign(new Error('409'), { response: { status: 409, data: { code: 'CONFLICT' } } }))
+    renderSection()
+    // Without a name kept, its id stands for it.
+    fireEvent.click(within(await row('old-club')).getByRole('button', { name: 'admin.externalConnectors.forget' }))
+    const dialog = await screen.findByRole('alertdialog')
+    expect(dialog).toHaveTextContent('admin.externalConnectors.forgetTitle|old-club')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'admin.externalConnectors.forget' }))
+    await waitFor(() => expect(apiDelete).toHaveBeenCalledTimes(1))
+    expect(await within(dialog).findByRole('alert')).toBeInTheDocument()
+    expect(await row('old-club')).toBeInTheDocument()
   })
 })

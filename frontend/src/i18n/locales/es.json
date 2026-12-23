@@ -3401,12 +3401,18 @@
       "title": "Conectores externos",
       "help": "Los conectores declarados en la configuración de la instancia. Se declaran y se retiran allí, no aquí.",
       "version": "versión {{version}}",
+      "connections_one": "{{count}} miembro conectado",
+      "connections_other": "{{count}} miembros conectados",
+      "forget": "Olvidar las conexiones",
+      "forgetTitle": "¿Olvidar las conexiones con {{name}}?",
+      "forgetConfirm": "Las sesiones guardadas para este conector se eliminan. Las cuentas y su historial se quedan. Para volver a usarlo, cada miembro tendrá que conectarse de nuevo.",
       "status": {
         "READY": "Listo",
         "UNREACHABLE": "Inaccesible",
         "UNAUTHORIZED": "Clave rechazada",
         "INCOMPATIBLE": "Incompatible",
         "MANIFEST_INVALID": "Manifiesto no válido",
+        "REMOVED": "Ya no declarado",
         "UNKNOWN": "Estado desconocido"
       },
       "fix": {
@@ -3415,6 +3421,7 @@
         "INCOMPATIBLE": "Habla la versión {{version}} del contrato. Actualiza el conector o Picsou.",
         "INCOMPATIBLE_UNSAID": "Habla otra versión del contrato. Actualiza el conector o Picsou.",
         "MANIFEST_INVALID": "Su manifiesto no respeta el contrato. Corrige estos campos en el conector.",
+        "REMOVED": "Ya no está en la configuración. Las conexiones abiertas con él se conservan, sin uso: decláralo de nuevo para usarlas, u olvídalas.",
         "UNKNOWN": "Esta versión de Picsou no conoce este estado. Actualiza Picsou."
       }
     }
