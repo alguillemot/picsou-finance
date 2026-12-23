@@ -138,9 +138,22 @@ describe('SyncAllModal with external connectors', () => {
     apiPost.mockRejectedValueOnce(Object.assign(new Error('422'), { response: { status: 422, data: { code: 'SESSION_EXPIRED' } } }))
     const second = await row('Second Club')
     fireEvent.click(within(second).getByRole('button', { name: 'sync.all.syncOne|Second Club' }))
-    await waitFor(() => expect(second).toHaveTextContent('sync.external.errors.sessionExpired|Second Club'))
+    // The row says what to do, as any connection to reconnect: its badge and its button.
     await waitFor(() => expect(second).toHaveTextContent('sync.external.needsReconnect'))
     expect(within(second).getByRole('button', { name: 'sync.all.reconnect' })).toBeInTheDocument()
+  })
+
+  it('stops saying a refused sync once a later run has taken over', async () => {
+    apiPost.mockRejectedValueOnce(Object.assign(new Error('429'), { response: { status: 429, data: {} } }))
+    renderModal()
+    const club = await row('Demo Club')
+    fireEvent.click(within(club).getByRole('button', { name: 'sync.all.syncOne|Demo Club' }))
+    await waitFor(() => expect(club).toHaveTextContent('sync.external.errors.rateLimited|Demo Club'))
+
+    // The scheduled sync ran since: the refusal is about a time that is past.
+    statuses['demo-club'] = { ...ACTIVE, lastSyncCompletedAt: '2026-01-10T12:00:00Z', lastSuccessfulSyncAt: '2026-01-10T12:00:00Z' }
+    await act(() => client.invalidateQueries({ queryKey: ['sync', 'external-status'] }))
+    await waitFor(() => expect(club).not.toHaveTextContent('sync.external.errors'))
   })
 
   it('refreshes the accounts when a sync of one completes, not for a sync that ended before', async () => {

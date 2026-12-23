@@ -54,7 +54,7 @@ export function useExternalSession(connector: ExternalConnector) {
     `external:${connector.id}`,
     query.data !== undefined,
     session.syncStatus,
-    session.lastSyncCompletedAt,
+    lastSuccessAt(session),
     PORTFOLIO_VIEWS,
   )
 
@@ -100,6 +100,9 @@ export function useExternalLogin(connector: ExternalConnector) {
     open.current = null
   }, [])
 
+  /** When the request under way, or the last one, left. */
+  const whenSent = useCallback(() => sentAt.current, [])
+
   function run<T>(kind: 'initiate' | 'complete', call: (signal: AbortSignal) => Promise<T>, handlers: Handlers<T>) {
     open.current?.abort()
     const controller = new AbortController()
@@ -129,8 +132,7 @@ export function useExternalLogin(connector: ExternalConnector) {
   return {
     pending,
     cancel,
-    /** When the request under way, or the last one, left. */
-    sentAt: () => sentAt.current,
+    sentAt: whenSent,
     initiate: (fields: Record<string, string>, handlers: Handlers<ExternalAuthResult>) =>
       run('initiate', (signal) => externalConnectorsApi.initiateAuth(id, fields, signal), {
         ...handlers,

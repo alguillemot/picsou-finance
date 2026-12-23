@@ -23,9 +23,11 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }))
 
-const api = vi.hoisted(() => ({ getConfig: vi.fn(), getInstanceStatus: vi.fn() }))
+const api = vi.hoisted(() => ({ getConfig: vi.fn(), getInstanceStatus: vi.fn(), getExternalConnectors: vi.fn() }))
 vi.mock('@/features/telemetry/api', () => ({ telemetryApi: { getConfig: api.getConfig } }))
-vi.mock('@/features/admin/api', () => ({ adminApi: { getInstanceStatus: api.getInstanceStatus } }))
+vi.mock('@/features/admin/api', () => ({
+  adminApi: { getInstanceStatus: api.getInstanceStatus, getExternalConnectors: api.getExternalConnectors },
+}))
 
 const { InstanceStatusDialog } = await import('./InstanceStatusDialog')
 const { useAuthStore } = await import('@/stores/auth-store')
@@ -105,6 +107,7 @@ describe('InstanceStatusDialog', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     telemetry(true, 'ENABLED')
+    api.getExternalConnectors.mockResolvedValue([])
     instanceStatus({ update: null, issues: [] })
     useAuthStore.setState({ user: ADMIN, isAuthenticated: true })
     useAppStore.setState({
@@ -147,6 +150,27 @@ describe('InstanceStatusDialog', () => {
     // Picsou's own images are not what failed.
     expect(screen.queryByText('admin.instanceStatus.fixIntro')).not.toBeInTheDocument()
     expect(screen.queryByText(/docker compose/)).not.toBeInTheDocument()
+  })
+
+  it('tells a declared connector that does not answer from a built-in service, by its id', async () => {
+    api.getExternalConnectors.mockResolvedValue([{ id: 'demo-club', status: 'UNREACHABLE' }])
+    instanceStatus({ update: null, issues: [{ code: 'SIDECAR_UNREACHABLE', sidecar: 'demo-club', expectedBase: null }] })
+    renderDialog()
+    expect(await screen.findByText('admin.instanceStatus.connectorUnreachable')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'admin.instanceStatus.connectorsLink' })).toBeInTheDocument()
+    expect(screen.queryByText(/docker compose/)).not.toBeInTheDocument()
+    expect(screen.queryByText('admin.instanceStatus.unreachable')).not.toBeInTheDocument()
+  })
+
+  it('remembers the alert as read once its link to the connectors is followed', async () => {
+    const issues = [{ code: 'CONNECTOR_UNAUTHORIZED', sidecar: 'demo-club', expectedBase: null }]
+    instanceStatus({ update: null, issues })
+    renderDialog()
+    const link = await screen.findByRole('link', { name: 'admin.instanceStatus.connectorsLink' })
+    link.addEventListener('click', (event) => event.preventDefault())
+    fireEvent.click(link)
+    await waitFor(() => expect(screen.queryByText('admin.instanceStatus.title')).not.toBeInTheDocument())
+    expect(useAppStore.getState().dismissedInstanceStatusFingerprint).toBe('CONNECTOR_UNAUTHORIZED:demo-club')
   })
 
   it('keeps the commands for a built-in service listed beside a declared connector', async () => {

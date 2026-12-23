@@ -136,10 +136,11 @@ export function useEbCallLog(enabled: boolean) {
 }
 
 /** The declared connectors. A backend from before them gives none: the card then stays away. */
-export function useAdminExternalConnectors() {
+export function useAdminExternalConnectors(enabled = true) {
   return useQuery({
     queryKey: [...adminKeys.all, 'external-connectors'],
     queryFn: adminApi.getExternalConnectors,
+    enabled,
     staleTime: 30_000,
   })
 }

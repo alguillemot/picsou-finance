@@ -53,8 +53,11 @@ the check starts no counts and reports no sidecar issue.
 **Declared connectors.** A connector the operator declared
 ([external connectors](./external-connectors.md)) that a member is connected to and that is not
 ready is an issue too, with `sidecar` set to its id: `SIDECAR_UNREACHABLE`,
-`CONNECTOR_UNAUTHORIZED`, `CONNECTOR_INCOMPATIBLE` or `CONNECTOR_MANIFEST_INVALID`. The dialog
-says each in a sentence and links to the connectors' card in Settings. The `docker compose`
+`CONNECTOR_UNAUTHORIZED`, `CONNECTOR_INCOMPATIBLE` or `CONNECTOR_MANIFEST_INVALID`. The first
+code is also a built-in service's: the dialog reads the declared ids
+(`GET /api/admin/external-connectors`, only when there is an issue) to tell the two apart. It
+says each in a sentence and links to the connectors' card in Settings; following the link
+counts as having read the alert. The `docker compose`
 commands are shown only when a built-in service is at fault: pulling Picsou's images does not
 fix a container of the operator's own.
 

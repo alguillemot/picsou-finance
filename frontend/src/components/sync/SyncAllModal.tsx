@@ -117,6 +117,8 @@ type SyncConnection = {
     | (typeof SIDECAR_PROVIDER_TO_CONNECTOR_ID)[SidecarProviderId]
   /** The connector of a row that lives outside the repository: it has a page of its own, not a tab. */
   external?: ExternalConnector
+  /** What its last refused sync said, in its own sentence. */
+  failureMessage?: string
   syncSidecar?: ReturnType<typeof useProviderSync>['mutate'] | ExternalSyncRow['sync']
   retryStatus?: () => void
   failureCode?: string
@@ -464,6 +466,7 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
   // Per-connection sync/retry errors, keyed by connection id
   const [rowErrors, setRowErrors] = useState<Record<string, string | {
     code: string
+    message?: string
     completedAt: string | null
   }>>({})
 
@@ -561,8 +564,9 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
     const id = provider.external ? `external:${provider.external.id}` : provider.type
     const request = rowErrors[id]
     const completedAt = provider.lastFailedAt ?? provider.lastSyncedAt
-    const requestCode = !provider.running && typeof request === 'object' && request.completedAt === completedAt
-      ? request.code : undefined
+    const current = !provider.running && typeof request === 'object' && request.completedAt === completedAt
+      ? request : undefined
+    const requestCode = current?.code
     const failureCode = requestCode ?? provider.failureCode
     const { retryStatus } = provider
     // A live session can have a failed job. Only a rejected session or an
@@ -578,6 +582,7 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
     connections.push({
       id,
       external: provider.external,
+      failureMessage: current?.message,
       providerType: provider.type,
       name: provider.name,
       status,
@@ -642,18 +647,16 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
     })
     const formatGeneric = (err: unknown) => formatApiError(err, t, 'common.errors.serverError')
 
-    if (connection.external && connection.syncSidecar) {
-      // Said as its own page says it: its name, the wait a rate limit asks for, whom to ask.
-      connection.syncSidecar(undefined, rowCallbacks(err => refusalSentence(t, err, connection.name, isAdmin)))
-      return
-    }
     if (connection.syncSidecar) {
       connection.syncSidecar(undefined, {
         onSettled: clearSyncing,
         onSuccess: clearRowError,
         onError: err => {
           const code = extractTypedErrorCode(err)
-          setRowErrors(prev => ({ ...prev, [connection.id]: { code, completedAt: connection.lastFailedAt ?? connection.lastSyncedAt } }))
+          // An external connector's refusal is said as its own page says it: its name, the wait a
+          // rate limit asks for, whom to ask. It expires with its code, as the others do.
+          const message = connection.external ? refusalSentence(t, err, connection.name, isAdmin) : undefined
+          setRowErrors(prev => ({ ...prev, [connection.id]: { code, message, completedAt: connection.lastFailedAt ?? connection.lastSyncedAt } }))
         },
       })
       return
@@ -1141,7 +1144,7 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
                       // Its own sentence, with its name: the built-in ones speak of "the bank".
                       connection.status !== 'UNAVAILABLE' && !connection.needsReauth && (
                         <Text role="status" type="supporting">
-                          {t(externalErrorKey(failureCode), { name: connection.name })}
+                          {connection.failureMessage ?? t(externalErrorKey(failureCode), { name: connection.name })}
                         </Text>
                       )
                     ) : failureCode && !isSyncing && !(isTr && trAuthStep !== 'idle') && (

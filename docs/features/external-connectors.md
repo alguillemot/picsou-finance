@@ -89,7 +89,9 @@ declared connector, with its state and, when it is not ready, the sentence of th
 a manifest that breaks the contract lists its fields. A connector that is not ready is shown
 under its id, since nothing of a manifest is shown before it is accepted. The card changes
 nothing (a connector is declared by configuration alone) and is not there when none is
-declared. A state this version does not know is said as unknown, not guessed.
+declared. A state this version does not know is said as unknown, not guessed. A link that names
+the card (`/settings?tab=integrations#external-connectors`, from a member's panel or from the
+instance alert) brings it into view once its list has come.
 
 Taking a connector out of the declaration deletes nothing: its members' connections are kept,
 unused, and their accounts stay as they are. Declared again at the same address and under the
@@ -327,8 +329,9 @@ The app holds no code, type or locale key for one connector: it draws what the l
   shown. A 422 with an `errors` map marks the fields it names with the app's own words. A 429
   says the minutes of `Retry-After` when there are some. A fault of the deployment
   (`CONNECTOR_UNAVAILABLE`, `SIDECAR_UNAUTHORIZED`) tells a member to ask the administrator, and
-  an administrator gets a link to the card of Settings that says what is wrong. The "report a
-  problem" button of the built-in connectors is
+  an administrator gets a link to the card of Settings that says what is wrong (a sentence
+  instead where Administration is not open, as on the desktop app without advanced mode). The
+  "report a problem" button of the built-in connectors is
   never offered: the report would reach the project, which does not maintain the connector.
 - **What is typed.** A password is never prefilled, has no eye, and is emptied by every answer,
   as is a code. Neither goes through TanStack Query: a mutation keeps its variables in a cache,

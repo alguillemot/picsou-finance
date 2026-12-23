@@ -21,3 +21,7 @@ export type SettingsSectionId =
 export function settingsPath(section: SettingsSectionId): string {
   return `/settings?tab=${section}`
 }
+
+/** The card that lists the connectors the operator declared, in "Banks and integrations". */
+export const EXTERNAL_CONNECTORS_ANCHOR = 'external-connectors'
+export const EXTERNAL_CONNECTORS_SETTINGS_PATH = `${settingsPath('integrations')}#${EXTERNAL_CONNECTORS_ANCHOR}`
