@@ -69,6 +69,8 @@ own `currency`. A field the table does not list is refused.
 | account `balance` | required | not negative, except on `CHECKING` (an overdraft) |
 | account `cash` | optional | uninvested cash, only with `holdings` |
 | account `holdings[]` | see below | at most 2,000 |
+| account `transactions[]` | optional | its operations, see [Operations](#operations) |
+| account `history[]` | optional | its past days, see [Past days](#past-days-revision-3) (revision 3) |
 | holding `id` | required | stable, unique in the account, same form as an account id |
 | holding `name` | required | at most 255 characters |
 | holding `isin`, `ticker` | optional | each instrument once per account; `ticker` is required on a `CRYPTO` account, which is priced by ticker alone |
@@ -161,6 +163,36 @@ by hand stays (a category, a merchant), and an operation a peer loan is built on
 figures. A write says what it did with each account's operations: `created`, `updated`,
 `unchanged`, `skippedLinked`.
 
+### Past days (revision 3)
+
+`history` gives what an account was worth at the end of past days, at most 4,000 of them: the
+curve before the first snapshot, or the days a source was not read.
+
+| Field | | Notes |
+|---|---|---|
+| `date` | required | a day before today, once per account |
+| `balance` | required | what the account was worth at the end of that day, by the rule of the account's `balance` |
+| `invested` | optional | what its content had cost by then |
+
+```json
+"history": [
+  { "date": "2018-01-01", "balance": "1000.00", "invested": "1000.00" },
+  { "date": "2018-02-01", "balance": "1100.00" }
+]
+```
+
+The point of today is never in `history`: it is the snapshot's `balance`. For each day given:
+
+- no point is stored: one is created. Without `invested`, the day costs what it is worth, so it
+  shows a gain of 0 rather than one nobody stated;
+- a point Picsou worked out is stored (a sync, the daily job, a value carried forward): it is
+  corrected. Without `invested`, the cost the day already has is kept;
+- a statement the member typed is stored: it is left as it is, and counted.
+
+A write says what it did with each account's days: `created`, `updated`, `unchanged`,
+`skippedManual`. Only the days of the accounts the source owns are ever read or written, and no
+day is ever removed.
+
 ### The checks
 
 `connectors::snapshot::validate` checks the document alone, the same way whoever sends it, and
@@ -210,6 +242,7 @@ one that sends a newer field to an older Picsou gets the 422 that names it.
 - `backend-rs/src/connectors/snapshot/source.rs`: `ExternalSource` and `Target`, whose accounts
   a snapshot may write.
 - `backend-rs/src/connectors/snapshot/operations.rs`: the write of an account's operations.
+- `backend-rs/src/connectors/snapshot/history.rs`: the write of an account's past days.
 - `backend-rs/src/ledger/providers.rs`: `UNLISTED_LINE_PREFIX` in `is_fund_code`, and
   `is_built_in_name`.
 
@@ -234,6 +267,10 @@ one that sends a newer field to an older Picsou gets the 422 that names it.
   a warning is logged: the member files the row left as a transfer by hand.
 - No past day of an account's balance curve is drawn from its operations: the balance a
   snapshot states makes the day's point, and correcting an operation rewrites no earlier point.
+  A source that knows its past states it in `history`.
+- A past day is corrected whoever worked it out, since nothing stored tells a value read live
+  from one carried forward: a source that sends `history` is taken as the authority on every
+  day it names. It should name only the days it knows.
 - The way an operation was paid (card, direct debit, cheque) is not in this version; it is
   another dimension than the type, and can come as an optional field.
 - The list of built-in names (`BUILT_IN_NAMES`) is kept by hand; a unit test fails when a
@@ -265,6 +302,12 @@ Through the hook (`backend-rs/tests/integration/mcp/snapshot_operations.rs`):
   position sold out filed under its own code, the lines left as the snapshot gave them, a trade
   sent again corrected in place.
 - `a_trade_outside_the_contract_names_its_field`.
+
+Through the hook (`backend-rs/tests/integration/mcp/snapshot_history.rs`):
+- `past_days_fill_the_curve_and_correct_only_what_picsou_worked_out`: a day created, a derived
+  point corrected with its cost kept, a typed statement left alone, another connector's account
+  untouched, and nothing erased when `history` is left out.
+- `a_past_day_outside_the_contract_names_its_field_and_nothing_is_written`: today and after.
 
 ## Links
 

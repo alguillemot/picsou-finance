@@ -427,7 +427,7 @@ async fn an_operation_outside_the_contract_names_its_field() {
 }
 
 fn trade(id: &str, kind: &str, amount: &str, extra: Value) -> Value {
-    let mut trade = operation(id, "2026-02-02", amount, kind, "Order");
+    let mut trade = operation(id, "2026-01-08", amount, kind, "Order");
     trade
         .as_object_mut()
         .unwrap()

@@ -11,7 +11,8 @@ use rust_decimal::Decimal;
 
 use super::CONTRACT_VERSION;
 use super::model::{
-    Amount, OperationType, Snapshot, SnapshotAccount, SnapshotHolding, SnapshotTransaction,
+    Amount, OperationType, Snapshot, SnapshotAccount, SnapshotHolding, SnapshotPoint,
+    SnapshotTransaction,
 };
 use crate::error::{AppError, FieldErrors};
 use crate::ledger::model::{AccountType, normalize_isin};
@@ -33,6 +34,8 @@ const POSITION_TOLERANCE: Decimal = Decimal::from_parts(1, 0, 0, false, 2);
 const ACCOUNT_TOLERANCE: Decimal = Decimal::ONE;
 
 pub const MAX_OPERATIONS: usize = 5_000;
+/// Eleven years of days.
+pub const MAX_POINTS: usize = 4_000;
 /// `transaction.external_id` keeps the source's id as it is: a plain token, short enough for
 /// the dedup key that prefixes it with its source.
 static OPERATION_ID: LazyLock<Regex> =
@@ -306,6 +309,9 @@ fn check_account(found: &mut Found, path: &str, account: &SnapshotAccount) -> Op
         }
         check_operations(found, path, account, operations, trades);
     }
+    if let Some(points) = &account.history {
+        check_history(found, path, points, overdraft);
+    }
     match (&account.holdings, kind) {
         // An empty list is read on every type: it empties an account that held positions.
         (Some(holdings), Some(kind)) if !holdings.is_empty() && !holds_positions(kind) => found
@@ -514,6 +520,35 @@ fn check_operations(
         if operation.amount.0.is_zero() {
             found.add(format!("{path}.amount"), "must not be zero");
         }
+    }
+}
+
+/// The past days of an account: one point a day, in the account's own rules for a balance.
+/// That a day is past is the write's check, which knows what today is.
+fn check_history(found: &mut Found, account: &str, points: &[SnapshotPoint], overdraft: bool) {
+    if points.len() > MAX_POINTS {
+        found.add(
+            format!("{account}.history"),
+            format!("must hold at most {MAX_POINTS} points"),
+        );
+    }
+    let mut days = HashSet::new();
+    for (index, point) in points.iter().enumerate() {
+        let path = format!("{account}.history[{index}]");
+        if !PRICE_YEARS.contains(&point.date.year()) {
+            found.add(
+                format!("{path}.date"),
+                format!(
+                    "must be a date between {} and {}",
+                    PRICE_YEARS.start(),
+                    PRICE_YEARS.end()
+                ),
+            );
+        } else if !days.insert(point.date) {
+            found.add(format!("{path}.date"), "must be unique in the account");
+        }
+        found.amount(format!("{path}.balance"), Some(point.balance), overdraft);
+        found.amount(format!("{path}.invested"), point.invested, false);
     }
 }
 

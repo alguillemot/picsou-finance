@@ -80,6 +80,11 @@ here; the rest is listed and left out.
     `SELL` carry the position's id, a quantity and a unit price, fees when the source knows
     them. They are filed under the line the position is stored as, and change no position: the
     lines stay the snapshot's `holdings`, so a partial list of trades cannot make them wrong.
+15. **A source may state its past, and never over the member** (revision 3). `history` gives
+    past days of an account. A day without a point gets one; a point Picsou worked out is
+    corrected, since nothing stored tells a value read live from one carried forward and the
+    source is the authority on its own account; a statement the member typed is never touched.
+    Today is not in `history`: it is the snapshot's `balance`.
 
 ## Alternatives considered
 
@@ -142,15 +147,14 @@ Each is an optional field, an accepted value or a new envelope:
 - **Other currencies**: more values of `currency`, and a rate on an operation.
 - **Operations**: the cash operations of an account that holds positions (a dividend, a fee,
   a tax on a securities account), a "complete since" date that allows removing what the source
-  no longer lists, a pending state, the way an operation was paid (card, direct debit, cheque),
-  and past balance points drawn from the operations.
+  no longer lists, a pending state, the way an operation was paid (card, direct debit, cheque).
 - **Loans**: the section of #1264, with the id of the position a loan is shown as, a closed
   state for an instalment and a provider that is not a Rust enum.
 - **A cost stated for the whole account** (`invested`), once the valuation can keep it.
 - **The regulated savings accounts** (`LIVRET_A`, `LDDS`, `LEP`, `PEL`, …), which the built-in
   connectors write: more accepted values of `type`, read like `SAVINGS` (a balance, operations).
 - **More account types** (credit card, loan, SCPI) and their own fields, completeness per
-  account, the date a snapshot was read at, past balance points, sub-accounts.
+  account, the date a snapshot was read at, sub-accounts.
 - **A source declared as a connector**: once connectors are declared by configuration, the hook
   will refuse a `source` one of them owns.
 
