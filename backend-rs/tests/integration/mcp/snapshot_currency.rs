@@ -123,7 +123,7 @@ async fn what_is_stored_in_euros_is_refused_by_name_in_another_currency() {
         account
     };
     let operation = json!({"externalId": "op-1", "date": "2026-01-10",
-        "description": "Card payment", "amount": "-10.00", "type": "DEBIT"});
+        "description": "Card payment", "amount": "-10.00", "type": "OTHER"});
     let cases = [
         // Positions are valued in euros, and this version converts none.
         (
