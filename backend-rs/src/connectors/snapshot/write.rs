@@ -5,6 +5,7 @@
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 
+use super::classification::{self, LinesClassified};
 use super::history::{self, PointsWritten};
 use super::model::SnapshotHolding;
 use super::operations::{self, OperationsWritten};
@@ -51,6 +52,9 @@ pub struct Written {
     /// What became of its past days, when the snapshot carried some and the account was
     /// written.
     pub history: Option<PointsWritten>,
+    /// What became of the sector and country its lines came with, when some did and the
+    /// account was written.
+    pub classified: Option<LinesClassified>,
 }
 
 /// Writes every account of the snapshot inside the caller's transaction, in the document's
@@ -125,6 +129,7 @@ async fn write_account(
                 status: Outcome::SkippedManual,
                 transactions: None,
                 history: None,
+                classified: None,
             });
         }
         // A new balance beside the positions of an earlier snapshot would show a wrong total.
@@ -167,13 +172,20 @@ async fn write_account(
         .map(|holding| draft(holding, &external_id, synced_at))
         .collect();
     let saved = portfolio::write(state, conn, target.member_id, &data, &drafts, synced_at).await?;
+    let held = account.holdings.as_deref().unwrap_or_default();
     let transactions = match (&saved, &account.transactions, categorization) {
         (Some(saved), Some(operations), Some(ctx)) => {
-            let held = account.holdings.as_deref().unwrap_or_default();
             let now = state.clock.now();
             Some(operations::write(conn, target, saved, operations, held, ctx, now).await?)
         }
         _ => None,
+    };
+    let classified = match &saved {
+        Some(_) => {
+            let now = state.clock.now();
+            classification::write(conn, &external_id, target.provider, held, now).await?
+        }
+        None => None,
     };
     let history = match (&saved, &account.history) {
         (Some(saved), Some(points)) => {
@@ -191,6 +203,7 @@ async fn write_account(
         },
         transactions,
         history,
+        classified,
     })
 }
 
@@ -215,6 +228,10 @@ fn draft(holding: &SnapshotHolding, account_key: &str, synced_at: DateTime<Utc>)
         provider_price_date: holding.price_date,
         provider_pnl_eur: holding.pnl.map(|pnl| pnl.0),
         last_synced_at: Some(synced_at),
-        provider_wealth_tier: None,
+        // Checked with the document: a tier that is not one of the pyramid's never gets here.
+        provider_wealth_tier: holding
+            .wealth_tier
+            .as_deref()
+            .and_then(|tier| tier.parse().ok()),
     }
 }
