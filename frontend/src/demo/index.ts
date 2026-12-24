@@ -2054,7 +2054,7 @@ const demoIdleSyncProgress = {
   errorCode: null,
   discovered: [],
 }
-handlers.set(key('GET', '/revolut/status'), () => ({ connected: false, remembered: false, lastSyncedAt: null }))
+handlers.set(key('GET', '/revolut/status'), () => ({ connected: false, lastSyncedAt: null }))
 handlers.set(key('GET', '/revolut/sync/progress'), () => demoIdleSyncProgress)
 handlers.set(key('POST', '/revolut/webview/start'), () => ({
   processId: 'demo',
@@ -2062,7 +2062,7 @@ handlers.set(key('POST', '/revolut/webview/start'), () => ({
 }))
 handlers.set(key('GET', '/revolut/webview/status/:processId'), () => ({
   status: 'SYNCING',
-  session: { connected: true, remembered: false, lastSyncedAt: null },
+  session: { connected: true, lastSyncedAt: null },
 }))
 handlers.set(key('POST', '/revolut/webview/cancel/:processId'), () => ({
   cancelled: true,

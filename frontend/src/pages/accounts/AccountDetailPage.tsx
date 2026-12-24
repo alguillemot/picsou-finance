@@ -63,7 +63,7 @@ import { CalendarBlank, FileArrowUp, PencilSimple, Plus, Trash } from '@phosphor
 import { useMoney } from '@/hooks/use-money'
 import { getCachedDateTimeFormat, localeFromLanguage, toDate, toLocalIsoDate } from '@/lib/utils'
 import { ExternalConnectionAlertNotice } from '@/components/sync/ExternalConnectionAlert'
-import { accountTypeLabelKey, CASH_ACCOUNT_TYPES, HOLDING_ACCOUNT_TYPES, INVESTMENT_ACCOUNT_TYPES } from '@/lib/constants'
+import { accountTypeLabelKey, CASH_ACCOUNT_TYPES, HOLDING_ACCOUNT_TYPES, INVESTMENT_ACCOUNT_TYPES, isEuroTransaction } from '@/lib/constants'
 import type { AccountRequest, HoldingResponse, Transaction } from '@/types/api'
 import { AccountsSummaryCard, type SummaryFact } from './AccountsSummaryCard'
 import { accountTemplate, drawsBalanceCurve, monthFlows } from './account-template'
@@ -434,9 +434,8 @@ export function AccountDetailPage() {
     // no transactions, would be a claim.
     const flows: SummaryFact[] = !showsCurve && transactions && transactions.length > 0
       ? monthFlowFacts(
-          monthFlows(transactions, today),
+          monthFlows(transactions, today, account.currency),
           getCachedDateTimeFormat(locale, 'month-name', { month: 'long' }).format(toDate(today)),
-          account.currency,
           t,
           money,
         )
@@ -494,8 +493,8 @@ export function AccountDetailPage() {
         onCategorize={handleCategorize}
         onCreatePeerLoan={setPeerLoanTx}
         onAssignRepayment={setRepaymentTx}
-        canAssignRepayment={(tx) => tx.amount > 0 && canStartPeerLoan}
-        canCreatePeerLoan={(tx) => tx.amount < 0 && canStartPeerLoan}
+        canAssignRepayment={(tx) => tx.amount > 0 && canStartPeerLoan && isEuroTransaction(tx)}
+        canCreatePeerLoan={(tx) => tx.amount < 0 && canStartPeerLoan && isEuroTransaction(tx)}
       />
     </>
   )
