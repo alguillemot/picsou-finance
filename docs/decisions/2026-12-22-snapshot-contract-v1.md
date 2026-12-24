@@ -91,6 +91,11 @@ here; the rest is listed and left out.
     they are accepted, not written, and counted: the sector, country and logo of a listed
     instrument are one row for every member who holds it, and stay Picsou's own sources'. The
     member's own classification wins over both.
+17. **The types that are a balance and its operations, or a balance and its positions, are
+    read as such.** The regulated savings books (`LIVRET_A`, `LDDS`, `LEP`, `LIVRET_JEUNE`,
+    `PEL`, `CEL`) read like `SAVINGS`; `EMPLOYEE_SAVINGS` may hold positions, without being
+    required to. Nothing else has to be written for them. The day an account was opened
+    (`openedAt`) is kept only when the account has none.
 
 ## Alternatives considered
 
@@ -150,19 +155,28 @@ Each is an optional field, an accepted value or a new envelope:
 
 - **Other ways to connect** (a remote browser, a stored token, OAuth): the manifest and the
   session storage, never the snapshot.
-- **Other currencies**: more values of `currency`, and a rate on an operation.
+- **Other currencies on an account that holds positions or brings operations**: what a
+  position cost in another currency needs the rate of the day it was bought, and the budget
+  counts operations in euros, so each would need its rate.
 - **Operations**: the cash operations of an account that holds positions (a dividend, a fee,
   a tax on a securities account), a "complete since" date that allows removing what the source
   no longer lists, a pending state, the way an operation was paid (card, direct debit, cheque).
 - **Loans**: the section of #1264, with the id of the position a loan is shown as, a closed
-  state for an instalment and a provider that is not a Rust enum.
+  state for an instalment and a provider that is not a Rust enum. A loan the member took out
+  (amount, rate, instalment, lender, dates, insurance) is another section.
+- **An account's IBAN.** It is a matching key today: three built-in connectors adopt any
+  account of the member that carries the IBAN they read, whoever wrote it. An account of an
+  external source that stated its IBAN would be taken over by the next sync of one of them.
+  It can be read once those lookups stay within their own connector's accounts.
+- **Cards**: the amount due and its date, the kind of debit, the account a card is attached to.
+- **SCPI**: the shares, their subscription and withdrawal prices, the distributions.
+- **Dividends to come**: an ex-date, an amount and a payment date per position.
 - **A cost stated for the whole account** (`invested`), once the valuation can keep it.
 - **The sector, country and logo of a listed position**, where no source of Picsou's answers:
   it needs a rule for whose word a shared row keeps.
-- **The regulated savings accounts** (`LIVRET_A`, `LDDS`, `LEP`, `PEL`, …), which the built-in
-  connectors write: more accepted values of `type`, read like `SAVINGS` (a balance, operations).
-- **More account types** (credit card, loan, SCPI) and their own fields, completeness per
-  account, the date a snapshot was read at, sub-accounts.
+- **More account types** (credit card, loan, SCPI, real estate, precious metals) and their own
+  fields, the rate and ceiling of a savings book, completeness per account, the date a snapshot
+  was read at, sub-accounts.
 - **A source declared as a connector**: once connectors are declared by configuration, the hook
   will refuse a `source` one of them owns.
 

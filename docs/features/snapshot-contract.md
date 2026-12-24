@@ -64,10 +64,11 @@ own `currency`. A field the table does not list is refused.
 | `accounts[]` | required | at most 50 |
 | account `id` | required | the source's own id, stable: 1 to 64 of `A-Z a-z 0-9 . _ -`, unique in the snapshot |
 | account `name` | required | at most 100 characters |
-| account `type` | required | `BROKERAGE`, `COMPTE_TITRES`, `PEA`, `ASSURANCE_VIE`, `PER`, `CRYPTO`, `CROWDFUNDING`, `CHECKING`, `SAVINGS` or `OTHER` |
+| account `type` | required | `BROKERAGE`, `COMPTE_TITRES`, `PEA`, `ASSURANCE_VIE`, `PER`, `CRYPTO`, `CROWDFUNDING`, `EMPLOYEE_SAVINGS`, `CHECKING`, `SAVINGS`, `LIVRET_A`, `LDDS`, `LEP`, `LIVRET_JEUNE`, `PEL`, `CEL` or `OTHER` |
 | account `currency` | required | `EUR`, the only one this version reads |
 | account `balance` | required | not negative, except on `CHECKING` (an overdraft) |
 | account `cash` | optional | uninvested cash, only with `holdings` |
+| account `openedAt` | optional | the day the account was opened, 1901 to today; kept only when the account has none, so a day the member typed, or one already known, stays |
 | account `holdings[]` | see below | at most 2,000 |
 | account `transactions[]` | optional | its operations, see [Operations](#operations) |
 | account `history[]` | optional | its past days, see [Past days](#past-days-revision-3) (revision 3) |
@@ -83,7 +84,7 @@ own `currency`. A field the table does not list is refused.
 
 `holdings` absent and `holdings: []` are two things. The list is required on the types that hold
 positions (`BROKERAGE`, `COMPTE_TITRES`, `PEA`, `ASSURANCE_VIE`, `PER`, `CRYPTO`) and allowed on
-`CROWDFUNDING`; on the other types only the empty list is read. `[]` says the account holds
+`CROWDFUNDING` and `EMPLOYEE_SAVINGS`; on the other types only the empty list is read. `[]` says the account holds
 nothing any more and empties it. Absent says the snapshot carries no positions for the account:
 it is then written with its balance alone, and refused if positions are stored for it, since a
 new balance beside old positions would show a wrong total.
@@ -159,7 +160,8 @@ A write says what it did with the logos, when there are some:
 
 ### Operations
 
-`transactions` is read on `CHECKING` and `SAVINGS` accounts, the posted operations of the cash a
+`transactions` is read on `CHECKING` and `SAVINGS` accounts and on the regulated savings books
+(`LIVRET_A`, `LDDS`, `LEP`, `LIVRET_JEUNE`, `PEL`, `CEL`), the posted operations of the cash a
 source holds, and, since revision 2, on the accounts that hold positions, whose trades it lists
 (at most 5,000 an account). Absent says the snapshot carries none; a snapshot never removes an
 operation.
