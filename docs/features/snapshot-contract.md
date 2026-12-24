@@ -77,6 +77,9 @@ own `currency`. A field the table does not list is refused.
 | holding `quantity`, `value` | required | `value` is the source's own valuation of the position |
 | holding `pnl` or `averageBuyIn` | optional | what the position cost, stated once: its gain (at most its `value`), or its average price per unit. Giving both is refused |
 | holding `unitPrice`, `quoteCurrency`, `priceDate` | optional | the price the source shows, its currency, its date (1900 to 2100) |
+| holding `wealthTier` | optional | where the line sits in the wealth pyramid: `SAFETY_NET`, `REAL_ESTATE`, `EQUITY`, `CRYPTO` or `ALTERNATIVE` (revision 4) |
+| holding `sector`, `sectors[]`, `country`, `countries[]` | optional | where the line belongs, see [Sector and country](#sector-and-country-revision-4) (revision 4) |
+| holding `logo`, `logoDark` | optional | the position's mark, see [Logos](#logos-revision-4) (revision 4) |
 
 `holdings` absent and `holdings: []` are two things. The list is required on the types that hold
 positions (`BROKERAGE`, `COMPTE_TITRES`, `PEA`, `ASSURANCE_VIE`, `PER`, `CRYPTO`) and allowed on
@@ -84,6 +87,75 @@ positions (`BROKERAGE`, `COMPTE_TITRES`, `PEA`, `ASSURANCE_VIE`, `PER`, `CRYPTO`
 nothing any more and empties it. Absent says the snapshot carries no positions for the account:
 it is then written with its balance alone, and refused if positions are stored for it, since a
 new balance beside old positions would show a wrong total.
+
+### Sector and country (revision 4)
+
+A source that knows where a position belongs says it, in the codes the analysis already reads.
+Each axis is stated once: as one key, or as a breakdown for a fund.
+
+| Field | Notes |
+|---|---|
+| `sector` | `technology`, `communication_services`, `consumer_cyclical`, `consumer_defensive`, `healthcare`, `industrials`, `utilities`, `basic_materials`, `energy`, `financial_services`, `real_estate`, or `private_equity` for what sits outside the listed world |
+| `country` | an ISO 3166-1 code in two capitals (`FR`), or `XU` for what sits outside the listed world |
+| `sectors[]` | at most 20 of `{ "key": …, "weight": … }`: a key of `sector`, or `other`; each once |
+| `countries[]` | at most 60 of `{ "key": …, "weight": … }`: a key of `country`, or `other`; each once |
+
+A `weight` is a share in percent, above 0, at most 100, with at most 3 decimals. The weights of
+a list add up to 101 at most (rounding). What they leave below 100 is read as the analysis reads
+any fund: the named shares as they are, the rest as "other" above half, unplaced below.
+
+```json
+{ "id": "fund-12", "name": "Harbor Growth Fund II", "quantity": "10", "value": "5000.00",
+  "wealthTier": "EQUITY",
+  "sectors": [ { "key": "technology", "weight": "60" }, { "key": "healthcare", "weight": "40" } ],
+  "country": "FR" }
+```
+
+Who wins, for each line:
+
+1. the member's own classification, typed in the analysis: always, field by field;
+2. on a position no market quotes (no `isin`, no `ticker`): what the source says. An axis left
+   out is left as it is stored;
+3. on a listed position: Picsou's own sources. What a source says of its sector and country is
+   accepted and not written, and the answer counts it (`skippedListed`): that profile is one row
+   for the instrument, read by every member who holds it, and a source writes nothing another
+   member would see.
+
+`wealthTier` is the line's own and is written for every position, listed or not; the member's
+tier still wins. The sector and country breakdown counts the lines of the equity tier, on the
+account types of that tier.
+
+A write says what it did with the lines that came with a sector or a country, when there are
+some: `classified: { "stored": 2, "skippedListed": 1 }`.
+
+### Logos (revision 4)
+
+A position may come with its mark, `logo`, and the same mark drawn for a dark background,
+`logoDark` (only with `logo`). A logo is the bytes of a PNG in base64, never a URL: no browser
+ever loads an image from a host a source chose.
+
+The bytes are untrusted and end up served from Picsou's own origin, so they are read in this
+order (`connectors::snapshot::logo::read`), and the first rule broken refuses the snapshot with
+the field named:
+
+1. the text decodes, as base64, to 48 KB at most;
+2. the bytes start with the PNG signature. No other format is read: an SVG, which is a
+   document that can carry script, never gets further;
+3. the header says 32 to 256 pixels a side. It is read before any pixel is decoded, so a small
+   file that announces a huge image is refused on its header alone;
+4. the image decodes, with what the decoder may allocate capped at 4 MB;
+5. it is written again as a plain RGBA PNG, which is what is stored. Nothing of the file the
+   source sent is kept: no text chunk, no colour profile, no second frame.
+
+The stored PNG goes where the marks of shares and funds already are (`instrument_logo`, see
+[holding-logos.md](./holding-logos.md)) and is served by the same route, as `image/png`. As for
+a sector and a country, it is written for a position no market quotes, under the code that is
+its account's own, and accepted without being written on a listed one, whose mark is Picsou's
+own for every member. A logo sent again as it was is known as unchanged, so its address, and
+the browser's copy, stay. Left out, the stored logo stays.
+
+A write says what it did with the logos, when there are some:
+`logos: { "stored": 1, "unchanged": 0, "skippedListed": 0 }`.
 
 ### Operations
 
@@ -243,6 +315,10 @@ one that sends a newer field to an older Picsou gets the 422 that names it.
   a snapshot may write.
 - `backend-rs/src/connectors/snapshot/operations.rs`: the write of an account's operations.
 - `backend-rs/src/connectors/snapshot/history.rs`: the write of an account's past days.
+- `backend-rs/src/connectors/snapshot/classification.rs`: the sector and country of the lines
+  no market quotes, into `security_profile` and its slices.
+- `backend-rs/src/connectors/snapshot/logo.rs`: reading a logo a source sends (`read`), and the
+  write of the logos of the lines no market quotes, into `instrument_logo`.
 - `backend-rs/src/ledger/providers.rs`: `UNLISTED_LINE_PREFIX` in `is_fund_code`, and
   `is_built_in_name`.
 

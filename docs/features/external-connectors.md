@@ -54,6 +54,7 @@ its own components.
 | `category` | required | `banks`, `investing` or `cryptoAndWealth` |
 | `keywords` | optional | at most 10 |
 | `color` | optional | `#rrggbb`, the colour of a new account |
+| `logo`, `logoDark` | optional | the connector's mark and the same mark drawn for a dark background: a PNG in base64, 32 to 256 pixels a side, 48 KB at most, never a URL (see [The connector's logo](#the-connectors-logo)); `logoDark` only with `logo` |
 | `accountTypes` | required | the types its snapshots may hold, among those of the snapshot contract |
 | `login.type` | required | `form`, the only way to sign in this version drives |
 | `login.notice` | optional | a text above the form, 500 characters |
@@ -63,6 +64,24 @@ its own components.
 | `timeouts` | optional | `initiateSeconds` (at most 180), `completeSeconds` (300), `syncSeconds` (600) |
 
 There is no logo: an account of an external connector shows its colour.
+
+### The connector's logo
+
+A manifest may carry the connector's mark, `logo`, and the same mark drawn for a dark
+background, `logoDark`: the bytes of a PNG in base64, never a URL, so no browser loads an image
+from a host a connector chose. They are read with the manifest, by the rules of every logo a
+source sends (`connectors::snapshot::logo`): a PNG by its signature and nothing else, so never
+an SVG; 48 KB at most; 32 to 256 pixels a side, read from the header before anything is
+decoded; decoded with its allocations capped; then written again as a plain PNG. A logo that
+breaks one of them makes the manifest `MANIFEST_INVALID`, the field named, like any other field.
+
+The PNG written again is kept in memory beside the manifest, as long as the manifest is, and
+`GET /api/external-connectors/{id}/logo` serves it to a signed-in member (`?variant=dark` for
+the dark one, which falls back to the light one). The answer is always `image/png` with
+`X-Content-Type-Options: nosniff`, carries an `ETag` of its bytes and `Cache-Control: private,
+no-cache`: a browser asks again and is answered 304 until the connector changes its mark. A
+connector that is not ready, or sent no logo, answers 404. The list of connectors says
+`"logo": {"dark": true}` when there is one to load, never the bytes.
 
 ### What the administrator sees
 
@@ -361,8 +380,11 @@ The app holds no code, type or locale key for one connector: it draws what the l
   listed only while the member has a connection to it, in a last group of its own (it gives no
   category), under the name its connection kept, else its id. With no connector declared, or a
   list that cannot be read, nothing changes on the page.
-- **No logo.** A row shows a disc of the manifest's `color`, checked again as `#rrggbb` before it
-  reaches a `style`; without one, the neutral disc of the other rows with a plug.
+- **The logo.** A row shows the logo the manifest sent, loaded from Picsou
+  (`GET /api/external-connectors/{id}/logo`), with its dark variant under the dark palette.
+  Without one, while it loads or when it fails, the row shows a disc of the manifest's `color`,
+  checked again as `#rrggbb` before it reaches a `style`; without a colour, the neutral disc of
+  the other rows with a plug.
 - **The panel** (`ExternalConnectorPanel`) is built from the bricks of the built-in panels
   (`ConnectorControls`, `ConnectorErrorCard`, `ConfirmDialog`). One control per field, by its
   `type`; a `select` is the app's own list, never the browser's. A text of the manifest is put on
@@ -467,7 +489,7 @@ The app holds no code, type or locale key for one connector: it draws what the l
 ## Gotchas / Pitfalls
 
 - Redirects are never followed: a connector behind one is `UNREACHABLE`.
-- A manifest over 64 KB is `MANIFEST_INVALID`.
+- A manifest over 160 KB is `MANIFEST_INVALID`: its fields, and two logos.
 - Nothing of a manifest is shown before it is accepted, its name included.
 - `GET …/status` never calls the connector: a change of name is seen at the next read of the
   manifest (the list, a sign-in), a change of URL at once.

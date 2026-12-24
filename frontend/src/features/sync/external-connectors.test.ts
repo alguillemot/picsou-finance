@@ -4,7 +4,8 @@ import en from '@/i18n/locales/en.json'
 import es from '@/i18n/locales/es.json'
 import fr from '@/i18n/locales/fr.json'
 import {
-  codeBounds, completeWindowMs, connectorCategory, connectorColor, connectorName, connectorSearchWords,
+  codeBounds, completeWindowMs, connectorCategory, connectorColor, connectorLogoUrl, connectorName,
+  connectorSearchWords,
   externalConnectorPath, externalErrorCode, externalErrorKey, isAdministratorFault, isListed, lastSuccessAt,
   localized, loginPayload, needsReconnect, refusalSentence, refusedFields, retryAfterMinutes, secondFactorOf,
   syncsOnDemandOnly,
@@ -90,6 +91,18 @@ describe('what the list shows of a connector', () => {
     expect(isListed(gone)).toBe(false)
     expect(isListed({ ...gone, session: { connected: true, isActive: true, syncStatus: 'SUCCESS' } })).toBe(true)
     expect(isListed({ ...gone, session: { connected: true, isActive: false, syncStatus: 'IDLE' } })).toBe(true)
+  })
+
+  it('loads a logo from Picsou alone, and only when the manifest sent one', () => {
+    expect(connectorLogoUrl(READY, false)).toBeUndefined()
+    const light = { ...READY, logo: {} }
+    expect(connectorLogoUrl(light, false)).toBe(`/api/external-connectors/${READY.id}/logo`)
+    // Without a dark variant, the dark palette shows the only logo there is.
+    expect(connectorLogoUrl(light, true)).toBe(`/api/external-connectors/${READY.id}/logo`)
+    const both = { ...READY, logo: { dark: true } }
+    expect(connectorLogoUrl(both, true)).toBe(`/api/external-connectors/${READY.id}/logo?variant=dark`)
+    expect(connectorLogoUrl(both, false)).toBe(`/api/external-connectors/${READY.id}/logo`)
+    expect(connectorLogoUrl({ ...light, id: 'a b' }, false)).toBe('/api/external-connectors/a%20b/logo')
   })
 
   it('gives a page whose address cannot be a built-in connector\'s', () => {

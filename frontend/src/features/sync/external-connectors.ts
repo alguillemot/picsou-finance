@@ -62,6 +62,8 @@ export interface ExternalConnector {
   category?: ExternalCategory
   keywords?: string[]
   color?: string
+  /** Set when the manifest sent a logo: Picsou serves it itself, with a dark variant or not. */
+  logo?: { dark?: boolean }
   login?: {
     notice?: LocalizedText
     fields: ExternalLoginField[]
@@ -101,6 +103,16 @@ export function connectorCategory(connector: ExternalConnector): ExternalCategor
 }
 
 /** The colour goes into a `style`: only the form the manifest contract allows gets there. */
+/**
+ * Where a connector's logo is loaded from, when its manifest sent one: Picsou's own origin, which
+ * stores the image it checked and wrote again. Never a URL of the connector's.
+ */
+export function connectorLogoUrl(connector: ExternalConnector, dark: boolean): string | undefined {
+  if (!connector.logo) return undefined
+  const url = `/api/external-connectors/${encodeURIComponent(connector.id)}/logo`
+  return dark && connector.logo.dark === true ? `${url}?variant=dark` : url
+}
+
 export function connectorColor(connector: ExternalConnector): string | undefined {
   return typeof connector.color === 'string' && /^#[0-9a-f]{6}$/i.test(connector.color) ? connector.color : undefined
 }

@@ -7,7 +7,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use crate::connectors::snapshot::validate::ACCOUNT_TYPES;
-use crate::connectors::snapshot::{CONTRACT_VERSION, ExternalSource, Refusal};
+use crate::connectors::snapshot::{CONTRACT_VERSION, ExternalSource, Refusal, logo};
 use crate::error::FieldErrors;
 use crate::ledger::model::AccountType;
 
@@ -54,6 +54,10 @@ crate::strict_body! {
         pub keywords: Option<Vec<String>>,
         /// The colour of a new account, which its member may change.
         pub color: Option<String>,
+        /// The connector's mark and the same mark drawn for a dark background: the bytes of a
+        /// PNG in base64, never a URL (`snapshot::logo`).
+        pub logo: Option<String>,
+        pub logo_dark: Option<String>,
         /// The types its snapshots may hold.
         pub account_types: Vec<String>,
         pub login: Login,
@@ -187,6 +191,25 @@ impl Manifest {
     }
 }
 
+/// A connector's logo as Picsou serves it: the PNGs it wrote again, never the bytes it was sent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Logo {
+    pub light: Vec<u8>,
+    pub dark: Option<Vec<u8>>,
+}
+
+impl Manifest {
+    /// The logo of a manifest that passed [`validate`], None when it sent none.
+    pub fn stored_logo(&self) -> Option<Logo> {
+        let light = logo::read(self.logo.as_deref()?).ok()?;
+        let dark = self
+            .logo_dark
+            .as_deref()
+            .and_then(|dark| logo::read(dark).ok());
+        Some(Logo { light, dark })
+    }
+}
+
 #[derive(Default)]
 struct Found(FieldErrors);
 
@@ -263,6 +286,14 @@ pub fn validate(id: &str, manifest: &Manifest) -> Result<(), FieldErrors> {
         .is_some_and(|c| !COLOR.is_match(c))
     {
         found.add("color", "must be a colour such as #0f766e");
+    }
+    for (field, sent) in [("logo", &manifest.logo), ("logoDark", &manifest.logo_dark)] {
+        if let Some(Err(refusal)) = sent.as_deref().map(logo::read) {
+            found.add(field, refusal);
+        }
+    }
+    if manifest.logo_dark.is_some() && manifest.logo.is_none() {
+        found.add("logoDark", "is only read with logo");
     }
     if manifest.account_types.is_empty() {
         found.add("accountTypes", "must name at least one account type");

@@ -9,6 +9,7 @@
 
 pub mod classification;
 pub mod history;
+pub mod logo;
 pub mod model;
 pub mod operations;
 pub mod source;
@@ -17,6 +18,7 @@ pub mod write;
 
 pub use classification::LinesClassified;
 pub use history::PointsWritten;
+pub use logo::LogosWritten;
 pub use model::{
     Amount, OperationType, Snapshot, SnapshotAccount, SnapshotHolding, SnapshotPoint,
     SnapshotTransaction, SnapshotWeight,

@@ -9,11 +9,11 @@ use http::StatusCode;
 use regex::Regex;
 use rust_decimal::Decimal;
 
-use super::CONTRACT_VERSION;
 use super::model::{
     Amount, OperationType, Snapshot, SnapshotAccount, SnapshotHolding, SnapshotPoint,
     SnapshotTransaction, SnapshotWeight,
 };
+use super::{CONTRACT_VERSION, logo};
 use crate::error::{AppError, FieldErrors};
 use crate::ledger::model::{AccountType, WealthTier, normalize_isin};
 use crate::ledger::sidecar::SidecarErrorCode;
@@ -445,6 +445,14 @@ fn check_holdings(
             );
         }
         check_classification(found, &path, holding);
+        for (field, sent) in [("logo", &holding.logo), ("logoDark", &holding.logo_dark)] {
+            if let Some(Err(refusal)) = sent.as_deref().map(logo::read) {
+                found.add(format!("{path}.{field}"), refusal);
+            }
+        }
+        if holding.logo_dark.is_some() && holding.logo.is_none() {
+            found.add(format!("{path}.logoDark"), "is only read with logo");
+        }
         if !ids.insert(holding.id.as_str()) {
             found.add(format!("{path}.id"), "must be unique in the account");
         }

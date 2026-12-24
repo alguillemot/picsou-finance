@@ -15,9 +15,17 @@ pub struct Shown<'a> {
     category: &'a str,
     keywords: Option<&'a [String]>,
     color: Option<&'a str>,
+    /// That there is a logo to load from Picsou, and whether it has a dark variant: never its
+    /// bytes, which the list would carry for every connector on every read.
+    logo: Option<ShownLogo>,
     login: Form<'a>,
     capabilities: Capabilities,
     complete_seconds: u32,
+}
+
+#[derive(Debug, Serialize)]
+struct ShownLogo {
+    dark: bool,
 }
 
 #[serde_with::skip_serializing_none]
@@ -132,6 +140,9 @@ impl Manifest {
             category: &self.category,
             keywords: self.keywords.as_deref(),
             color: self.color.as_deref(),
+            logo: self.logo.as_ref().map(|_| ShownLogo {
+                dark: self.logo_dark.is_some(),
+            }),
             login: Form {
                 notice: self.login.notice.as_ref().map(text),
                 fields: self.login.fields.iter().map(field).collect(),

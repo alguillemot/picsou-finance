@@ -10,12 +10,13 @@ use std::future::Future;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use axum::extract::{Path, State};
-use axum::response::Response;
+use axum::extract::{Path, Query, State};
+use axum::response::{IntoResponse, Response};
 use chrono::{DateTime, Utc};
-use http::{HeaderMap, StatusCode};
+use http::{HeaderMap, HeaderValue, StatusCode, header};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
 
 use super::manifest::Manifest;
 use super::registry::{Declared, ManifestState};
@@ -70,6 +71,7 @@ pub fn register(routes: &mut Routes) {
         .post("/api/external-connectors/{id}/auth", sign_in)
         .post("/api/external-connectors/{id}/auth/complete", complete)
         .get("/api/external-connectors/{id}/status", status)
+        .get("/api/external-connectors/{id}/logo", logo)
         .delete("/api/external-connectors/{id}/session", remove);
 }
 
@@ -273,6 +275,62 @@ async fn list(State(state): State<AppState>, auth: Auth) -> AppResult<axum::Json
         listed.push(entry);
     }
     Ok(axum::Json(listed))
+}
+
+#[derive(Debug, Deserialize)]
+struct LogoQuery {
+    variant: Option<String>,
+}
+
+/// GET …/logo: the connector's logo, as Picsou wrote it again when it read the manifest
+/// (`snapshot::logo`), for any signed-in member. Always a PNG, whatever the connector sent it
+/// as. The address never changes, so a browser asks each time and the tag of the bytes
+/// answers 304 until the connector changes its mark.
+async fn logo(
+    State(state): State<AppState>,
+    _auth: Auth,
+    Path(id): Path<String>,
+    Query(query): Query<LogoQuery>,
+    request_headers: HeaderMap,
+) -> AppResult<Response> {
+    let registry = &state.connectors.external;
+    let Some(connector) = registry.find(&id) else {
+        return Ok(StatusCode::NOT_FOUND.into_response());
+    };
+    let now = state.clock.now();
+    // Read again when the last read is no longer kept: the logo lives as long as its manifest.
+    registry.manifest(connector, now).await;
+    let Some(stored) = registry.logo(connector.id, now) else {
+        return Ok(StatusCode::NOT_FOUND.into_response());
+    };
+    let bytes = match (&stored.dark, query.variant.as_deref()) {
+        (Some(dark), Some("dark")) => dark,
+        _ => &stored.light,
+    };
+    let etag = format!("\"{}\"", &hex::encode(Sha256::digest(bytes))[..32]);
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, no-cache"),
+    );
+    headers.insert(
+        header::ETAG,
+        HeaderValue::from_str(&etag).expect("ascii header"),
+    );
+    let known = request_headers
+        .get_all(header::IF_NONE_MATCH)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .any(|candidate| candidate.trim().trim_start_matches("W/") == etag);
+    if known {
+        return Ok((StatusCode::NOT_MODIFIED, headers).into_response());
+    }
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static(crate::connectors::snapshot::logo::CONTENT_TYPE),
+    );
+    Ok((StatusCode::OK, headers, bytes.clone()).into_response())
 }
 
 /// GET …/status: what is stored, for any declared connector. It never calls the connector: the

@@ -12,7 +12,7 @@ use http::StatusCode;
 use serde::Serialize;
 
 use super::connection::{Attempts, SESSION_MAX};
-use super::manifest::{self, Manifest};
+use super::manifest::{self, Logo, Manifest};
 use crate::AppState;
 use crate::config::{Config, external_connector_key_var};
 use crate::connectors::sidecar::client::{API_KEY_HEADER, AUTH_CHALLENGE};
@@ -26,8 +26,8 @@ use crate::ledger::sidecar::SidecarErrorCode;
 pub const VERSION_HEADER: &str = "X-Picsou-Contract-Version";
 pub const REVISION_HEADER: &str = "X-Picsou-Contract-Revision";
 const MANIFEST_TIMEOUT: Duration = Duration::from_secs(5);
-/// A manifest is a few fields: anything larger is not one.
-const MAX_MANIFEST_BYTES: usize = 64 * 1024;
+/// A manifest is a few fields and at most two logos: anything larger is not one.
+const MAX_MANIFEST_BYTES: usize = 160 * 1024;
 /// A manifest read is kept this long; a failure is asked again sooner.
 const KEPT: chrono::Duration = chrono::Duration::minutes(10);
 const KEPT_AFTER_FAILURE: chrono::Duration = chrono::Duration::seconds(30);
@@ -79,6 +79,8 @@ pub enum ManifestState {
 struct Kept {
     until: DateTime<Utc>,
     state: ManifestState,
+    /// The logo of a ready manifest, written again once when the manifest is read.
+    logo: Option<Arc<Logo>>,
 }
 
 pub struct Registry {
@@ -188,9 +190,9 @@ impl Registry {
             return kept;
         }
         let state = self.read_manifest(connector).await;
-        let kept = match state {
-            ManifestState::Ready(_) => KEPT,
-            _ => KEPT_AFTER_FAILURE,
+        let (kept, logo) = match &state {
+            ManifestState::Ready(manifest) => (KEPT, manifest.stored_logo().map(Arc::new)),
+            _ => (KEPT_AFTER_FAILURE, None),
         };
         self.manifests
             .lock()
@@ -200,9 +202,19 @@ impl Registry {
                 Kept {
                     until: now + kept,
                     state: state.clone(),
+                    logo,
                 },
             );
         state
+    }
+
+    /// The logo of the manifest last read, while that read is still kept.
+    pub(super) fn logo(&self, id: &str, now: DateTime<Utc>) -> Option<Arc<Logo>> {
+        let manifests = self.manifests.lock().unwrap_or_else(|e| e.into_inner());
+        manifests
+            .get(id)
+            .filter(|kept| now < kept.until)
+            .and_then(|kept| kept.logo.clone())
     }
 
     /// What the connector last said, while that read is still kept: it is not asked.
