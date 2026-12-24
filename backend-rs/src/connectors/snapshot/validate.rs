@@ -10,9 +10,11 @@ use regex::Regex;
 use rust_decimal::Decimal;
 
 use super::CONTRACT_VERSION;
-use super::model::{Amount, Snapshot, SnapshotAccount, SnapshotHolding, SnapshotTransaction};
+use super::model::{
+    Amount, OperationType, Snapshot, SnapshotAccount, SnapshotHolding, SnapshotTransaction,
+};
 use crate::error::{AppError, FieldErrors};
-use crate::ledger::model::AccountType;
+use crate::ledger::model::{AccountType, normalize_isin};
 use crate::ledger::sidecar::SidecarErrorCode;
 
 pub const MAX_ACCOUNTS: usize = 50;
@@ -37,7 +39,8 @@ static OPERATION_ID: LazyLock<Regex> =
     LazyLock::new(|| Regex::new("^[!-~]{1,96}$").expect("regex"));
 /// `transaction.description` and `transaction.counterparty`.
 const OPERATION_TEXT_MAX: usize = 255;
-/// The account types whose operations version 1 reads.
+/// The account types whose cash operations version 1 reads; one that holds positions gives its
+/// trades.
 const CASH_TYPES: [AccountType; 2] = [AccountType::Checking, AccountType::Savings];
 
 /// The account types version 1 writes.
@@ -292,15 +295,16 @@ fn check_account(found: &mut Found, path: &str, account: &SnapshotAccount) -> Op
         );
     }
     if let Some(operations) = &account.transactions {
-        // Operations are read where they are the account: its cash. An investment account's
-        // trades need more than this version reads.
-        if kind.is_some_and(|kind| !CASH_TYPES.contains(&kind)) {
+        // Operations are read where they are the account: the cash of a cash account, the
+        // trades of an account that holds positions.
+        let trades = kind.map(holds_positions);
+        if kind.is_some_and(|kind| !CASH_TYPES.contains(&kind) && !holds_positions(kind)) {
             found.add(
                 format!("{path}.transactions"),
-                "is only read on a CHECKING or SAVINGS account",
+                "is only read on a CHECKING or SAVINGS account, or on one that holds positions",
             );
         }
-        check_operations(found, path, operations);
+        check_operations(found, path, account, operations, trades);
     }
     match (&account.holdings, kind) {
         // An empty list is read on every type: it empties an account that held positions.
@@ -425,7 +429,15 @@ fn check_holdings(
     }
 }
 
-fn check_operations(found: &mut Found, account: &str, operations: &[SnapshotTransaction]) {
+/// `trades` says what the account's type reads: trades alone when it holds positions, every
+/// other type of operation when it is cash, and nothing to tell when the type is unknown.
+fn check_operations(
+    found: &mut Found,
+    account: &str,
+    owner: &SnapshotAccount,
+    operations: &[SnapshotTransaction],
+    trades: Option<bool>,
+) {
     if operations.len() > MAX_OPERATIONS {
         found.add(
             format!("{account}.transactions"),
@@ -435,6 +447,35 @@ fn check_operations(found: &mut Found, account: &str, operations: &[SnapshotTran
     let mut ids = HashSet::new();
     for (index, operation) in operations.iter().enumerate() {
         let path = format!("{account}.transactions[{index}]");
+        let trade = operation.operation_type.is_trade();
+        match trades {
+            Some(true) if !trade => found.add(
+                format!("{path}.type"),
+                "must be BUY or SELL on an account that holds positions",
+            ),
+            Some(false) if trade => found.add(
+                format!("{path}.type"),
+                "is only read on an account that holds positions",
+            ),
+            _ => {}
+        }
+        if trade {
+            check_trade(found, &path, owner, operation);
+        } else {
+            for (field, given) in [
+                ("holdingId", operation.holding_id.is_some()),
+                ("isin", operation.isin.is_some()),
+                ("ticker", operation.ticker.is_some()),
+                ("name", operation.name.is_some()),
+                ("quantity", operation.quantity.is_some()),
+                ("unitPrice", operation.unit_price.is_some()),
+                ("fees", operation.fees.is_some()),
+            ] {
+                if given {
+                    found.add(format!("{path}.{field}"), "is only read on a BUY or SELL");
+                }
+            }
+        }
         if !OPERATION_ID.is_match(&operation.external_id) {
             found.add(
                 format!("{path}.externalId"),
@@ -473,6 +514,91 @@ fn check_operations(found: &mut Found, account: &str, operations: &[SnapshotTran
         if operation.amount.0.is_zero() {
             found.add(format!("{path}.amount"), "must not be zero");
         }
+    }
+}
+
+/// What a trade must say on top of an operation: its position, how many units and at what price.
+fn check_trade(
+    found: &mut Found,
+    path: &str,
+    owner: &SnapshotAccount,
+    operation: &SnapshotTransaction,
+) {
+    let held = match &operation.holding_id {
+        Some(id) => {
+            found.id(format!("{path}.holdingId"), id);
+            owner.holdings.iter().flatten().find(|held| held.id == *id)
+        }
+        None => {
+            found.add(format!("{path}.holdingId"), "is required on a BUY or SELL");
+            None
+        }
+    };
+    let isin = normalize_isin(operation.isin.as_deref());
+    if operation.isin.is_some() && isin.is_none() {
+        found.add(format!("{path}.isin"), "must be a 12-character ISIN");
+    }
+    let ticker = operation.ticker.as_deref().map(str::trim);
+    if ticker.is_some_and(|ticker| !TICKER.is_match(ticker)) {
+        found.add(
+            format!("{path}.ticker"),
+            "must be 1 to 30 letters, digits, dots, dashes, = or ^",
+        );
+    }
+    match held {
+        // The position says what the instrument is: a trade that names another one would be
+        // filed under a line the account does not hold.
+        Some(held) => {
+            if isin.is_some() && isin != held.stored_isin() {
+                found.add(
+                    format!("{path}.isin"),
+                    "must be the one of the position holdingId names",
+                );
+            }
+            if ticker.is_some() && ticker != held.ticker.as_deref().map(str::trim) {
+                found.add(
+                    format!("{path}.ticker"),
+                    "must be the one of the position holdingId names",
+                );
+            }
+        }
+        None if owner.account_type == AccountType::Crypto.as_str() && ticker.is_none() => {
+            found.add(format!("{path}.ticker"), "is required on a CRYPTO account");
+        }
+        None => {}
+    }
+    if let Some(name) = &operation.name {
+        found.name(format!("{path}.name"), name, HOLDING_NAME_MAX);
+    }
+    for (field, value) in [
+        ("quantity", operation.quantity),
+        ("unitPrice", operation.unit_price),
+    ] {
+        match value {
+            None => found.add(format!("{path}.{field}"), "is required on a BUY or SELL"),
+            Some(_) => found.amount(format!("{path}.{field}"), value, false),
+        }
+    }
+    if operation
+        .quantity
+        .is_some_and(|quantity| quantity.0.is_zero())
+    {
+        found.add(format!("{path}.quantity"), "must not be zero");
+    }
+    found.amount(format!("{path}.fees"), operation.fees, false);
+    // The amount is the cash that moved, whatever taxes and rounding made of it: only its
+    // direction is checked against the type.
+    let paid = operation.amount.0.is_sign_negative();
+    match operation.operation_type {
+        OperationType::Buy if !paid => found.add(
+            format!("{path}.amount"),
+            "must be negative on a BUY: the cash leaves the account",
+        ),
+        OperationType::Sell if paid => found.add(
+            format!("{path}.amount"),
+            "must be positive on a SELL: the cash comes to the account",
+        ),
+        _ => {}
     }
 }
 

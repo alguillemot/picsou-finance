@@ -136,7 +136,7 @@ async fn a_snapshot_creates_synced_accounts_with_their_positions_and_the_days_po
     let (status, body) = push(&f.app, &f.key, &club()).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["contractVersion"], 1);
-    assert_eq!(body["revision"], 1);
+    assert_eq!(body["revision"], picsou::connectors::snapshot::REVISION);
     let statuses: Vec<_> = body["accounts"]
         .as_array()
         .unwrap()

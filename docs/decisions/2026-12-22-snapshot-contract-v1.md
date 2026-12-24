@@ -71,8 +71,15 @@ here; the rest is listed and left out.
     and never ignored in silence. What the member set by hand stays, and an operation a peer
     loan is built on keeps its figures (counted apart). Nothing is removed.
 12. **Sections named but not written yet are refused.** `loans` answers a 422 until the pull
-    request that writes it: its shape is decided there, not here. `BUY` and `SELL` are reserved
-    types, refused until a trade can carry its quantity, price, fees and instrument together.
+    request that writes it: its shape is decided there, not here.
+13. **What a source knows is optional, and absent never erases.** Every field added after
+    revision 1 is optional. Left out, it blocks nothing and changes nothing Picsou holds; given,
+    it is the source's word, except where the member typed something themselves, which wins.
+    The answer counts what was written and what was left, so nothing is dropped in silence.
+14. **A trade is an operation of the account that holds the position** (revision 2). `BUY` and
+    `SELL` carry the position's id, a quantity and a unit price, fees when the source knows
+    them. They are filed under the line the position is stored as, and change no position: the
+    lines stay the snapshot's `holdings`, so a partial list of trades cannot make them wrong.
 
 ## Alternatives considered
 
@@ -133,10 +140,10 @@ Each is an optional field, an accepted value or a new envelope:
 - **Other ways to connect** (a remote browser, a stored token, OAuth): the manifest and the
   session storage, never the snapshot.
 - **Other currencies**: more values of `currency`, and a rate on an operation.
-- **Operations**: trades on a securities account (`BUY`, `SELL`, with quantity, unit price, fees
-  and instrument), a "complete since" date that allows removing what the source no longer lists,
-  a pending state, the way an operation was paid (card, direct debit, cheque), and past balance
-  points drawn from the operations.
+- **Operations**: the cash operations of an account that holds positions (a dividend, a fee,
+  a tax on a securities account), a "complete since" date that allows removing what the source
+  no longer lists, a pending state, the way an operation was paid (card, direct debit, cheque),
+  and past balance points drawn from the operations.
 - **Loans**: the section of #1264, with the id of the position a loan is shown as, a closed
   state for an instalment and a provider that is not a Rust enum.
 - **A cost stated for the whole account** (`invested`), once the valuation can keep it.

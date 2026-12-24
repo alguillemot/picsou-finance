@@ -25,4 +25,4 @@ pub use write::{Outcome, Written, price_needs, write};
 pub const CONTRACT_VERSION: u32 = 1;
 /// Raised by each field or value added within the version: a sender that has seen it in an
 /// answer knows which fields this Picsou reads, since an unknown one is refused.
-pub const REVISION: u32 = 1;
+pub const REVISION: u32 = 2;

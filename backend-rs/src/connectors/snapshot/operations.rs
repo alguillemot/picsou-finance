@@ -1,13 +1,19 @@
-//! The operations of a cash account, written from a checked snapshot. An operation is known by
-//! its id: a new one is booked, one sent again with other figures is corrected in place, and
-//! nothing is ever removed. What the member set by hand stays.
+//! The operations of an account, written from a checked snapshot: the movements of a cash
+//! account, the trades of one that holds positions. An operation is known by its id: a new one
+//! is booked, one sent again with other figures is corrected in place, and nothing is ever
+//! removed. What the member set by hand stays.
+//!
+//! A trade is filed under the line its position is stored as, and changes no position: the
+//! lines of a synced account are the snapshot's `holdings`, never a sum of its trades.
 
 use std::collections::HashMap;
 
 use chrono::Days;
 use serde::Serialize;
 
-use super::model::{OperationType, SnapshotTransaction};
+use rust_decimal::Decimal;
+
+use super::model::{self, OperationType, SnapshotHolding, SnapshotTransaction};
 use super::source::Target;
 use crate::connectors::sidecar::JobResult;
 use crate::db::DbHandle;
@@ -23,7 +29,8 @@ use crate::ledger::{accounts, liabilities, transactions};
 #[serde(rename_all = "camelCase")]
 pub struct OperationsWritten {
     pub created: usize,
-    /// Sent again with another date, amount, label, counterparty or type: corrected in place.
+    /// Sent again with another date, amount, label, counterparty or type, or as a trade with
+    /// another line, quantity, price or fees: corrected in place.
     pub updated: usize,
     pub unchanged: usize,
     /// Changed by the source, but a peer loan is built on the stored one: left as it is.
@@ -62,6 +69,9 @@ fn meaning(kind: OperationType) -> Meaning {
         ),
         OperationType::Fee => (Some(TransactionType::Fee), false, None),
         OperationType::Other => (None, false, None),
+        // A trade is no spending: its cash became a position, or came back from one.
+        OperationType::Buy => (Some(TransactionType::Buy), true, None),
+        OperationType::Sell => (Some(TransactionType::Sell), true, None),
     };
     Meaning {
         tx_type,
@@ -84,10 +94,60 @@ fn stored_key(target: Target<'_>, id: &str) -> String {
     format!("{}:{id}", target.id_prefix.trim_end_matches('_'))
 }
 
+/// What a trade says of its position, as the row keeps it. All absent on any other operation.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Trade {
+    ticker: Option<String>,
+    name: Option<String>,
+    quantity: Option<Decimal>,
+    price_per_unit: Option<Decimal>,
+    fees: Option<Decimal>,
+}
+
+/// The line a trade is filed under is the one its position is stored as: the position's own
+/// when the snapshot lists it, else what the trade says of the instrument (a position sold out
+/// is no longer listed), through the same rule (`model::stored_ticker`).
+fn trade_of(
+    account_key: &str,
+    operation: &SnapshotTransaction,
+    holdings: &[SnapshotHolding],
+) -> Trade {
+    let Some(id) = operation
+        .holding_id
+        .as_deref()
+        .filter(|_| operation.operation_type.is_trade())
+    else {
+        return Trade::default();
+    };
+    let held = holdings.iter().find(|held| held.id == id);
+    let ticker = match held {
+        Some(held) => held.stored_ticker(account_key),
+        None => model::stored_ticker(
+            account_key,
+            id,
+            operation.ticker.as_deref(),
+            operation.isin.as_deref(),
+        ),
+    };
+    let name = operation
+        .name
+        .as_deref()
+        .or(held.map(|held| held.name.as_str()))
+        .map(|name| name.trim().to_owned());
+    Trade {
+        ticker: Some(ticker),
+        name,
+        quantity: operation.quantity.map(|quantity| quantity.0),
+        price_per_unit: operation.unit_price.map(|price| price.0),
+        fees: operation.fees.map(|fees| fees.0),
+    }
+}
+
 fn new_row(
     target: Target<'_>,
     account: &Account,
     operation: &SnapshotTransaction,
+    trade: Trade,
     ctx: &CategorizationContext,
 ) -> NewTransaction {
     let meaning = meaning(operation.operation_type);
@@ -103,6 +163,15 @@ fn new_row(
     row.external_transaction_id = Some(stored_key(target, &operation.external_id));
     row.tx_type = meaning.tx_type;
     row.budget_neutral = meaning.budget_neutral;
+    if operation.operation_type.is_trade() {
+        // Neither a merchant nor a category: the member's rules read spending, not trades.
+        row.ticker = trade.ticker;
+        row.name = trade.name;
+        row.quantity = trade.quantity;
+        row.price_per_unit = trade.price_per_unit;
+        row.fees = trade.fees;
+        return row;
+    }
     categorize::auto_categorize(&mut row, ctx);
     if let Some(category) = settled_category(&meaning, ctx) {
         row.category_id = Some(category);
@@ -120,23 +189,34 @@ fn counterparty_of(operation: &SnapshotTransaction) -> Option<String> {
 }
 
 /// Whether the stored row already says what the operation says.
-fn says_the_same(stored: &Transaction, operation: &SnapshotTransaction) -> bool {
+fn says_the_same(stored: &Transaction, operation: &SnapshotTransaction, trade: &Trade) -> bool {
+    let stored_trade = Trade {
+        ticker: stored.ticker.clone(),
+        name: stored.name.clone(),
+        quantity: stored.quantity,
+        price_per_unit: stored.price_per_unit,
+        fees: stored.fees,
+    };
     stored.date == operation.date
         && stored.amount == operation.amount.0
         && stored.description == operation.description.trim()
         && stored.counterparty == counterparty_of(operation)
         && stored.kind.as_deref() == Some(operation.operation_type.as_str())
+        && stored_trade == *trade
 }
 
-/// Writes the operations of `account`, in the caller's transaction.
+/// Writes the operations of `account`, in the caller's transaction. `holdings` are the
+/// positions the snapshot lists for it, which say where a trade is filed.
 pub(super) async fn write(
     conn: &mut DbHandle<'_>,
     target: Target<'_>,
     account: &Account,
     operations: &[SnapshotTransaction],
+    holdings: &[SnapshotHolding],
     ctx: &CategorizationContext,
     now: chrono::DateTime<chrono::Utc>,
 ) -> JobResult<OperationsWritten> {
+    let account_key = account.external_account_id.as_deref().unwrap_or_default();
     let mut written = OperationsWritten::default();
     let mut stored: HashMap<String, Transaction> =
         transactions::find_synced_by_account(&mut *conn, account.id, None)
@@ -152,17 +232,18 @@ pub(super) async fn write(
     let linked = liabilities::linked_transaction_ids(&mut *conn, &corrected).await?;
     let mut fresh = Vec::new();
     for operation in operations {
+        let trade = trade_of(account_key, operation, holdings);
         let Some(row) = stored.remove(&operation.external_id) else {
-            fresh.push(new_row(target, account, operation, ctx));
+            fresh.push(new_row(target, account, operation, trade, ctx));
             written.created += 1;
             continue;
         };
-        if says_the_same(&row, operation) {
+        if says_the_same(&row, operation, &trade) {
             written.unchanged += 1;
         } else if linked.contains(&row.id) {
             written.skipped_linked += 1;
         } else {
-            correct(conn, target.member_id, row, operation, ctx).await?;
+            correct(conn, target.member_id, row, operation, trade, ctx).await?;
             written.updated += 1;
         }
     }
@@ -178,10 +259,28 @@ async fn correct(
     member_id: i64,
     mut row: Transaction,
     operation: &SnapshotTransaction,
+    trade: Trade,
     ctx: &CategorizationContext,
 ) -> JobResult<()> {
     let before = row.clone();
     let meaning = meaning(operation.operation_type);
+    if operation.operation_type.is_trade() {
+        // A trade has neither a merchant nor a category to keep or to work out again.
+        row.date = operation.date;
+        row.amount = operation.amount.0;
+        row.description = operation.description.trim().to_owned();
+        row.counterparty = counterparty_of(operation);
+        row.kind = Some(operation.operation_type.as_str().to_owned());
+        row.tx_type = meaning.tx_type;
+        row.budget_neutral = meaning.budget_neutral;
+        row.ticker = trade.ticker;
+        row.name = trade.name;
+        row.quantity = trade.quantity;
+        row.price_per_unit = trade.price_per_unit;
+        row.fees = trade.fees;
+        transactions::update(&mut *conn, &row).await?;
+        return Ok(());
+    }
     let merchant_by_hand = {
         let mut automatic = before.clone();
         automatic.merchant_label = None;

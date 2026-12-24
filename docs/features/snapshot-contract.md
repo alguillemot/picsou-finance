@@ -47,7 +47,11 @@ write and the route that receives a snapshot build on it.
 A sender wraps it in an envelope of its own, which says who it is; the snapshot is the same
 object in every envelope.
 
-### The fields (version 1, revision 1)
+### The fields (version 1)
+
+Every field added since revision 1 is optional, and says the revision it came with. A field
+left out never blocks a write and never erases what Picsou holds: absent says "this snapshot
+does not carry it".
 
 Amounts are decimal strings and nothing else (`"1234.56"`, `"-12"`: no `+`, space, exponent or
 separator; below 10^12, at most 8 decimals), dates are ISO, and an account's amounts are in its
@@ -81,9 +85,10 @@ new balance beside old positions would show a wrong total.
 
 ### Operations
 
-`transactions` is read on `CHECKING` and `SAVINGS` accounts: the posted operations of the cash a
-source holds (at most 5,000 an account). Absent says the snapshot carries none; a snapshot never
-removes an operation.
+`transactions` is read on `CHECKING` and `SAVINGS` accounts, the posted operations of the cash a
+source holds, and, since revision 2, on the accounts that hold positions, whose trades it lists
+(at most 5,000 an account). Absent says the snapshot carries none; a snapshot never removes an
+operation.
 
 | Field | | Notes |
 |---|---|---|
@@ -91,7 +96,7 @@ removes an operation.
 | `date` | required | 1900 to 2100 |
 | `description` | required | at most 255 characters |
 | `amount` | required | signed and not zero: money leaving the account is negative, whatever the type |
-| `type` | required | one of the seven below |
+| `type` | required | one of the seven below on a cash account; `BUY` or `SELL` on an account that holds positions |
 | `counterparty` | optional | at most 255 characters |
 
 | `type` | What it is | How it counts |
@@ -114,8 +119,40 @@ that mixes capital and interest is two operations, each with its own `externalId
   "amount": "52.50", "type": "INTEREST" }
 ```
 
-The source knows the split; a receiver does not guess it. `BUY` and `SELL` are reserved and
-refused: a trade will come with its quantity, price, fees and instrument together.
+The source knows the split; a receiver does not guess it.
+
+### Trades (revision 2)
+
+An account that holds positions lists what it bought and sold, as `BUY` and `SELL` operations.
+It reads no other type, and a cash account reads no trade.
+
+| Field | | Notes |
+|---|---|---|
+| `holdingId` | required | the id the position has, or had, in `holdings` |
+| `quantity` | required | the units traded, above zero: the type says which way |
+| `unitPrice` | required | per unit, in the account's currency, fees left out |
+| `fees` | optional | what the trade cost on top, already counted in `amount` |
+| `isin`, `ticker`, `name` | optional | what the instrument is, for a position `holdings` no longer lists |
+
+```json
+{ "externalId": "ord-7001", "date": "2026-11-05", "description": "Buy Northwind Energy",
+  "amount": "-5010.00", "type": "BUY", "holdingId": "deal-2188", "quantity": "50",
+  "unitPrice": "100", "fees": "10" }
+```
+
+`amount` stays the cash that moved: negative on a `BUY`, positive on a `SELL`. Only its sign is
+checked against the type, since taxes and rounding stand between it and quantity times price.
+
+A trade is filed under the line its position is stored as. When `holdings` lists `holdingId`,
+that position says what the instrument is, and an `isin` or a `ticker` on the trade must be the
+position's own. A position sold out is no longer listed: the trade then says it itself, and is
+stored by the same rule as a position (its `ticker`, else its `isin`, else the `UNLISTED-…` code
+of that id in that account).
+
+Trades change no position. The lines of an account are the `holdings` of its last snapshot,
+never a sum of its trades: a list of trades that starts halfway leaves the lines right. What
+reads the trades is the realised gain of the account, which is as complete as the list a source
+gives.
 
 An operation is known by its `externalId`. Sent again as it was, nothing changes. Sent again
 with another date, amount, description, counterparty or type, it is corrected in place: the
@@ -224,6 +261,10 @@ Through the hook (`backend-rs/tests/integration/mcp/snapshot_operations.rs`):
 - `an_operation_a_peer_loan_is_built_on_keeps_its_figures`.
 - `a_transfer_that_moves_frees_its_other_leg_and_pairs_again_when_it_matches`.
 - `operations_need_their_own_scope`, `an_operation_outside_the_contract_names_its_field`.
+- `a_trade_is_filed_under_its_position_and_changes_no_line`: the position's key and name, a
+  position sold out filed under its own code, the lines left as the snapshot gave them, a trade
+  sent again corrected in place.
+- `a_trade_outside_the_contract_names_its_field`.
 
 ## Links
 
