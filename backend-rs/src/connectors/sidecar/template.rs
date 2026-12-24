@@ -779,6 +779,7 @@ impl<S: SyncStrategy> SyncTemplate<S> {
 
     async fn execute(&self, state: &AppState, job: SyncJob) {
         let label = self.owner.label;
+        let started = state.clock.now();
         match self.mark_running(state, &job).await {
             Ok(true) => {}
             Ok(false) => return,
@@ -830,6 +831,7 @@ impl<S: SyncStrategy> SyncTemplate<S> {
                     &state.db,
                     &*state.ledger.dividends,
                     job.member_id,
+                    started,
                     state.clock.today(),
                     state.clock.now(),
                 )

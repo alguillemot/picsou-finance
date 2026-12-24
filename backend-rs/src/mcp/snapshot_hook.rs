@@ -86,6 +86,9 @@ pub async fn push(
         .prices
         .prefetch(&rates, state.clock.today())
         .await;
+    // Read before the first row is written: the pairing that follows looks back as far as the
+    // oldest operation this snapshot books.
+    let started = state.clock.now();
     let mut tx = state.db.begin().await?;
     let written = snapshot::write(
         &state,
@@ -114,6 +117,7 @@ pub async fn push(
             &state.db,
             &*state.ledger.dividends,
             auth.member_id,
+            started,
             state.clock.today(),
             state.clock.now(),
         )
