@@ -1,20 +1,33 @@
-//! The operations of a cash account, written from a checked snapshot. An operation is known by
-//! its id: a new one is booked, one sent again with other figures is corrected in place, and
-//! nothing is ever removed. What the member set by hand stays.
+//! The operations of an account, written from a checked snapshot: the movements of a cash
+//! account; on one that holds positions, its trades, what its positions paid or cost, and the
+//! cash paid in or taken out. An operation is known by its id: a new one is booked, one sent
+//! again with other figures is corrected in place, and nothing is ever removed. What the
+//! member set by hand stays.
+//!
+//! A trade is filed under the line its position is stored as, and changes no position: the
+//! lines of a synced account are the snapshot's `holdings`, never a sum of its trades. A
+//! dividend, an interest, a tax or a fee that names its position is filed under that line too.
+//! They count as the built-in brokers count theirs (`fortuneo::writer::is_internal`): income
+//! stays in the budget, a tax or a fee of a securities account only moves money inside it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use chrono::Days;
 use serde::Serialize;
 
-use super::model::{OperationType, SnapshotTransaction};
+use rust_decimal::Decimal;
+
+use super::model::{self, OperationType, SnapshotHolding, SnapshotTransaction};
 use super::source::Target;
 use crate::connectors::sidecar::JobResult;
 use crate::db::DbHandle;
 use crate::ledger::categorize::{
     self, CAPITAL_INCOME_SLUG, CategorizationContext, TAX_SLUG, TRANSFER_SLUG,
 };
-use crate::ledger::model::{Account, CategoryKind, NewTransaction, Transaction, TransactionType};
+use crate::ledger::model::{
+    Account, CategoryKind, NewTransaction, Transaction, TransactionType, normalize_isin,
+};
+use crate::ledger::providers::UNLISTED_LINE_PREFIX;
 use crate::ledger::transfers::{self, MAX_DAY_GAP};
 use crate::ledger::{accounts, liabilities, providers, transactions};
 
@@ -23,7 +36,8 @@ use crate::ledger::{accounts, liabilities, providers, transactions};
 #[serde(rename_all = "camelCase")]
 pub struct OperationsWritten {
     pub created: usize,
-    /// Sent again with another date, amount, label, counterparty or type: corrected in place.
+    /// Sent again with another date, amount, label, counterparty or type, or as a trade with
+    /// another line, quantity, price or fees: corrected in place.
     pub updated: usize,
     pub unchanged: usize,
     /// Changed by the source, but a peer loan is built on the stored one: left as it is.
@@ -45,7 +59,9 @@ struct Meaning {
     category: Option<(&'static str, CategoryKind)>,
 }
 
-fn meaning(kind: OperationType) -> Meaning {
+/// `securities` says the account is a securities account, where a tax or a fee is paid from
+/// what is invested and is no spending of the household.
+fn meaning(kind: OperationType, securities: bool) -> Meaning {
     let transfer = Some((TRANSFER_SLUG, CategoryKind::Transfer));
     let capital_income = Some((CAPITAL_INCOME_SLUG, CategoryKind::Income));
     let (tx_type, budget_neutral, category) = match kind {
@@ -57,11 +73,14 @@ fn meaning(kind: OperationType) -> Meaning {
         OperationType::Dividend => (Some(TransactionType::Dividend), false, capital_income),
         OperationType::Tax => (
             Some(TransactionType::Fee),
-            false,
+            securities,
             Some((TAX_SLUG, CategoryKind::Expense)),
         ),
-        OperationType::Fee => (Some(TransactionType::Fee), false, None),
+        OperationType::Fee => (Some(TransactionType::Fee), securities, None),
         OperationType::Other => (None, false, None),
+        // A trade is no spending: its cash became a position, or came back from one.
+        OperationType::Buy => (Some(TransactionType::Buy), true, None),
+        OperationType::Sell => (Some(TransactionType::Sell), true, None),
     };
     Meaning {
         tx_type,
@@ -84,13 +103,110 @@ fn stored_key(target: Target<'_>, id: &str) -> String {
     format!("{}:{id}", target.id_prefix.trim_end_matches('_'))
 }
 
+/// `transaction.name`, shorter than the name of a position (`account_holding.name`).
+const LINE_NAME_MAX: usize = 100;
+
+/// What an operation says of its position, as the row keeps it: the line, and for a trade its
+/// units, price and fees. All absent on an operation that names no position.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Trade {
+    ticker: Option<String>,
+    name: Option<String>,
+    quantity: Option<Decimal>,
+    price_per_unit: Option<Decimal>,
+    fees: Option<Decimal>,
+}
+
+/// The line an operation is filed under is the one its position is stored as: the position's
+/// own when the snapshot lists it, else what the operation says of the instrument (a position
+/// sold out is no longer listed), through the same rule (`model::stored_ticker`).
+fn trade_of(
+    account_key: &str,
+    operation: &SnapshotTransaction,
+    holdings: &[SnapshotHolding],
+) -> Trade {
+    let Some(id) = operation.holding_id.as_deref() else {
+        return Trade::default();
+    };
+    let held = holdings.iter().find(|held| held.id == id);
+    let ticker = match held {
+        Some(held) => held.stored_ticker(account_key),
+        None => model::stored_ticker(
+            account_key,
+            id,
+            operation.ticker.as_deref(),
+            operation.isin.as_deref(),
+        ),
+    };
+    let name = operation
+        .name
+        .as_deref()
+        .or(held.map(|held| held.name.as_str()))
+        .map(|name| name.trim().chars().take(LINE_NAME_MAX).collect());
+    Trade {
+        ticker: Some(ticker),
+        name,
+        quantity: operation.quantity.map(|quantity| quantity.0),
+        price_per_unit: operation.unit_price.map(|price| price.0),
+        fees: operation.fees.map(|fees| fees.0),
+    }
+}
+
+/// The lines of the positions the snapshot lists no more, by position id: a booked operation that
+/// does not say its ticker stays under the line it was filed under while the position was there,
+/// and the last sale of that position joins it. An `UNLISTED-…` code needs none of this: it is
+/// worked out from the id.
+fn kept_lines(
+    operations: &[SnapshotTransaction],
+    stored: &HashMap<String, Transaction>,
+    holdings: &[SnapshotHolding],
+) -> HashMap<String, String> {
+    let listed: HashSet<&str> = holdings.iter().map(|held| held.id.as_str()).collect();
+    let mut lines = HashMap::new();
+    for operation in operations {
+        let (Some(id), None) = (&operation.holding_id, &operation.ticker) else {
+            continue;
+        };
+        let line = stored
+            .get(&operation.external_id)
+            .and_then(|row| row.ticker.as_deref())
+            .filter(|line| !line.starts_with(UNLISTED_LINE_PREFIX))
+            // An ISIN it does say settles a line that is an ISIN.
+            .filter(|line| operation.isin.is_none() || normalize_isin(Some(line)).is_none());
+        if let Some(line) = line
+            && !listed.contains(id.as_str())
+        {
+            lines.entry(id.clone()).or_insert_with(|| line.to_owned());
+        }
+    }
+    lines
+}
+
+/// The trade of an operation already booked: what it leaves out is what the row has.
+fn completed(mut trade: Trade, stored: &Transaction, operation: &SnapshotTransaction) -> Trade {
+    if operation.holding_id.is_none() {
+        return trade;
+    }
+    if trade.name.is_none() && trade.ticker == stored.ticker {
+        trade.name.clone_from(&stored.name);
+    }
+    if operation.operation_type.is_trade() {
+        trade.fees = trade.fees.or(stored.fees);
+    }
+    trade
+}
+
 fn new_row(
     target: Target<'_>,
     account: &Account,
     operation: &SnapshotTransaction,
+    trade: Trade,
     ctx: &CategorizationContext,
 ) -> NewTransaction {
-    let meaning = meaning(operation.operation_type);
+    let meaning = meaning(
+        operation.operation_type,
+        account.account_type.is_investment(),
+    );
     let mut row = NewTransaction::new(
         account.id,
         operation.date,
@@ -103,6 +219,15 @@ fn new_row(
     row.external_transaction_id = Some(stored_key(target, &operation.external_id));
     row.tx_type = meaning.tx_type;
     row.budget_neutral = meaning.budget_neutral;
+    row.ticker = trade.ticker;
+    row.name = trade.name;
+    row.quantity = trade.quantity;
+    row.price_per_unit = trade.price_per_unit;
+    row.fees = trade.fees;
+    if operation.operation_type.is_trade() {
+        // Neither a merchant nor a category: the member's rules read spending, not trades.
+        return row;
+    }
     categorize::auto_categorize(&mut row, ctx);
     if let Some(category) = settled_category(&meaning, ctx) {
         row.category_id = Some(category);
@@ -119,24 +244,38 @@ fn counterparty_of(operation: &SnapshotTransaction) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// Whether the stored row already says what the operation says.
-fn says_the_same(stored: &Transaction, operation: &SnapshotTransaction) -> bool {
+/// Whether the stored row already says what the operation says. An operation that names no
+/// position says nothing of the line: the one Picsou recognised by itself on a dividend
+/// (`wealth::dividends::receipt`) is no difference.
+fn says_the_same(stored: &Transaction, operation: &SnapshotTransaction, trade: &Trade) -> bool {
+    let named = trade.ticker.is_some();
+    let stored_trade = Trade {
+        ticker: stored.ticker.clone().filter(|_| named),
+        name: stored.name.clone().filter(|_| named),
+        quantity: stored.quantity,
+        price_per_unit: stored.price_per_unit,
+        fees: stored.fees,
+    };
     stored.date == operation.date
         && stored.amount == operation.amount.0
         && stored.description == operation.description.trim()
         && counterparty_of(operation).is_none_or(|name| stored.counterparty == Some(name))
         && stored.kind.as_deref() == Some(operation.operation_type.as_str())
+        && stored_trade == *trade
 }
 
-/// Writes the operations of `account`, in the caller's transaction.
+/// Writes the operations of `account`, in the caller's transaction. `holdings` are the
+/// positions the snapshot lists for it, which say where a trade is filed.
 pub(super) async fn write(
     conn: &mut DbHandle<'_>,
     target: Target<'_>,
     account: &Account,
     operations: &[SnapshotTransaction],
+    holdings: &[SnapshotHolding],
     ctx: &CategorizationContext,
     now: chrono::DateTime<chrono::Utc>,
 ) -> JobResult<OperationsWritten> {
+    let account_key = target.line_scope(account.external_account_id.as_deref().unwrap_or_default());
     let mut written = OperationsWritten::default();
     let mut stored: HashMap<String, Transaction> =
         transactions::find_synced_by_account(&mut *conn, account.id, None)
@@ -150,19 +289,38 @@ pub(super) async fn write(
         .map(|row| row.id)
         .collect();
     let linked = liabilities::linked_transaction_ids(&mut *conn, &corrected).await?;
+    let lines = kept_lines(operations, &stored, holdings);
     let mut fresh = Vec::new();
     for operation in operations {
+        let mut trade = trade_of(&account_key, operation, holdings);
+        if let Some(id) = &operation.holding_id
+            && operation.ticker.is_none()
+            && let Some(line) = lines.get(id)
+        {
+            trade.ticker = Some(line.clone());
+        }
         let Some(row) = stored.remove(&operation.external_id) else {
-            fresh.push(new_row(target, account, operation, ctx));
+            fresh.push(new_row(target, account, operation, trade, ctx));
             written.created += 1;
             continue;
         };
-        if says_the_same(&row, operation) {
+        let trade = completed(trade, &row, operation);
+        if says_the_same(&row, operation, &trade) {
             written.unchanged += 1;
         } else if linked.contains(&row.id) {
             written.skipped_linked += 1;
         } else {
-            correct(conn, target.member_id, row, operation, ctx).await?;
+            let securities = account.account_type.is_investment();
+            correct(
+                conn,
+                target.member_id,
+                securities,
+                row,
+                operation,
+                trade,
+                ctx,
+            )
+            .await?;
             written.updated += 1;
         }
     }
@@ -176,13 +334,17 @@ pub(super) async fn write(
 async fn correct(
     conn: &mut DbHandle<'_>,
     member_id: i64,
+    securities: bool,
     mut row: Transaction,
     operation: &SnapshotTransaction,
+    trade: Trade,
     ctx: &CategorizationContext,
 ) -> JobResult<()> {
     let before = row.clone();
-    let meaning = meaning(operation.operation_type);
-    let merchant_by_hand = {
+    let meaning = meaning(operation.operation_type, securities);
+    // A trade has no merchant: having none is not a choice of the member.
+    let was_trade = before.quantity.is_some();
+    let merchant_by_hand = !was_trade && {
         let mut automatic = before.clone();
         automatic.merchant_label = None;
         automatic.merchant_brand_id = None;
@@ -216,6 +378,17 @@ async fn correct(
         row.ticker = None;
         row.name = None;
     }
+    // The line follows the position the operation names. When it names none, a line it once
+    // named or Picsou recognised by itself stays, unless a trade left it or the operation is now
+    // of a type that names no position (cash paid in).
+    let nameless = before.kind != row.kind && !operation.operation_type.may_name_a_position();
+    if trade.ticker.is_some() || was_trade || nameless {
+        row.ticker = trade.ticker;
+        row.name = trade.name;
+    }
+    row.quantity = trade.quantity;
+    row.price_per_unit = trade.price_per_unit;
+    row.fees = trade.fees;
 
     let was_transfer = match before.category_id {
         Some(id) => !transfers::transfer_category_ids(&mut *conn, &[id])
@@ -243,6 +416,10 @@ async fn correct(
         row.category_id = None;
         row.ai_suggested_category_id = None;
         row.ai_confidence = None;
+    }
+    if operation.operation_type.is_trade() {
+        // Neither a merchant nor a category, as when it is booked: the rules read spending.
+    } else if !row.category_manual && unsettled {
         categorize::auto_categorize(&mut row, ctx);
         if let Some(category) = settled_category(&meaning, ctx) {
             row.category_id = Some(category);

@@ -188,7 +188,9 @@ async fn write_account(
     }
     let transactions = match (&saved, &account.transactions, categorization) {
         (Some(saved), Some(operations), Some(ctx)) => {
-            Some(operations::write(conn, target, saved, operations, ctx, state.clock.now()).await?)
+            let held = account.holdings.as_deref().unwrap_or_default();
+            let now = state.clock.now();
+            Some(operations::write(conn, target, saved, operations, held, ctx, now).await?)
         }
         _ => None,
     };
