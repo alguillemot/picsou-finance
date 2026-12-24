@@ -227,6 +227,31 @@ class SnapshotTest(ContractCase):
                 sent = {key: value for key, value in {**OPERATION, **operation}.items() if value is not ...}
                 self.assert_refused(Snapshot, snapshot({**CASH, "transactions": [sent]}), says)
 
+    def test_what_a_position_paid_or_cost_is_read_on_the_account_that_holds_it(self):
+        paid = {**OPERATION, "type": "DIVIDEND"}
+        for operation in (
+            paid,
+            {**paid, "holdingId": "a"},
+            {**paid, "type": "INTEREST", "holdingId": "gone", "name": "Gone"},
+            {**paid, "type": "TAX", "amount": "-5.00"},
+            {**paid, "type": "FEE", "amount": "-1.00", "holdingId": "a"},
+            OPERATION,
+        ):
+            with self.subTest(operation=operation):
+                Snapshot.model_validate(snapshot(portfolio({"transactions": [operation]})))
+        for operation, says in (
+            ({**paid, "isin": "FR0019990001"}, "isin is only read with holdingId"),
+            ({**paid, "holdingId": "a", "isin": "FR0019990001"}, "an operation's isin must be the one of the position"),
+            ({**paid, "holdingId": "a", "fees": "1"}, "fees is only read on a BUY or SELL"),
+            ({**OPERATION, "holdingId": "a"}, "holdingId is only read on what a position paid or cost"),
+            ({**paid, "type": "INVESTMENT"}, "an operation must be TRANSFER, INTEREST, DIVIDEND, TAX, FEE, BUY or SELL"),
+        ):
+            with self.subTest(operation=operation):
+                self.assert_refused(Snapshot, snapshot(portfolio({"transactions": [operation]})), says)
+        # A cash account holds no position to name.
+        self.assert_refused(Snapshot, snapshot({**CASH, "transactions": [{**paid, "holdingId": "a"}]}),
+                            "holdingId is only read on an account that holds positions")
+
     def test_each_rule_of_a_trade_is_the_backend_s(self):
         for trade, says in (
             ({"holdingId": ...}, "holdingId is required on a BUY or SELL"),
@@ -236,15 +261,15 @@ class SnapshotTest(ContractCase):
             ({"fees": "-1"}, "must be greater than or equal to 0"),
             ({"amount": "100.00"}, "amount must be negative on a BUY and positive on a SELL"),
             ({"type": "SELL"}, "amount must be negative on a BUY and positive on a SELL"),
-            ({"isin": "FR0019990001"}, "a trade's isin must be the one of the position"),
-            ({"ticker": "ACME"}, "a trade's ticker must be the one of the position"),
-            ({"type": "DIVIDEND"}, "holdingId is only read on a BUY or SELL"),
+            ({"isin": "FR0019990001"}, "an operation's isin must be the one of the position"),
+            ({"ticker": "ACME"}, "an operation's ticker must be the one of the position"),
+            ({"type": "DIVIDEND"}, "quantity is only read on a BUY or SELL"),
         ):
             with self.subTest(trade=trade):
                 sent = {key: value for key, value in {**TRADE, **trade}.items() if value is not ...}
                 self.assert_refused(Snapshot, snapshot(portfolio({"transactions": [sent]})), says)
-        self.assert_refused(Snapshot, snapshot(portfolio({"transactions": [OPERATION]})),
-                            "an operation must be BUY or SELL on an account that holds positions")
+        self.assert_refused(Snapshot, snapshot(portfolio({"transactions": [{**OPERATION, "type": "OTHER"}]})),
+                            "an operation must be TRANSFER, INTEREST, DIVIDEND, TAX, FEE, BUY or SELL")
         self.assert_refused(Snapshot, snapshot({**CASH, "transactions": [TRADE]}),
                             "BUY and SELL are only read on an account that holds positions")
         # A position sold out is no longer listed: the trade says itself what it was.

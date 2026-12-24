@@ -13,6 +13,11 @@ from picsou_sidecar.external import CONTRACT_VERSION, Account, Holding, Operatio
 # What each movement of the provider's wallet is to Picsou, which settles how it
 # counts. One this table does not know is OTHER by choice: the member's rules decide.
 KINDS = {"TOP_UP": "TRANSFER", "WITHDRAWAL": "TRANSFER", "SUBSCRIPTION": "INVESTMENT", "TAX": "TAX", "FEE": "FEE"}
+# What each line of the portfolio's cash statement is to Picsou: what a position paid or cost,
+# and cash taken out. On an account that holds positions OTHER is not read, so a line this
+# table does not know fails the whole reading instead of being guessed.
+STATEMENT = {"DIVIDEND": "DIVIDEND", "COUPON": "INTEREST", "WITHHOLDING": "TAX", "CUSTODY": "FEE",
+             "PAYOUT": "TRANSFER"}
 # The provider's own word for an industry, in the sector Picsou files it under. One this table
 # does not know is left out, never guessed: the member can still classify the line themselves.
 SECTORS = {"ROBOTICS": "technology", "BIOTECH": "healthcare", "UTILITIES": "utilities"}
@@ -88,6 +93,21 @@ def _trade(order: dict) -> Operation:
     )
 
 
+def _paid(line: dict) -> Operation:
+    # What a position paid or cost names it the way a trade does, when the provider says which
+    # one: Picsou files the row under that line. A fee of the whole account names none. Income
+    # counts in the budget; a tax or a fee of a securities account does not.
+    deal = line.get("deal")
+    return Operation(
+        external_id=line["ref"],
+        date=line["on"],
+        description=line["label"],
+        amount=euros(line["cents"]),
+        type=STATEMENT[line["kind"]],
+        holding_id=None if deal is None else f"deal-{deal}",
+    )
+
+
 def _past(month_end: dict) -> Point:
     # What the portfolio was worth at the end of a past day, and what it had cost by then when
     # the provider says. Today's value is the account's `balance`, never a point of the list.
@@ -114,7 +134,8 @@ def read(provider: dict) -> Snapshot:
                 # add up to it, something was misread and Picsou must write nothing.
                 balance=euros(provider["portfolio_cents"]),
                 holdings=holdings,  # [] when the member holds nothing: never left out on this type
-                transactions=[_trade(order) for order in provider.get("orders", [])],
+                transactions=[_trade(order) for order in provider.get("orders", [])]
+                + [_paid(line) for line in provider.get("statement", [])],
                 history=[_past(month_end) for month_end in provider.get("month_ends", [])],
                 opened_at=provider.get("opened_on"),
             ),

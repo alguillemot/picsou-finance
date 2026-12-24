@@ -253,6 +253,8 @@ AccountType = Literal["BROKERAGE", "COMPTE_TITRES", "PEA", "ASSURANCE_VIE", "PER
                       "CEL", "OTHER"]
 OperationType = Literal["TRANSFER", "INVESTMENT", "INTEREST", "DIVIDEND", "TAX", "FEE", "OTHER", "BUY", "SELL"]
 TRADES = frozenset({"BUY", "SELL"})
+# What a position paid or cost its account: such an operation may say which position (`holding_id`).
+OF_A_POSITION = frozenset({"INTEREST", "DIVIDEND", "TAX", "FEE"})
 Ticker = _matching("[A-Za-z0-9.=^-]{1,30}", "must be 1 to 30 letters, digits, dots, dashes, = or ^")
 # The types whose value is their positions: `holdings` is required there, `[]` when empty.
 INVESTMENT_TYPES = frozenset({"BROKERAGE", "COMPTE_TITRES", "PEA", "ASSURANCE_VIE", "PER", "CRYPTO"})
@@ -307,12 +309,16 @@ class Holding(Strict):
 
 
 class Operation(Strict):
-    """One posted operation, known by its `external_id`: of the cash of a cash account, or a
-    trade (`BUY`, `SELL`) of a position, on the account that holds it (revision 2).
+    """One posted operation, known by its `external_id`: of the cash of a cash account, or of an
+    account that holds positions (revision 2). There it is a trade (`BUY`, `SELL`), what a
+    position paid or cost (`DIVIDEND`, `INTEREST`, `TAX`, `FEE`) or cash paid in or taken out
+    (`TRANSFER`).
 
     A trade names its position by `holding_id`, the id it has or had in `holdings`, with a
-    quantity and a unit price. When the position is sold out and no longer listed, `isin`,
-    `ticker` and `name` say what it was. A trade changes no position: the lines stay `holdings`.
+    quantity and a unit price. A dividend, an interest, a tax or a fee may name the position
+    that paid or was charged the same way, and need not. When the position is sold out and no
+    longer listed, `isin`, `ticker` and `name` say what it was. No operation changes a
+    position: the lines stay `holdings`.
     """
 
     external_id: _matching("[!-~]{1,96}", "must be 1 to 96 printable ASCII characters without spaces")
@@ -336,9 +342,14 @@ class Operation(Strict):
         said = {"holdingId": self.holding_id, "isin": self.isin, "ticker": self.ticker, "name": self.name,
                 "quantity": self.quantity, "unitPrice": self.unit_price, "fees": self.fees}
         if self.type not in TRADES:
-            given = next((field for field, value in said.items() if value is not None), None)
-            if given:
-                raise ValueError(f"{given} is only read on a BUY or SELL")
+            for field in ("quantity", "unitPrice", "fees"):
+                if said[field] is not None:
+                    raise ValueError(f"{field} is only read on a BUY or SELL")
+            named = [field for field in ("holdingId", "isin", "ticker", "name") if said[field] is not None]
+            if named and self.type not in OF_A_POSITION:
+                raise ValueError(f"{named[0]} is only read on what a position paid or cost, or on a BUY or SELL")
+            if named and self.holding_id is None:
+                raise ValueError(f"{named[0]} is only read with holdingId")
             return self
         for field in ("holdingId", "quantity", "unitPrice"):
             if said[field] is None:
@@ -418,7 +429,8 @@ class Account(Strict):
         return self
 
     def _reads_its_operations(self) -> None:
-        """A cash account gives the operations of its cash, one that holds positions its trades."""
+        """A cash account gives the operations of its cash. One that holds positions gives its
+        trades, what its positions paid or cost, and the cash paid in or taken out."""
         holds_positions = self.type in POSITION_TYPES
         if self.transactions is not None and self.type not in CASH_TYPES and not holds_positions:
             raise ValueError("transactions is only read on a CHECKING or SAVINGS account, or on one that holds positions")
@@ -426,22 +438,25 @@ class Account(Strict):
         held = {holding.id: holding for holding in self.holdings or []}
         for operation in self.transactions or []:
             trade = operation.type in TRADES
-            if holds_positions and not trade:
-                raise ValueError("an operation must be BUY or SELL on an account that holds positions")
+            if holds_positions and not trade and operation.type not in OF_A_POSITION | {"TRANSFER"}:
+                raise ValueError("an operation must be TRANSFER, INTEREST, DIVIDEND, TAX, FEE, BUY or SELL "
+                                 "on an account that holds positions")
             if trade and not holds_positions:
                 raise ValueError("BUY and SELL are only read on an account that holds positions")
-            if not trade:
+            if operation.holding_id is None:
                 continue
+            if not holds_positions:
+                raise ValueError("holdingId is only read on an account that holds positions")
             position = held.get(operation.holding_id)
             if position is None:
                 if self.type == "CRYPTO" and operation.ticker is None:
                     raise ValueError("ticker is required on a CRYPTO account")
                 continue
-            # The position says what the instrument is: a trade never names another one.
+            # The position says what the instrument is: an operation never names another one.
             if operation.isin is not None and operation.isin.upper() != (position.isin or "").upper():
-                raise ValueError("a trade's isin must be the one of the position holdingId names")
+                raise ValueError("an operation's isin must be the one of the position holdingId names")
             if operation.ticker is not None and operation.ticker != position.ticker:
-                raise ValueError("a trade's ticker must be the one of the position holdingId names")
+                raise ValueError("an operation's ticker must be the one of the position holdingId names")
 
     def _cost(self) -> Decimal:
         """What the content cost, as Picsou works it out: the balance once a position gives no cost."""

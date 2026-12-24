@@ -64,6 +64,7 @@ The contract itself is HTTP and JSON; another language works, without the kit.
    | What | Model | Notes |
    |---|---|---|
    | Trades | `Operation(type="BUY" \| "SELL", holding_id=…, quantity=…, unit_price=…, fees=…)` | on the account that holds the position; they change no position |
+   | What a position paid or cost | `Operation(type="DIVIDEND" \| "INTEREST" \| "TAX" \| "FEE", holding_id=…)` | on the account that holds the position; `holding_id` is optional. Cash paid in or taken out is a `TRANSFER` |
    | Past days | `Account(history=[Point(date=…, balance=…, invested=…)])` | before today; a statement the member typed is never touched |
    | The day an account was opened | `Account(opened_at=…)` | kept only when Picsou has none |
    | A balance in another currency | `Account(currency="USD", balance=…)` | only an account that is a balance alone: no positions, operations or past days; Picsou converts it |

@@ -127,7 +127,8 @@ crate::strict_body! {
 }
 
 crate::strict_body! {
-    /// One posted operation: of the cash of an account, or a trade of one of its positions.
+    /// One posted operation: of the cash of an account, or of an account that holds positions
+    /// (a trade, what a position paid or cost, cash paid in or taken out).
     #[derive(Debug, Clone)]
     #[serde(rename_all = "camelCase")]
     pub struct SnapshotTransaction {
@@ -141,8 +142,9 @@ crate::strict_body! {
         #[serde(rename = "type")]
         pub operation_type: OperationType,
         pub counterparty: Option<String>,
-        /// A trade's position: the id it has, or had, in `holdings`. A position sold out is no
-        /// longer listed there, so the trade may say itself what the instrument is.
+        /// The position of a trade, or the one that paid a dividend or an interest, or was
+        /// charged a tax or a fee: the id it has, or had, in `holdings`. A position sold out is
+        /// no longer listed there, so the operation may say itself what the instrument is.
         pub holding_id: Option<String>,
         pub isin: Option<String>,
         pub ticker: Option<String>,
@@ -193,6 +195,15 @@ impl OperationType {
     /// A trade moves a position, and carries its quantity and price.
     pub fn is_trade(self) -> bool {
         matches!(self, Self::Buy | Self::Sell)
+    }
+
+    /// What a position paid or cost its account beside its trades: such an operation may say
+    /// which position, and need not.
+    pub fn may_name_a_position(self) -> bool {
+        matches!(
+            self,
+            Self::Interest | Self::Dividend | Self::Tax | Self::Fee
+        )
     }
 
     pub fn as_str(self) -> &'static str {

@@ -576,7 +576,11 @@ async fn a_trade_outside_the_contract_names_its_field() {
         (with("isin", json!("FR0019990002")), "isin", "position"),
         (with("ticker", json!("NWE.PA")), "ticker", "position"),
         (with("isin", json!("nope")), "isin", "12-character"),
-        (with("type", json!("DIVIDEND")), "type", "BUY or SELL"),
+        // Neither a trade, nor what a position paid or cost, nor cash paid in or taken out.
+        (with("type", json!("OTHER")), "type", "BUY or SELL"),
+        (with("type", json!("INVESTMENT")), "type", "BUY or SELL"),
+        // A dividend carries no units: they are a trade's.
+        (with("type", json!("DIVIDEND")), "quantity", "BUY or SELL"),
     ];
     for (body, field, word) in cases {
         let (status, answer) = push(&f.app, &f.key, &body).await;
@@ -586,6 +590,214 @@ async fn a_trade_outside_the_contract_names_its_field() {
             "{field}: {answer}"
         );
         let message = answer["errors"][format!("{path}.{field}")]
+            .as_str()
+            .unwrap_or_default();
+        assert!(message.contains(word), "{field}: {answer}");
+    }
+}
+
+/// One operation of the portfolio, a securities account, dated the 9th.
+fn of_the_portfolio(id: &str, kind: &str, amount: &str, description: &str, extra: Value) -> Value {
+    let mut operation = operation(id, "2026-01-09", amount, kind, description);
+    operation
+        .as_object_mut()
+        .unwrap()
+        .extend(extra.as_object().unwrap().clone());
+    operation
+}
+
+/// What a stored row says of how it counts: its type, whether it is out of the budget, its
+/// category, and the line it is filed under.
+type Counted = (Option<&'static str>, bool, Option<String>, Option<String>);
+
+/// Pushes the portfolio with one operation and answers how its row counts.
+async fn counted(f: &Fixture, body: &Value) -> (Transaction, Counted) {
+    let (status, answer) = push(&f.app, &f.key, body).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let id = answer["accounts"][0]["accountId"].as_i64().unwrap();
+    let row = rows(&f.app, id).await.pop().unwrap();
+    let counted = (
+        row.tx_type.map(|kind| kind.as_str()),
+        row.budget_neutral,
+        slug(&f.app, &row).await,
+        row.ticker.clone(),
+    );
+    (row, counted)
+}
+
+const LINE: &str = "FR0019990001";
+
+#[tokio::test]
+async fn a_dividend_of_a_position_is_income_filed_under_its_line() {
+    let f = fixture().await;
+    let dividend = |extra: Value| {
+        let paid = of_the_portfolio("d-1", "DIVIDEND", "40.00", "Dividend Northwind", extra);
+        portfolio(json!([paid]))
+    };
+    let income = Some("revenus-capital".to_owned());
+
+    // Without its position: income all the same, under no line.
+    let (_, bare) = counted(&f, &dividend(json!({}))).await;
+    assert_eq!(bare, (Some("DIVIDEND"), false, income.clone(), None));
+
+    // Sent again with its position: corrected in place, under the position's own key and name.
+    let named = dividend(json!({"holdingId": "line-1"}));
+    let (row, counted_named) = counted(&f, &named).await;
+    assert_eq!(
+        counted_named,
+        (Some("DIVIDEND"), false, income, Some(LINE.to_owned()))
+    );
+    assert_eq!(row.name.as_deref(), Some("Northwind Energy"));
+    assert_eq!(
+        (row.quantity, row.price_per_unit, row.fees),
+        (None, None, None)
+    );
+
+    // Then without it again: an absent position erases nothing, and nothing is written.
+    let (_, answer) = push(&f.app, &f.key, &dividend(json!({}))).await;
+    assert_eq!(answer["accounts"][0]["transactions"]["unchanged"], 1);
+    let (row, _) = counted(&f, &named).await;
+    assert_eq!(row.ticker.as_deref(), Some(LINE));
+    // The position itself is the snapshot's: a dividend changes no line.
+    let lines: Vec<(String, rust_decimal::Decimal)> =
+        picsou::db::query_as("SELECT ticker, quantity FROM account_holding WHERE account_id = $1")
+            .bind(row.account_id)
+            .fetch_all(&f.app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(lines, vec![(LINE.to_owned(), d("10"))]);
+}
+
+#[tokio::test]
+async fn an_interest_of_a_position_is_income_even_once_the_position_is_gone() {
+    let f = fixture().await;
+    // Repaid since: the snapshot lists the position no more, the interest names it itself.
+    let interest = of_the_portfolio(
+        "i-1",
+        "INTEREST",
+        "12.00",
+        "Coupon",
+        json!({"holdingId": "line-0", "name": "Harbor Bond 2030"}),
+    );
+    let (row, (kind, neutral, category, line)) = counted(&f, &portfolio(json!([interest]))).await;
+    assert_eq!(
+        (kind, neutral, category.as_deref()),
+        (Some("INTEREST"), false, Some("revenus-capital"))
+    );
+    assert!(line.unwrap().starts_with("UNLISTED-"));
+    assert_eq!(row.name.as_deref(), Some("Harbor Bond 2030"));
+}
+
+#[tokio::test]
+async fn a_tax_of_a_securities_account_is_no_spending_of_the_household() {
+    let f = fixture().await;
+    let tax = || of_the_portfolio("x-1", "TAX", "-8.00", "Withholding", json!({}));
+    let (_, on_securities) = counted(&f, &portfolio(json!([tax()]))).await;
+    assert_eq!(
+        on_securities,
+        (Some("FEE"), true, Some("impots".to_owned()), None)
+    );
+
+    // Loans of a crowdfunding platform are no securities account: the tax it withholds is
+    // spending, as on its wallet.
+    let loans = envelope(json!([{
+        "id": "loans", "name": "My Club loans", "type": "CROWDFUNDING", "currency": "EUR",
+        "balance": "100.00",
+        "holdings": [{"id": "loan-1", "name": "Harbor Bond 2030", "quantity": "1",
+            "value": "100.00"}],
+        "transactions": [tax()],
+    }]));
+    let (_, on_loans) = counted(&f, &loans).await;
+    assert_eq!(
+        on_loans,
+        (Some("FEE"), false, Some("impots".to_owned()), None)
+    );
+}
+
+#[tokio::test]
+async fn a_fee_of_a_securities_account_is_no_spending_of_the_household() {
+    let f = fixture().await;
+    let fee = of_the_portfolio(
+        "f-1",
+        "FEE",
+        "-3.00",
+        "Custody fee",
+        json!({"holdingId": "line-1"}),
+    );
+    let (_, counted_fee) = counted(&f, &portfolio(json!([fee]))).await;
+    assert_eq!(
+        counted_fee,
+        (Some("FEE"), true, None, Some(LINE.to_owned()))
+    );
+}
+
+#[tokio::test]
+async fn cash_paid_into_an_account_that_holds_positions_is_a_transfer() {
+    let f = fixture().await;
+    let paid_in = of_the_portfolio("v-1", "TRANSFER", "500.00", "Payment in", json!({}));
+    let (row, counted_transfer) = counted(&f, &portfolio(json!([paid_in]))).await;
+    // Untyped and in the budget, so pairing can find its other leg on the bank account.
+    assert_eq!(
+        counted_transfer,
+        (None, false, Some("virement-interne".to_owned()), None)
+    );
+    // The balance is the snapshot's: the day's point is not moved by the cash paid in.
+    assert_eq!(points(&f.app, row.account_id).await.len(), 1);
+    assert_eq!(points(&f.app, row.account_id).await[0].0, d("1000"));
+}
+
+#[tokio::test]
+async fn what_a_position_paid_outside_the_contract_names_its_field() {
+    let f = fixture().await;
+    let dividend = |extra: Value| {
+        let paid = of_the_portfolio("d-1", "DIVIDEND", "40.00", "Dividend Northwind", extra);
+        portfolio(json!([paid]))
+    };
+    let transfer = of_the_portfolio(
+        "v-1",
+        "TRANSFER",
+        "500.00",
+        "Payment in",
+        json!({"holdingId": "line-1"}),
+    );
+    let mut on_a_wallet = operation("d-1", "2026-01-09", "40.00", "DIVIDEND", "Dividend");
+    on_a_wallet["holdingId"] = json!("line-1");
+    let cases = [
+        // What the instrument is, is said of a position.
+        (dividend(json!({"isin": LINE})), "isin", "with holdingId"),
+        (
+            dividend(json!({"name": "Northwind Energy"})),
+            "name",
+            "with holdingId",
+        ),
+        (
+            dividend(json!({"holdingId": "line-1", "isin": "FR0019990002"})),
+            "isin",
+            "position",
+        ),
+        (
+            dividend(json!({"holdingId": "line 1"})),
+            "holdingId",
+            "letters",
+        ),
+        (
+            dividend(json!({"holdingId": "line-1", "fees": "1"})),
+            "fees",
+            "BUY or SELL",
+        ),
+        // Cash paid in is no position's.
+        (portfolio(json!([transfer])), "holdingId", "paid or cost"),
+        // A cash account holds no position to name.
+        (wallet(json!([on_a_wallet])), "holdingId", "holds positions"),
+    ];
+    for (body, field, word) in cases {
+        let (status, answer) = push(&f.app, &f.key, &body).await;
+        assert_eq!(
+            status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{field}: {answer}"
+        );
+        let message = answer["errors"][format!("snapshot.accounts[0].transactions[0].{field}")]
             .as_str()
             .unwrap_or_default();
         assert!(message.contains(word), "{field}: {answer}");

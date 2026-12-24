@@ -112,13 +112,21 @@ class ExampleConnectorTest(unittest.TestCase):
              ("mv-1006", "-12.00", "TAX"), ("mv-1007", "-20.00", "FEE")],
         )
         self.assertEqual(
-            [o.document() for o in portfolio.transactions][1:],
+            [o.document() for o in portfolio.transactions][1:3],
             [{"externalId": "or-3002", "date": "2026-02-03", "description": "Buy order or-3002",
               "amount": "-5000.00", "type": "BUY", "holdingId": "deal-2188", "quantity": "50",
               "unitPrice": "100.00", "fees": "0.00"},
              {"externalId": "or-3003", "date": "2026-03-02", "description": "Sell order or-3003",
               "amount": "200.00", "type": "SELL", "holdingId": "deal-2188", "quantity": "2",
               "unitPrice": "100.00", "fees": "0.00"}],
+        )
+        # What the positions paid or cost, each under its position when the provider names one,
+        # and the cash taken out.
+        self.assertEqual(
+            [(o.external_id, o.amount, o.type, o.holding_id) for o in portfolio.transactions][3:],
+            [("st-4001", "100.00", "DIVIDEND", "deal-2188"), ("st-4002", "-30.00", "TAX", "deal-2188"),
+             ("st-4003", "50.00", "INTEREST", "deal-2041"), ("st-4004", "-10.00", "FEE", None),
+             ("st-4005", "-110.00", "TRANSFER", None)],
         )
         self.assertEqual(
             [p.document() for p in portfolio.history],

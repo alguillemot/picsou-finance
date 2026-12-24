@@ -353,16 +353,17 @@ fn check_account(found: &mut Found, path: &str, account: &SnapshotAccount) -> Op
         );
     }
     if let Some(operations) = &account.transactions {
-        // Operations are read where they are the account: the cash of a cash account, the
-        // trades of an account that holds positions.
-        let trades = kind.map(holds_positions);
+        // Operations are read where they are the account: the cash of a cash account; the
+        // trades of an account that holds positions, what its positions paid or cost, and the
+        // cash paid in or taken out.
+        let positions = kind.map(holds_positions);
         if kind.is_some_and(|kind| !CASH_TYPES.contains(&kind) && !holds_positions(kind)) {
             found.add(
                 format!("{path}.transactions"),
                 "is only read on a CHECKING or SAVINGS account, or on one that holds positions",
             );
         }
-        check_operations(found, path, account, operations, trades);
+        check_operations(found, path, account, operations, positions);
     }
     if let Some(points) = &account.history {
         check_history(found, path, points, overdraft);
@@ -543,7 +544,7 @@ fn check_operations(
     account: &str,
     owner: &SnapshotAccount,
     operations: &[SnapshotTransaction],
-    trades: Option<bool>,
+    positions: Option<bool>,
 ) {
     if operations.len() > MAX_OPERATIONS {
         found.add(
@@ -554,11 +555,15 @@ fn check_operations(
     let mut ids = HashSet::new();
     for (index, operation) in operations.iter().enumerate() {
         let path = format!("{account}.transactions[{index}]");
-        let trade = operation.operation_type.is_trade();
-        match trades {
-            Some(true) if !trade => found.add(
+        let kind = operation.operation_type;
+        let trade = kind.is_trade();
+        // What a position paid or cost may say which one, where the account holds positions.
+        let of_a_position = positions == Some(true) && kind.may_name_a_position();
+        match positions {
+            Some(true) if !trade && !of_a_position && kind != OperationType::Transfer => found.add(
                 format!("{path}.type"),
-                "must be BUY or SELL on an account that holds positions",
+                "must be TRANSFER, INTEREST, DIVIDEND, TAX, FEE, BUY or SELL on an account \
+                     that holds positions",
             ),
             Some(false) if trade => found.add(
                 format!("{path}.type"),
@@ -569,11 +574,28 @@ fn check_operations(
         if trade {
             check_trade(found, &path, owner, operation);
         } else {
+            if of_a_position && operation.holding_id.is_some() {
+                check_position(found, &path, owner, operation);
+            } else {
+                let unread = if of_a_position {
+                    "is only read with holdingId"
+                } else if positions == Some(true) {
+                    "is only read on what a position paid or cost, or on a BUY or SELL"
+                } else {
+                    "is only read on an account that holds positions"
+                };
+                for (field, given) in [
+                    ("holdingId", operation.holding_id.is_some()),
+                    ("isin", operation.isin.is_some()),
+                    ("ticker", operation.ticker.is_some()),
+                    ("name", operation.name.is_some()),
+                ] {
+                    if given {
+                        found.add(format!("{path}.{field}"), unread);
+                    }
+                }
+            }
             for (field, given) in [
-                ("holdingId", operation.holding_id.is_some()),
-                ("isin", operation.isin.is_some()),
-                ("ticker", operation.ticker.is_some()),
-                ("name", operation.name.is_some()),
                 ("quantity", operation.quantity.is_some()),
                 ("unitPrice", operation.unit_price.is_some()),
                 ("fees", operation.fees.is_some()),
@@ -758,22 +780,18 @@ fn check_history(found: &mut Found, account: &str, points: &[SnapshotPoint], ove
 }
 
 /// What a trade must say on top of an operation: its position, how many units and at what price.
-fn check_trade(
+/// The position an operation names: its id, and what the operation says of the instrument,
+/// which must be what the position says when the snapshot lists it.
+fn check_position(
     found: &mut Found,
     path: &str,
     owner: &SnapshotAccount,
     operation: &SnapshotTransaction,
 ) {
-    let held = match &operation.holding_id {
-        Some(id) => {
-            found.id(format!("{path}.holdingId"), id);
-            owner.holdings.iter().flatten().find(|held| held.id == *id)
-        }
-        None => {
-            found.add(format!("{path}.holdingId"), "is required on a BUY or SELL");
-            None
-        }
-    };
+    let held = operation.holding_id.as_ref().and_then(|id| {
+        found.id(format!("{path}.holdingId"), id);
+        owner.holdings.iter().flatten().find(|held| held.id == *id)
+    });
     let isin = normalize_isin(operation.isin.as_deref());
     if operation.isin.is_some() && isin.is_none() {
         found.add(format!("{path}.isin"), "must be a 12-character ISIN");
@@ -786,8 +804,8 @@ fn check_trade(
         );
     }
     match held {
-        // The position says what the instrument is: a trade that names another one would be
-        // filed under a line the account does not hold.
+        // The position says what the instrument is: an operation that names another one would
+        // be filed under a line the account does not hold.
         Some(held) => {
             if isin.is_some() && isin != held.stored_isin() {
                 found.add(
@@ -810,6 +828,18 @@ fn check_trade(
     if let Some(name) = &operation.name {
         found.name(format!("{path}.name"), name, HOLDING_NAME_MAX);
     }
+}
+
+fn check_trade(
+    found: &mut Found,
+    path: &str,
+    owner: &SnapshotAccount,
+    operation: &SnapshotTransaction,
+) {
+    if operation.holding_id.is_none() {
+        found.add(format!("{path}.holdingId"), "is required on a BUY or SELL");
+    }
+    check_position(found, path, owner, operation);
     for (field, value) in [
         ("quantity", operation.quantity),
         ("unitPrice", operation.unit_price),

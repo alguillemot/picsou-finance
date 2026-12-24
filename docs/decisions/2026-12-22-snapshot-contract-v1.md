@@ -84,6 +84,11 @@ here; the rest is listed and left out.
     `SELL` carry the position's id, a quantity and a unit price, fees when the source knows
     them. They are filed under the line the position is stored as, and change no position: the
     lines stay the snapshot's `holdings`, so a partial list of trades cannot make them wrong.
+    The same account lists what its positions paid or cost (`DIVIDEND`, `INTEREST`, `TAX`,
+    `FEE`, each naming its position when the source knows it) and the cash paid in or taken out
+    (`TRANSFER`). They count as a built-in broker connector counts its own: income in the
+    budget, a tax or a fee of a securities account out of it, since it is paid from what is
+    invested. `INVESTMENT` and `OTHER` stay refused there: nothing says how they should count.
 15. **A source may state its past, and never over the member** (revision 3). `history` gives
     past days of an account. A day without a point gets one; a point Picsou worked out is
     corrected, since nothing stored tells a value read live from one carried forward and the
@@ -162,9 +167,9 @@ Each is an optional field, an accepted value or a new envelope:
 - **Other currencies on an account that holds positions or brings operations**: what a
   position cost in another currency needs the rate of the day it was bought, and the budget
   counts operations in euros, so each would need its rate.
-- **Operations**: the cash operations of an account that holds positions (a dividend, a fee,
-  a tax on a securities account), a "complete since" date that allows removing what the source
-  no longer lists, a pending state, the way an operation was paid (card, direct debit, cheque).
+- **Operations**: a "complete since" date that allows removing what the source no longer
+  lists, a pending state, the way an operation was paid (card, direct debit, cheque), a
+  corporate action on an account that holds positions (a split, an exchange of securities).
 - **Loans**: the section of #1264, with the id of the position a loan is shown as, a closed
   state for an instalment and a provider that is not a Rust enum. A loan the member took out
   (amount, rate, instalment, lender, dates, insurance) is another section.

@@ -25,6 +25,13 @@
     { "ref": "or-3002", "on": "2026-02-03", "deal": 2188, "side": "BUY", "units": 50, "unit_cents": 10000, "fee_cents": 0, "cents": -500000 },
     { "ref": "or-3003", "on": "2026-03-02", "deal": 2188, "side": "SELL", "units": 2, "unit_cents": 10000, "fee_cents": 0, "cents": 20000 }
   ],
+  "statement": [
+    { "ref": "st-4001", "on": "2026-04-01", "label": "Dividend Northwind Energy", "kind": "DIVIDEND", "deal": 2188, "cents": 10000 },
+    { "ref": "st-4002", "on": "2026-04-01", "label": "Withholding on dividend", "kind": "WITHHOLDING", "deal": 2188, "cents": -3000 },
+    { "ref": "st-4003", "on": "2026-04-30", "label": "Coupon Acme Robotics (Series B)", "kind": "COUPON", "deal": 2041, "cents": 5000 },
+    { "ref": "st-4004", "on": "2026-05-04", "label": "Custody fee", "kind": "CUSTODY", "cents": -1000 },
+    { "ref": "st-4005", "on": "2026-05-05", "label": "Payout to your bank account", "kind": "PAYOUT", "cents": -11000 }
+  ],
   "month_ends": [
     { "on": "2026-01-31", "valued_cents": 1000000, "paid_cents": 1000000 },
     { "on": "2026-02-28", "valued_cents": 1500000, "paid_cents": 1500000 },
