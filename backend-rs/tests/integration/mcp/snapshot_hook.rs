@@ -633,8 +633,8 @@ async fn a_field_the_contract_does_not_know_is_refused_by_name() {
             "unknown field",
         ),
         (
-            club_with(&format!("{portfolio}/holdings/0/sector"), json!("x")),
-            "snapshot.accounts[0].holdings[0].sector",
+            club_with(&format!("{portfolio}/holdings/0/rating"), json!("x")),
+            "snapshot.accounts[0].holdings[0].rating",
             "unknown field",
         ),
         // A field left out is named with the object it is missing from.
