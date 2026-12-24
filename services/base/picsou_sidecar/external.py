@@ -365,12 +365,16 @@ class Account(Strict):
 
     `holdings=None` and `holdings=[]` are two things: None says the snapshot carries no
     positions for the account, `[]` that the account holds none any more and is emptied.
+
+    A currency other than EUR is read on an account that is a balance alone: no positions, no
+    operations, no past days. Picsou keeps the balance in its currency and converts it at its
+    own rate of the day; without a rate it stores the balance and no point on the curve.
     """
 
     id: Id
     name: _text(100, utf16=True)
     type: AccountType
-    currency: Literal["EUR"]
+    currency: _matching("[A-Z]{3}", "must be a three-letter ISO 4217 code in capitals")
     balance: Amount
     cash: Unsigned | None = None
     holdings: list[Holding] | None = Field(default=None, max_length=MAX_HOLDINGS)
@@ -384,6 +388,12 @@ class Account(Strict):
     def _fits_its_type(self):
         if self.type != "CHECKING" and Decimal(self.balance) < 0:
             raise ValueError("balance must be greater than or equal to 0: only a CHECKING account is overdrawn")
+        if self.currency != "EUR":
+            if self.type in POSITION_TYPES:
+                raise ValueError("currency must be EUR on an account that holds positions")
+            for field, sent in (("transactions", self.transactions), ("history", self.history)):
+                if sent is not None:
+                    raise ValueError(f"{field} is only read on an account in EUR")
         _unique([point.date for point in self.history or []], "a history date must be unique in the account")
         if self.type != "CHECKING" and any(Decimal(point.balance) < 0 for point in self.history or []):
             raise ValueError("a history balance must be greater than or equal to 0")

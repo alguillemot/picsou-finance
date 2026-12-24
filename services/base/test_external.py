@@ -128,7 +128,7 @@ class SnapshotTest(ContractCase):
         for path, value in (("contractVersion", 2), ("contractVersion", "1"), ("contractVersion", True),
                             ("contractVersion", 1.0), ("contractVersion", ...), ("snapshotComplete", "true"),
                             ("snapshotComplete", 1),
-                            ("snapshotComplete", ...), ("accounts", {}), ("accounts.0.currency", "USD"),
+                            ("snapshotComplete", ...), ("accounts", {}), ("accounts.0.currency", "usd"),
                             ("accounts.0.currency", ...), ("accounts.0.type", "REAL_ESTATE"),
                             ("accounts.0.id", "a b"), ("accounts.0.id", "x" * 65), ("accounts.0.name", " "),
                             ("accounts.0.name", "x" * 101), ("accounts.0.name", "a\nb")):
@@ -317,6 +317,21 @@ class SnapshotTest(ContractCase):
         self.assert_refused(Snapshot, snapshot({**book, "balance": "-1.00"}), "only a CHECKING account is overdrawn")
         self.assert_refused(Snapshot, snapshot({**book, "holdings": [HOLDING]}), "holdings must be empty")
         self.assert_refused(Snapshot, snapshot({**book, "openedAt": "01/01/2018"}), "must be a date between 1900 and 2100")
+
+    def test_another_currency_is_read_on_an_account_that_is_a_balance_alone(self):
+        pocket = {**CASH, "id": "pocket", "currency": "USD", "balance": "1000.00"}
+        document = snapshot(pocket)
+        self.assertEqual(Snapshot.model_validate(document).document(), document)
+        for account, says in (
+            ({**PORTFOLIO, "currency": "USD"}, "currency must be EUR on an account that holds positions"),
+            ({**pocket, "type": "CROWDFUNDING"}, "currency must be EUR on an account that holds positions"),
+            ({**pocket, "transactions": [OPERATION]}, "transactions is only read on an account in EUR"),
+            ({**pocket, "history": [{"date": "2018-01-01", "balance": "1"}]}, "history is only read on an account in EUR"),
+            ({**pocket, "currency": "US"}, "must be a three-letter ISO 4217 code in capitals"),
+            ({**pocket, "currency": "Usd"}, "must be a three-letter ISO 4217 code in capitals"),
+        ):
+            with self.subTest(says=says):
+                self.assert_refused(Snapshot, snapshot(account), says)
 
     def test_the_lists_are_capped(self):
         many = [{**CASH, "id": f"a{i}"} for i in range(external.MAX_ACCOUNTS + 1)]
