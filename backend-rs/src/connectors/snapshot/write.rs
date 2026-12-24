@@ -159,6 +159,12 @@ async fn write_account(
             "must be before today: the balance of the snapshot is today's point",
         ));
     }
+    if account
+        .opened_at
+        .is_some_and(|day| day > state.clock.today())
+    {
+        return Err(refused(checked, "openedAt", "must not be in the future"));
+    }
     let balance = account.balance.0;
     let data = PortfolioAccount {
         external_id: &external_id,
@@ -176,7 +182,16 @@ async fn write_account(
         .flatten()
         .map(|holding| draft(holding, &external_id, synced_at))
         .collect();
-    let saved = portfolio::write(state, conn, target.member_id, &data, &drafts, synced_at).await?;
+    let mut saved =
+        portfolio::write(state, conn, target.member_id, &data, &drafts, synced_at).await?;
+    // Kept only when the account has none: a day the member typed is never replaced, and a
+    // source that stops giving one erases nothing.
+    if let (Some(known), Some(opened)) = (&mut saved, account.opened_at)
+        && known.opened_at.is_none()
+    {
+        known.opened_at = Some(opened);
+        *known = accounts::update(&mut *conn, known, state.clock.now()).await?;
+    }
     let held = account.holdings.as_deref().unwrap_or_default();
     let transactions = match (&saved, &account.transactions, categorization) {
         (Some(saved), Some(operations), Some(ctx)) => {

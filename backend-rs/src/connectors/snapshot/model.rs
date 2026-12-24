@@ -57,6 +57,9 @@ crate::strict_body! {
         pub currency: String,
         pub balance: Amount,
         pub cash: Option<Amount>,
+        /// The day the account was opened. Kept only when Picsou has none: a date the member
+        /// typed, or one an earlier snapshot gave, stays.
+        pub opened_at: Option<NaiveDate>,
         /// Absent (or null) is not empty: `[]` says the account holds no position any more, absent
         /// that the snapshot does not carry positions for it.
         pub holdings: Option<Vec<SnapshotHolding>>,

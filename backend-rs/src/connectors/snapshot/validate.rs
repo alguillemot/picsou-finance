@@ -42,12 +42,22 @@ static OPERATION_ID: LazyLock<Regex> =
     LazyLock::new(|| Regex::new("^[!-~]{1,96}$").expect("regex"));
 /// `transaction.description` and `transaction.counterparty`.
 const OPERATION_TEXT_MAX: usize = 255;
-/// The account types whose cash operations version 1 reads; one that holds positions gives its
-/// trades.
-const CASH_TYPES: [AccountType; 2] = [AccountType::Checking, AccountType::Savings];
+/// The account types whose cash operations version 1 reads: a current account, a savings
+/// account and the regulated savings books, which are a balance and its operations like any
+/// other. One that holds positions gives its trades.
+const CASH_TYPES: [AccountType; 8] = [
+    AccountType::Checking,
+    AccountType::Savings,
+    AccountType::LivretA,
+    AccountType::Ldds,
+    AccountType::Lep,
+    AccountType::LivretJeune,
+    AccountType::Pel,
+    AccountType::Cel,
+];
 
 /// The account types version 1 writes.
-pub const ACCOUNT_TYPES: [AccountType; 10] = [
+pub const ACCOUNT_TYPES: [AccountType; 17] = [
     AccountType::Brokerage,
     AccountType::CompteTitres,
     AccountType::Pea,
@@ -55,8 +65,15 @@ pub const ACCOUNT_TYPES: [AccountType; 10] = [
     AccountType::Per,
     AccountType::Crypto,
     AccountType::Crowdfunding,
+    AccountType::EmployeeSavings,
     AccountType::Checking,
     AccountType::Savings,
+    AccountType::LivretA,
+    AccountType::Ldds,
+    AccountType::Lep,
+    AccountType::LivretJeune,
+    AccountType::Pel,
+    AccountType::Cel,
     AccountType::Other,
 ];
 
@@ -167,10 +184,15 @@ impl<'a> CheckedAccount<'a> {
     }
 }
 
-/// Whether the type shows positions: the investment envelopes, and a crowdfunding account,
-/// whose lines are its loans.
+/// Whether the type shows positions: the investment envelopes, a crowdfunding account, whose
+/// lines are its loans, and an employee savings plan, whose lines are its funds. Positions are
+/// required on the first, and read on the other two when the source gives them.
 fn holds_positions(kind: AccountType) -> bool {
-    kind.is_investment() || kind == AccountType::Crowdfunding
+    kind.is_investment()
+        || matches!(
+            kind,
+            AccountType::Crowdfunding | AccountType::EmployeeSavings
+        )
 }
 
 fn max_amount() -> Decimal {
@@ -318,6 +340,16 @@ fn check_account(found: &mut Found, path: &str, account: &SnapshotAccount) -> Op
     let overdraft = kind == Some(AccountType::Checking);
     found.amount(format!("{path}.balance"), Some(account.balance), overdraft);
     found.amount(format!("{path}.cash"), account.cash, false);
+    // `account.opened_at` only keeps a day after 1900-01-01.
+    if account
+        .opened_at
+        .is_some_and(|day| !(1901..=*PRICE_YEARS.end()).contains(&day.year()))
+    {
+        found.add(
+            format!("{path}.openedAt"),
+            format!("must be a date between 1901 and {}", PRICE_YEARS.end()),
+        );
+    }
     if account.loans.is_some() {
         found.add(
             format!("{path}.loans"),
