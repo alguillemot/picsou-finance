@@ -39,6 +39,9 @@ crate::strict_body! {
 pub struct HookResponse {
     contract_version: u32,
     revision: u32,
+    /// Present while the contract may still change without a transition period.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    experimental: bool,
     /// One entry per account of the snapshot, in its order.
     accounts: Vec<Written>,
 }
@@ -132,6 +135,7 @@ pub async fn push(
     Ok(axum::Json(HookResponse {
         contract_version: snapshot::CONTRACT_VERSION,
         revision: snapshot::REVISION,
+        experimental: snapshot::EXPERIMENTAL,
         accounts,
     })
     .into_response())

@@ -137,6 +137,8 @@ async fn a_snapshot_creates_synced_accounts_with_their_positions_and_the_days_po
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["contractVersion"], 1);
     assert_eq!(body["revision"], picsou::connectors::snapshot::REVISION);
+    // Version 1 may still change without a transition period: every answer says so.
+    assert_eq!(body["experimental"], true);
     let statuses: Vec<_> = body["accounts"]
         .as_array()
         .unwrap()

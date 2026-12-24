@@ -1,6 +1,10 @@
 # Feature: Snapshot hook for a source Picsou has no connector for
 
-> Last updated: 2026-12-22
+> Last updated: 2026-12-24
+
+> **Experimental.** The contract this hook reads, and the hook's own envelope and answer, may
+> still change from one release of Picsou to the next with no transition period:
+> [what that means](./snapshot-contract.md#experimental).
 
 ## Context
 
@@ -70,12 +74,17 @@ The answer lists each account of the snapshot, in its order:
 {
   "contractVersion": 1,
   "revision": 3,
+  "experimental": true,
   "accounts": [
     { "id": "portfolio", "accountId": 41, "status": "CREATED" },
     { "id": "wallet", "status": "SKIPPED_DELETED" }
   ]
 }
 ```
+
+`experimental` is `true` as long as version 1 is
+[experimental](./snapshot-contract.md#experimental), and left out afterwards: a script may log it,
+so that whoever runs it knows to read the changelog before upgrading Picsou.
 
 `status` is `CREATED`, `UPDATED`, `SKIPPED_DELETED` (the member deleted the account; no
 `accountId`) or `SKIPPED_MANUAL` (the member made it a manual account). An account that brought

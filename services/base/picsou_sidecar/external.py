@@ -9,6 +9,10 @@ date not written YYYY-MM-DD). What only Picsou can check stays its own: the acco
 it already stores, the names of its built-in connectors. Picsou remains the
 authority: this is a convenience for the sender, and the contract itself is HTTP
 and JSON.
+
+Version 1 is experimental: as long as docs/features/snapshot-contract.md says so,
+the contract, and these models with it, may change from one release of Picsou to
+the next with no transition period. Run the contract test against each release.
 """
 
 import base64

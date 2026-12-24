@@ -1,6 +1,12 @@
 # Feature: Writing an external connector (the sidecar kit)
 
-> Last updated: 2026-12-23
+> Last updated: 2026-12-24
+
+> **Experimental.** The contract a connector answers may still change from one release of Picsou
+> to the next with no transition period: [what that means](./snapshot-contract.md#experimental).
+> The kit and the reference connector follow it in the same release: build your connector on
+> the base image of the Picsou it runs beside, run the contract test again when you upgrade,
+> and read the changelog first.
 
 ## Context
 

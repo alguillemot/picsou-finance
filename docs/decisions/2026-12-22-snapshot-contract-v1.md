@@ -105,6 +105,14 @@ here; the rest is listed and left out.
     `PEL`, `CEL`) read like `SAVINGS`; `EMPLOYEE_SAVINGS` may hold positions, without being
     required to. Nothing else has to be written for them. The day an account was opened
     (`openedAt`) is kept only when the account has none.
+18. **Version 1 is experimental for a few releases.** The maintainers accepted the choices
+    above on that condition (#1264, 2026-12-24): the contract has had one sender so far, and what
+    real connectors need of it may still change it. While the documentation carries the mention,
+    the contract may change from one release of Picsou to the next with no transition period: a
+    field, a value, a check, an answer or a call can be renamed, removed or made stricter, and
+    `contractVersion` stays 1. Each change is in the changelog of its release. The rules of
+    point 5 hold in full from the release whose changelog lifts the mention; the hook's answer
+    says `"experimental": true` until then.
 
 ## Alternatives considered
 
@@ -195,6 +203,9 @@ Each is an optional field, an accepted value or a new envelope:
   ([feature note](../features/snapshot-contract.md)). The write and the hook that receives a
   snapshot, `POST /mcp/hooks/snapshots`, come next, on these types.
 - `providers::is_fund_code` and `has_security_profile` know one more prefix, `UNLISTED-`.
-- Still to confirm with the maintainers, from section 10 of #1264: the existing `accounts:write`
-  scope (4), the `ext_` prefix and the route name (5), the list of account types and EUR only
-  (7), and marking version 1 experimental (8).
+- Accepted by the maintainers on 2026-12-24, from section 10 of #1264: the existing
+  `accounts:write` scope (4), the `ext_` prefix and the route name (5), the list of account
+  types (7), and version 1 marked experimental for a few releases (8, point 18 above).
+- A sender is tested against the Picsou it runs beside, and its author reads the changelog
+  before upgrading, as long as the mention stands. A snapshot a newer Picsou refuses writes
+  nothing: the accounts stay as the last accepted one left them.

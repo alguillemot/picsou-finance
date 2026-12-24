@@ -1,6 +1,11 @@
 # Feature: Connectors that live outside the repository
 
-> Last updated: 2026-12-23
+> Last updated: 2026-12-24
+
+> **Experimental.** What Picsou asks of a connector (its manifest, its calls, their answers and
+> the snapshot) may still change from one release of Picsou to the next with no transition
+> period: [what that means](./snapshot-contract.md#experimental). An operator who declares a
+> connector checks it against each new release before upgrading.
 
 ## Context
 

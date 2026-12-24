@@ -1,6 +1,9 @@
 # Feature: The snapshot contract (version 1)
 
-> Last updated: 2026-12-22
+> Last updated: 2026-12-24
+
+> **Experimental.** Version 1 may still change from one release of Picsou to the next, with no
+> transition period: see [Experimental](#experimental).
 
 ## Context
 
@@ -367,6 +370,24 @@ connector is refused, whatever its case: built-in code still finds accounts by t
 added within a version raises `revision` (`connectors::snapshot::REVISION`), which a receiver
 tells its senders: one that has seen revision N may use every field listed here up to N, and
 one that sends a newer field to an older Picsou gets the 422 that names it.
+
+### Experimental
+
+Version 1 is experimental for a few releases, so that what the first real connectors need can
+still change it. As long as this section is here:
+
+- the contract may change between two releases of Picsou with **no transition period**: a
+  field, a value, a check, an answer or a call of a connector can be renamed, removed or made
+  stricter, and `contractVersion` stays 1;
+- each change is listed in the changelog of its release, and nowhere else: no release reads
+  both the old form and the new one;
+- a sender is tested against the Picsou it runs beside, and its author reads the changelog
+  before upgrading. A snapshot the new release refuses writes nothing, so the accounts stay
+  as the last accepted snapshot left them until the sender is updated;
+- the hook's answer carries `"experimental": true`.
+
+The mention is lifted by a release's changelog. From that release on the rules of
+[Versions](#versions) hold in full: a change that would break a sender raises `contractVersion`.
 
 ### Key files
 

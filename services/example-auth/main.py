@@ -3,7 +3,9 @@
 It talks to no platform: Example Club does not exist and its data is invented
 (`provider.json`). It exists so that the contract is exercised from both sides,
 and as the folder to copy when writing a real connector
-(docs/features/external-connector-kit.md).
+(docs/features/external-connector-kit.md). The contract is experimental: it may
+change from one release of Picsou to the next with no transition period, and this
+connector changes with it.
 
 Picsou calls it with the key it shares with this connector alone
 (APP_SIDECAR_API_KEY here, APP_EXTERNAL_CONNECTOR_KEY_<ID> on Picsou's side):
