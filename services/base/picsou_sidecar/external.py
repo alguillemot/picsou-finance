@@ -30,7 +30,7 @@ from pydantic.alias_generators import to_camel
 from .app import create_app
 
 CONTRACT_VERSION = 1
-REVISION = 1
+REVISION = 3
 # Picsou says which contract it speaks on every call.
 VERSION_HEADER = "X-Picsou-Contract-Version"
 REVISION_HEADER = "X-Picsou-Contract-Revision"
@@ -121,7 +121,7 @@ def _unique(values: list, says: str) -> None:
 
 # --- the snapshot -------------------------------------------------------------
 
-MAX_ACCOUNTS, MAX_HOLDINGS, MAX_OPERATIONS = 50, 2_000, 5_000
+MAX_ACCOUNTS, MAX_HOLDINGS, MAX_OPERATIONS, MAX_POINTS = 50, 2_000, 5_000, 4_000
 MAX_MANIFEST_BYTES = 64 * 1024  # Picsou reads no manifest larger than this
 _AMOUNT = re.compile(r"-?(?P<whole>[0-9]+)(\.(?P<fraction>[0-9]+))?")
 
@@ -167,7 +167,9 @@ IsoDate = Annotated[str, AfterValidator(_dated)]
 Id = _matching(r"[A-Za-z0-9._-]{1,64}", "must be 1 to 64 letters, digits, dots, dashes or underscores")
 AccountType = Literal["BROKERAGE", "COMPTE_TITRES", "PEA", "ASSURANCE_VIE", "PER", "CRYPTO", "CROWDFUNDING",
                       "CHECKING", "SAVINGS", "OTHER"]
-OperationType = Literal["TRANSFER", "INVESTMENT", "INTEREST", "DIVIDEND", "TAX", "FEE", "OTHER"]
+OperationType = Literal["TRANSFER", "INVESTMENT", "INTEREST", "DIVIDEND", "TAX", "FEE", "OTHER", "BUY", "SELL"]
+TRADES = frozenset({"BUY", "SELL"})
+Ticker = _matching("[A-Za-z0-9.=^-]{1,30}", "must be 1 to 30 letters, digits, dots, dashes, = or ^")
 # The types whose value is their positions: `holdings` is required there, `[]` when empty.
 INVESTMENT_TYPES = frozenset({"BROKERAGE", "COMPTE_TITRES", "PEA", "ASSURANCE_VIE", "PER", "CRYPTO"})
 CASH_TYPES = frozenset({"CHECKING", "SAVINGS"})
@@ -180,7 +182,7 @@ class Holding(Strict):
     name: _text(255, utf16=True)
     isin: Annotated[str, AfterValidator(_isin)] | None = None
     # A market symbol, trusted as one: leave it out for a position no market quotes.
-    ticker: _matching("[A-Za-z0-9.=^-]{1,30}", "must be 1 to 30 letters, digits, dots, dashes, = or ^") | None = None
+    ticker: Ticker | None = None
     quantity: Unsigned
     average_buy_in: Unsigned | None = None  # per unit, in the account's currency
     unit_price: Unsigned | None = None  # per unit, in quote_currency
@@ -199,7 +201,13 @@ class Holding(Strict):
 
 
 class Operation(Strict):
-    """One posted operation of a cash account, known by its `external_id`."""
+    """One posted operation, known by its `external_id`: of the cash of a cash account, or a
+    trade (`BUY`, `SELL`) of a position, on the account that holds it (revision 2).
+
+    A trade names its position by `holding_id`, the id it has or had in `holdings`, with a
+    quantity and a unit price. When the position is sold out and no longer listed, `isin`,
+    `ticker` and `name` say what it was. A trade changes no position: the lines stay `holdings`.
+    """
 
     external_id: _matching("[!-~]{1,96}", "must be 1 to 96 printable ASCII characters without spaces")
     date: IsoDate
@@ -207,12 +215,43 @@ class Operation(Strict):
     amount: Amount  # signed: money leaving the account is negative, whatever the type
     type: OperationType
     counterparty: _text(255, utf16=True) | None = None
+    holding_id: Id | None = None
+    isin: Annotated[str, AfterValidator(_isin)] | None = None
+    ticker: Ticker | None = None
+    name: _text(255, utf16=True) | None = None
+    quantity: Unsigned | None = None  # the units traded, above zero: the type says which way
+    unit_price: Unsigned | None = None  # per unit, in the account's currency, fees left out
+    fees: Unsigned | None = None  # what the trade cost on top, already counted in `amount`
 
     @model_validator(mode="after")
     def _moves_money(self):
         if Decimal(self.amount) == 0:
             raise ValueError("amount must not be zero")
+        said = {"holdingId": self.holding_id, "isin": self.isin, "ticker": self.ticker, "name": self.name,
+                "quantity": self.quantity, "unitPrice": self.unit_price, "fees": self.fees}
+        if self.type not in TRADES:
+            given = next((field for field, value in said.items() if value is not None), None)
+            if given:
+                raise ValueError(f"{given} is only read on a BUY or SELL")
+            return self
+        for field in ("holdingId", "quantity", "unitPrice"):
+            if said[field] is None:
+                raise ValueError(f"{field} is required on a BUY or SELL")
+        if Decimal(self.quantity) == 0:
+            raise ValueError("quantity must not be zero")
+        # Only the direction is checked: taxes and rounding stand between amount and quantity x price.
+        if (self.type == "BUY") != (Decimal(self.amount) < 0):
+            raise ValueError("amount must be negative on a BUY and positive on a SELL")
         return self
+
+
+class Point(Strict):
+    """What an account was worth at the end of a past day (revision 3). Picsou creates the day,
+    or corrects the point it had worked out; a statement the member typed is never touched."""
+
+    date: IsoDate  # before today: today's point is the account's `balance`
+    balance: Amount
+    invested: Unsigned | None = None  # what the content had cost by then, when the provider says
 
 
 class Account(Strict):
@@ -230,14 +269,17 @@ class Account(Strict):
     cash: Unsigned | None = None
     holdings: list[Holding] | None = Field(default=None, max_length=MAX_HOLDINGS)
     transactions: list[Operation] | None = Field(default=None, max_length=MAX_OPERATIONS)
+    # Past days only. Left out, nothing stored is touched: absent never erases.
+    history: list[Point] | None = Field(default=None, max_length=MAX_POINTS)
 
     @model_validator(mode="after")
     def _fits_its_type(self):
         if self.type != "CHECKING" and Decimal(self.balance) < 0:
             raise ValueError("balance must be greater than or equal to 0: only a CHECKING account is overdrawn")
-        if self.transactions is not None and self.type not in CASH_TYPES:
-            raise ValueError("transactions is only read on a CHECKING or SAVINGS account")
-        _unique([o.external_id for o in self.transactions or []], "externalId must be unique in the account")
+        _unique([point.date for point in self.history or []], "a history date must be unique in the account")
+        if self.type != "CHECKING" and any(Decimal(point.balance) < 0 for point in self.history or []):
+            raise ValueError("a history balance must be greater than or equal to 0")
+        self._reads_its_operations()
         if self.holdings is None:
             if self.type in INVESTMENT_TYPES:
                 raise ValueError("holdings is required on this account type ([] when it holds nothing)")
@@ -256,6 +298,32 @@ class Account(Strict):
         if abs(self._cost()) >= 10**12:
             raise ValueError("holdings cost more than 10^12 together: check averageBuyIn, quantity and pnl")
         return self
+
+    def _reads_its_operations(self) -> None:
+        """A cash account gives the operations of its cash, one that holds positions its trades."""
+        holds_positions = self.type in INVESTMENT_TYPES | {"CROWDFUNDING"}
+        if self.transactions is not None and self.type not in CASH_TYPES and not holds_positions:
+            raise ValueError("transactions is only read on a CHECKING or SAVINGS account, or on one that holds positions")
+        _unique([o.external_id for o in self.transactions or []], "externalId must be unique in the account")
+        held = {holding.id: holding for holding in self.holdings or []}
+        for operation in self.transactions or []:
+            trade = operation.type in TRADES
+            if holds_positions and not trade:
+                raise ValueError("an operation must be BUY or SELL on an account that holds positions")
+            if trade and not holds_positions:
+                raise ValueError("BUY and SELL are only read on an account that holds positions")
+            if not trade:
+                continue
+            position = held.get(operation.holding_id)
+            if position is None:
+                if self.type == "CRYPTO" and operation.ticker is None:
+                    raise ValueError("ticker is required on a CRYPTO account")
+                continue
+            # The position says what the instrument is: a trade never names another one.
+            if operation.isin is not None and operation.isin.upper() != (position.isin or "").upper():
+                raise ValueError("a trade's isin must be the one of the position holdingId names")
+            if operation.ticker is not None and operation.ticker != position.ticker:
+                raise ValueError("a trade's ticker must be the one of the position holdingId names")
 
     def _cost(self) -> Decimal:
         """What the content cost, as Picsou works it out: the balance once a position gives no cost."""

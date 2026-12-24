@@ -28,6 +28,8 @@ PORTFOLIO = {"id": "portfolio", "name": "Portfolio", "type": "BROKERAGE", "curre
 CASH = {"id": "cash", "name": "Cash", "type": "CHECKING", "currency": "EUR", "balance": "-5.00"}
 OPERATION = {"externalId": "op-1", "date": "2026-01-15", "description": "Top-up", "amount": "50.00",
              "type": "TRANSFER"}
+TRADE = {"externalId": "t-1", "date": "2026-01-15", "description": "Order", "amount": "-100.00", "type": "BUY",
+         "holdingId": "a", "quantity": "1", "unitPrice": "100"}
 MANIFEST = {
     "contractVersion": 1,
     "name": "Sample Source",
@@ -73,8 +75,11 @@ class ContractCase(unittest.TestCase):
 class SnapshotTest(ContractCase):
     def test_a_snapshot_is_read_and_written_back_as_it_was(self):
         document = snapshot(
-            portfolio({"cash": "0"}, {"isin": "FR0019990001", "pnl": "-20.00", "priceDate": "2026-09-30"}),
-            {**CASH, "transactions": [OPERATION]},
+            portfolio({"cash": "0", "transactions": [{**TRADE, "fees": "1.00"}]},
+                      {"isin": "FR0019990001", "pnl": "-20.00", "priceDate": "2026-09-30"}),
+            {**CASH, "transactions": [OPERATION],
+             "history": [{"date": "2018-01-01", "balance": "1000.00", "invested": "1000.00"},
+                         {"date": "2018-02-01", "balance": "-10.00"}]},
         )
         read = Snapshot.model_validate(document)
         self.assertEqual(read.document(), document)
@@ -123,7 +128,14 @@ class SnapshotTest(ContractCase):
             ({**CASH, "holdings": [HOLDING]}, "holdings must be empty on this account type"),
             (portfolio({"holdings": None}), "holdings is required on this account type"),
             (changed(PORTFOLIO, "holdings", ...), "holdings is required on this account type"),
-            (portfolio({"transactions": []}), "transactions is only read on a CHECKING or SAVINGS account"),
+            ({**CASH, "type": "OTHER", "balance": "5", "transactions": []},
+             "transactions is only read on a CHECKING or SAVINGS account"),
+            ({**CASH, "history": [{"date": "2018-01-01", "balance": "1"}] * 2}, "a history date must be unique"),
+            ({**CASH, "type": "SAVINGS", "balance": "5", "history": [{"date": "2018-01-01", "balance": "-1"}]},
+             "a history balance must be greater than or equal to 0"),
+            ({**CASH, "history": [{"date": "2018-01-01", "balance": "1", "invested": "-1"}]},
+             "must be greater than or equal to 0"),
+            ({**CASH, "history": [{"date": "01/01/2018", "balance": "1"}]}, "must be a date between 1900 and 2100"),
             (portfolio({"cash": "-1"}), "must be greater than or equal to 0"),
             (portfolio({"type": "CRYPTO"}), "ticker is required on a CRYPTO account"),
             ({**CASH, "transactions": [OPERATION, OPERATION]}, "externalId must be unique"),
@@ -189,7 +201,9 @@ class SnapshotTest(ContractCase):
             ({"externalId": "op 1"}, "printable ASCII characters without spaces"),
             ({"externalId": "x" * 97}, "printable ASCII characters without spaces"),
             ({"amount": "0.00"}, "amount must not be zero"),
-            ({"type": "BUY"}, "Input should be 'TRANSFER'"),
+            ({"type": "CARD"}, "Input should be 'TRANSFER'"),
+            ({"type": "BUY"}, "holdingId is required on a BUY or SELL"),
+            ({"quantity": "1"}, "quantity is only read on a BUY or SELL"),
             ({"type": ...}, "Field required"),
             ({"date": "2026-1-5"}, "must be a date between 1900 and 2100"),
             ({"counterparty": ""}, "must be 1 to 255 printable characters"),
@@ -197,6 +211,33 @@ class SnapshotTest(ContractCase):
             with self.subTest(operation=operation):
                 sent = {key: value for key, value in {**OPERATION, **operation}.items() if value is not ...}
                 self.assert_refused(Snapshot, snapshot({**CASH, "transactions": [sent]}), says)
+
+    def test_each_rule_of_a_trade_is_the_backend_s(self):
+        for trade, says in (
+            ({"holdingId": ...}, "holdingId is required on a BUY or SELL"),
+            ({"quantity": ...}, "quantity is required on a BUY or SELL"),
+            ({"unitPrice": ...}, "unitPrice is required on a BUY or SELL"),
+            ({"quantity": "0"}, "quantity must not be zero"),
+            ({"fees": "-1"}, "must be greater than or equal to 0"),
+            ({"amount": "100.00"}, "amount must be negative on a BUY and positive on a SELL"),
+            ({"type": "SELL"}, "amount must be negative on a BUY and positive on a SELL"),
+            ({"isin": "FR0019990001"}, "a trade's isin must be the one of the position"),
+            ({"ticker": "ACME"}, "a trade's ticker must be the one of the position"),
+            ({"type": "DIVIDEND"}, "holdingId is only read on a BUY or SELL"),
+        ):
+            with self.subTest(trade=trade):
+                sent = {key: value for key, value in {**TRADE, **trade}.items() if value is not ...}
+                self.assert_refused(Snapshot, snapshot(portfolio({"transactions": [sent]})), says)
+        self.assert_refused(Snapshot, snapshot(portfolio({"transactions": [OPERATION]})),
+                            "an operation must be BUY or SELL on an account that holds positions")
+        self.assert_refused(Snapshot, snapshot({**CASH, "transactions": [TRADE]}),
+                            "BUY and SELL are only read on an account that holds positions")
+        # A position sold out is no longer listed: the trade says itself what it was.
+        sold = {**TRADE, "type": "SELL", "amount": "100.00", "holdingId": "gone", "isin": "FR0019990001",
+                "name": "Gone"}
+        Snapshot.model_validate(snapshot(portfolio({"transactions": [sold]})))
+        self.assert_refused(Snapshot, snapshot(portfolio({"type": "CRYPTO", "transactions": [sold]}, {"ticker": "BTC"})),
+                            "ticker is required on a CRYPTO account")
 
     def test_the_lists_are_capped(self):
         many = [{**CASH, "id": f"a{i}"} for i in range(external.MAX_ACCOUNTS + 1)]
