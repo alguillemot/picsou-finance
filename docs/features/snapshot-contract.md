@@ -65,7 +65,7 @@ own `currency`. A field the table does not list is refused.
 | account `id` | required | the source's own id, stable: 1 to 64 of `A-Z a-z 0-9 . _ -`, unique in the snapshot |
 | account `name` | required | at most 100 characters |
 | account `type` | required | `BROKERAGE`, `COMPTE_TITRES`, `PEA`, `ASSURANCE_VIE`, `PER`, `CRYPTO`, `CROWDFUNDING`, `EMPLOYEE_SAVINGS`, `CHECKING`, `SAVINGS`, `LIVRET_A`, `LDDS`, `LEP`, `LIVRET_JEUNE`, `PEL`, `CEL` or `OTHER` |
-| account `currency` | required | `EUR`, the only one this version reads |
+| account `currency` | required | `EUR`; another ISO 4217 code only on an account that is a balance alone (see "Another currency") |
 | account `balance` | required | not negative, except on `CHECKING` (an overdraft) |
 | account `cash` | optional | uninvested cash, only with `holdings` |
 | account `openedAt` | optional | the day the account was opened, 1901 to today; kept only when the account has none, so a day the member typed, or one already known, stays |
@@ -267,6 +267,25 @@ A write says what it did with each account's days: `created`, `updated`, `unchan
 `skippedManual`. Only the days of the accounts the source owns are ever read or written, and no
 day is ever removed.
 
+### Another currency
+
+An account that is a balance alone may be in another currency than the euro: a pocket in
+dollars at a bank, a savings account in pounds. Its `balance` is in its own `currency`, an
+ISO 4217 code in capitals that Picsou knows (`USD`, `GBP`; not a metal such as `XAU`). The
+account is stored in that currency with the amount as given, as a bank account in dollars read
+by a built-in connector, and the day's point on its curve is its worth in euros at the day's
+rate. When no rate is known, the balance is saved and no point is drawn: the next snapshot, or
+the daily job, draws it.
+
+Everything else a snapshot writes is stored in euros, and this version converts none of it.
+In another currency than the euro:
+
+- an account whose type holds positions is refused on `currency` (422);
+- `transactions` and `history` are refused, each by its name (422).
+
+A source that reads such an account converts it itself and sends it in `EUR`, or sends its
+balance alone.
+
 ### The checks
 
 `connectors::snapshot::validate` checks the document alone, the same way whoever sends it, and
@@ -349,6 +368,9 @@ one that sends a newer field to an older Picsou gets the 422 that names it.
 - A past day is corrected whoever worked it out, since nothing stored tells a value read live
   from one carried forward: a source that sends `history` is taken as the authority on every
   day it names. It should name only the days it knows.
+- A currency Picsou finds no rate for leaves the account without a point on its curve, and its
+  balance counts unconverted in the totals until a rate is known, as for any account in that
+  currency.
 - The way an operation was paid (card, direct debit, cheque) is not in this version; it is
   another dimension than the type, and can come as an optional field.
 - The list of built-in names (`BUILT_IN_NAMES`) is kept by hand; a unit test fails when a
@@ -386,6 +408,13 @@ Through the hook (`backend-rs/tests/integration/mcp/snapshot_history.rs`):
   point corrected with its cost kept, a typed statement left alone, another connector's account
   untouched, and nothing erased when `history` is left out.
 - `a_past_day_outside_the_contract_names_its_field_and_nothing_is_written`: today and after.
+
+Through the hook (`backend-rs/tests/integration/mcp/snapshot_currency.rs`):
+- `a_balance_in_dollars_is_kept_in_dollars_and_its_point_is_drawn_in_euros`: and the account
+  follows when the source gives it in euros again.
+- `a_balance_in_dollars_without_a_rate_is_saved_without_a_point`.
+- `what_is_stored_in_euros_is_refused_by_name_in_another_currency`: positions, operations, past
+  days, and a code that is no currency.
 
 ## Links
 

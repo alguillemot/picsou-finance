@@ -18,8 +18,9 @@ use crate::connectors::sidecar::{JobError, JobResult};
 use crate::db::DbHandle;
 use crate::error::AppError;
 use crate::ledger::categorize::{self, CategorizationContext};
-use crate::ledger::model::HoldingDraft;
+use crate::ledger::model::{Account, HoldingDraft};
 use crate::ledger::prices::PriceNeeds;
+use crate::ledger::valuation::{self, SnapshotContext};
 use crate::ledger::{accounts, holdings, members};
 
 /// A new account's colour, until its member picks one.
@@ -111,6 +112,19 @@ pub fn price_needs(target: Target<'_>, snapshot: &Checked<'_>) -> PriceNeeds {
     needs
 }
 
+/// The exchange rates [`write`] is about to read: one for each account kept in another currency
+/// than the euro. The push route asks for them alone, since nothing else it writes is priced.
+pub fn rate_needs(snapshot: &Checked<'_>) -> PriceNeeds {
+    let mut needs = PriceNeeds::default();
+    for checked in snapshot.accounts() {
+        let currency = &checked.account().currency;
+        if currency != "EUR" {
+            needs.currency(currency);
+        }
+    }
+    needs
+}
+
 async fn write_account(
     state: &AppState,
     conn: &mut DbHandle<'_>,
@@ -182,8 +196,11 @@ async fn write_account(
         .flatten()
         .map(|holding| draft(holding, &external_id, synced_at))
         .collect();
-    let mut saved =
-        portfolio::write(state, conn, target.member_id, &data, &drafts, synced_at).await?;
+    let mut saved = if account.currency == "EUR" {
+        portfolio::write(state, conn, target.member_id, &data, &drafts, synced_at).await?
+    } else {
+        write_foreign_balance(state, conn, target, &data, &account.currency, synced_at).await?
+    };
     // Kept only when the account has none: a day the member typed is never replaced, and a
     // source that stops giving one erases nothing.
     if let (Some(known), Some(opened)) = (&mut saved, account.opened_at)
@@ -230,6 +247,36 @@ async fn write_account(
         classified,
         logos,
     })
+}
+
+/// [`portfolio::write`] for an account in another currency, which is a balance alone: the amount
+/// is kept in the account's own currency, as a bank sync keeps a dollar account, and the day's
+/// point is its worth in euros. Without a rate no point is drawn, and the next snapshot draws it.
+/// None when the member deleted the account or keeps it by hand.
+async fn write_foreign_balance(
+    state: &AppState,
+    conn: &mut DbHandle<'_>,
+    target: Target<'_>,
+    data: &PortfolioAccount<'_>,
+    currency: &str,
+    synced_at: DateTime<Utc>,
+) -> JobResult<Option<Account>> {
+    let Some(mut saved) =
+        portfolio::upsert_account(state, conn, target.member_id, data, synced_at).await?
+    else {
+        return Ok(None);
+    };
+    let (today, now) = (state.clock.today(), state.clock.now());
+    // The shared upsert writes an account in euros: here its balance is in `currency`.
+    saved.currency = currency.to_owned();
+    saved.cash_balance = None;
+    let saved = accounts::update(&mut *conn, &saved, now).await?;
+    // The type holds no positions: what an earlier snapshot left under another type goes.
+    holdings::replace_all(&mut *conn, saved.id, &[], now).await?;
+    let prices = &*state.ledger.prices;
+    let ctx = SnapshotContext { prices, today, now };
+    valuation::upsert_synced_snapshot(&mut *conn, &ctx, &saved, data.balance_eur, today).await?;
+    Ok(Some(saved))
 }
 
 fn refused(checked: &CheckedAccount<'_>, field: &str, message: &str) -> JobError {

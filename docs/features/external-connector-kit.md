@@ -66,6 +66,7 @@ The contract itself is HTTP and JSON; another language works, without the kit.
    | Trades | `Operation(type="BUY" \| "SELL", holding_id=…, quantity=…, unit_price=…, fees=…)` | on the account that holds the position; they change no position |
    | Past days | `Account(history=[Point(date=…, balance=…, invested=…)])` | before today; a statement the member typed is never touched |
    | The day an account was opened | `Account(opened_at=…)` | kept only when Picsou has none |
+   | A balance in another currency | `Account(currency="USD", balance=…)` | only an account that is a balance alone: no positions, operations or past days; Picsou converts it |
    | Where a position belongs | `Holding(sector=…)` or `sectors=[Weight(…)]`, `country=…` or `countries=[Weight(…)]`, `wealth_tier=…` | Picsou's codes (`SECTORS`); sector and country are written for a position no market quotes |
    | A position's logo | `Holding(logo=png_logo(bytes), logo_dark=…)` | written for a position no market quotes |
    | The connector's logo | `logo` and `logoDark` in `manifest.json` | shown on the Connections page |

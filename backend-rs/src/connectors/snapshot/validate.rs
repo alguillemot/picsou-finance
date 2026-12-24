@@ -17,6 +17,7 @@ use super::{CONTRACT_VERSION, logo};
 use crate::error::{AppError, FieldErrors};
 use crate::ledger::model::{AccountType, WealthTier, normalize_isin};
 use crate::ledger::sidecar::SidecarErrorCode;
+use crate::sync::simplefin::currency;
 
 pub const MAX_ACCOUNTS: usize = 50;
 pub const MAX_HOLDINGS: usize = 2_000;
@@ -330,12 +331,7 @@ fn check_account(found: &mut Found, path: &str, account: &SnapshotAccount) -> Op
             format!("must be one of {}", accepted.join(", ")),
         );
     }
-    if account.currency != "EUR" {
-        found.add(
-            format!("{path}.currency"),
-            "must be EUR: this version reads no other currency",
-        );
-    }
+    check_currency(found, path, account, kind);
     // Only a current account can be overdrawn.
     let overdraft = kind == Some(AccountType::Checking);
     found.amount(format!("{path}.balance"), Some(account.balance), overdraft);
@@ -392,6 +388,43 @@ fn check_account(found: &mut Found, path: &str, account: &SnapshotAccount) -> Op
         check_holdings(found, path, &account.id, holdings, crypto);
     }
     kind
+}
+
+/// Another currency than the euro is read on an account that is a balance alone: its amount is
+/// kept as the source gives it and Picsou converts it, as it does for a bank account in dollars.
+/// Positions, operations and past days are all stored in euros, and this version converts none.
+fn check_currency(
+    found: &mut Found,
+    path: &str,
+    account: &SnapshotAccount,
+    kind: Option<AccountType>,
+) {
+    if account.currency == "EUR" {
+        return;
+    }
+    if !currency::has_minor_unit(&account.currency) {
+        found.add(
+            format!("{path}.currency"),
+            "must be the ISO 4217 code of a currency, in capitals (EUR, USD)",
+        );
+        return;
+    }
+    if kind.is_some_and(holds_positions) {
+        found.add(
+            format!("{path}.currency"),
+            "must be EUR on an account that holds positions: this version converts none",
+        );
+    }
+    let in_euros = [
+        ("transactions", account.transactions.is_some()),
+        ("history", account.history.is_some()),
+    ];
+    for (field, _) in in_euros.iter().filter(|(_, sent)| *sent) {
+        found.add(
+            format!("{path}.{field}"),
+            "is only read on an account in EUR: this version converts none",
+        );
+    }
 }
 
 fn check_holdings(

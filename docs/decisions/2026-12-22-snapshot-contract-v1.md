@@ -23,8 +23,12 @@ here; the rest is listed and left out.
    (`connectors/snapshot/`), which a connector written in the backend calls on the same type. A
    session is stored whatever becomes of the snapshot, as La Première Brique does today, and no
    way of signing in ever shows in the snapshot.
-2. **The currency belongs to the account** (`currency`, required), not to the snapshot. Version 1
-   reads `EUR` only. An account's amounts are in its own currency.
+2. **The currency belongs to the account** (`currency`, required), not to the snapshot. An
+   account's amounts are in its own currency. Another currency than the euro is read where
+   Picsou already converts one: on an account that is a balance alone, stored in its currency
+   as a bank account in dollars is, its day's point drawn in euros when a rate is known and
+   left out otherwise. Positions, operations and past days are stored in euros, so each is
+   refused by name on an account in another currency.
 3. **Absent is not empty.** `holdings: []` says the account holds nothing; `holdings` absent says
    the snapshot does not carry them. Version 1 writes an account without positions from its
    balance alone, and refuses the absent form when positions are stored: nothing is ever left

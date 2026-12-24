@@ -78,6 +78,14 @@ pub async fn push(
         return Err(AppError::Validation(errors));
     }
     let checked = snapshot::validate(&req.snapshot)?;
+    // A balance in another currency is converted inside the write: its rate is asked first, so
+    // no provider is awaited while the transaction holds the database.
+    let rates = snapshot::rate_needs(&checked);
+    state
+        .ledger
+        .prices
+        .prefetch(&rates, state.clock.today())
+        .await;
     let mut tx = state.db.begin().await?;
     let written = snapshot::write(
         &state,
