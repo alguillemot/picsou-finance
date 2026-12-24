@@ -1,6 +1,8 @@
 //! The operations of a pushed snapshot (#1264): booked once, corrected in place when the source
 //! sends them again with other figures, and never against what the member set by hand.
 
+use std::time::Duration;
+
 use picsou::ledger::accounts::{self, NewAccount};
 use picsou::ledger::model::{AccountType, NewTransaction, Transaction, TransactionType};
 use picsou::ledger::transactions;
@@ -211,6 +213,83 @@ async fn an_operation_sent_again_with_other_figures_is_corrected_in_place() {
     );
     // An automatic one follows the type.
     assert_eq!(slug(&f.app, &after[1]).await.as_deref(), Some("impots"));
+}
+
+/// The member files an operation by hand while a snapshot that has already read it is correcting
+/// the account: the correction is written, and the category stays the member's.
+#[tokio::test]
+async fn a_category_filed_by_hand_while_a_snapshot_corrects_the_row_is_kept() {
+    let f = fixture().await;
+    let first = json!([
+        operation("op-1", "2026-01-12", "-40.00", "OTHER", "Club dinner"),
+        operation("op-2", "2026-01-13", "-12.00", "OTHER", "Club shop"),
+    ]);
+    let (id, _) = push_wallet(&f, first).await;
+    let created = f
+        .alice
+        .post("/api/categories")
+        .json(&json!({"name": "Gifts", "kind": "EXPENSE"}))
+        .send()
+        .await;
+    assert_eq!(created.status, 201, "{}", created.text());
+    let gifts = created.json()["id"].as_i64().unwrap();
+    let stored = rows(&f.app, id).await;
+    let row_of = |external_id: &str| {
+        let found = stored
+            .iter()
+            .find(|row| row.external_id.as_deref() == Some(external_id));
+        found.unwrap().id
+    };
+    let (dinner, shop) = (row_of("op-1"), row_of("op-2"));
+
+    // The snapshot has read both rows when it waits for the first one.
+    let mut busy = f.app.state.db.begin().await.unwrap();
+    picsou::db::query("UPDATE \"transaction\" SET description = description WHERE id = $1")
+        .bind(dinner)
+        .execute(&mut busy)
+        .await
+        .unwrap();
+    let corrected = wallet(json!([
+        operation("op-1", "2026-01-12", "-45.00", "OTHER", "Club dinner"),
+        operation("op-2", "2026-01-13", "-15.00", "OTHER", "Club shop"),
+    ]));
+    let path = format!("/api/transactions/{shop}/category");
+    let sqlite = f.app.state.db.is_sqlite();
+    let filed = tokio::sync::Notify::new();
+    let ((status, answer), by_hand, ()) = tokio::join!(
+        push(&f.app, &f.key, &corrected),
+        async {
+            f.app.wait_for_blocked(1).await;
+            let response = f
+                .alice
+                .put(&path)
+                .json(&json!({"categoryId": gifts}))
+                .send()
+                .await;
+            filed.notify_one();
+            response
+        },
+        async {
+            if sqlite {
+                // One writer: the member's request waits for this one too.
+                tokio::time::sleep(Duration::from_millis(300)).await;
+            } else {
+                filed.notified().await;
+            }
+            busy.commit().await.unwrap();
+        },
+    );
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(by_hand.status, 204, "{}", by_hand.text());
+
+    let after = rows(&f.app, id).await;
+    let shop = after.iter().find(|row| row.id == shop).unwrap();
+    assert_eq!(shop.amount, d("-15"), "the source's correction");
+    assert_eq!(
+        (shop.category_id, shop.category_manual),
+        (Some(gifts), true),
+        "the member's choice"
+    );
 }
 
 #[tokio::test]

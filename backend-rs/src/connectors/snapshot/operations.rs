@@ -298,7 +298,7 @@ async fn correct(
         row.quantity = trade.quantity;
         row.price_per_unit = trade.price_per_unit;
         row.fees = trade.fees;
-        transactions::update(&mut *conn, &row).await?;
+        transactions::update_synced(&mut *conn, &row, before.category_id).await?;
         return Ok(());
     }
     let merchant_by_hand = {
@@ -349,7 +349,8 @@ async fn correct(
         row.merchant_label.clone_from(&before.merchant_label);
         row.merchant_brand_id = before.merchant_brand_id;
     }
-    transactions::update(&mut *conn, &row).await?;
+    // The row was read a moment ago: a category the member filed since then is theirs.
+    transactions::update_synced(&mut *conn, &row, before.category_id).await?;
     if moved && was_transfer && !before.category_manual {
         release_other_leg(conn, member_id, &before, ctx).await?;
     }
@@ -407,10 +408,11 @@ async fn release_other_leg(
         );
         return Ok(());
     };
+    let read_category = leg.category_id;
     leg.category_id = None;
     leg.ai_suggested_category_id = None;
     leg.ai_confidence = None;
     categorize::auto_categorize(&mut leg, ctx);
-    transactions::update(&mut *conn, &leg).await?;
+    transactions::update_synced(&mut *conn, &leg, read_category).await?;
     Ok(())
 }
