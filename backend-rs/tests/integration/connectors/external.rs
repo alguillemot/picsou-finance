@@ -39,11 +39,12 @@ pub fn manifest() -> Value {
 /// A connector answering `answer` for its manifest, to the key and the contract headers only.
 pub async fn connector(key: &str, answer: ResponseTemplate) -> MockServer {
     let server = MockServer::start().await;
+    let revision = picsou::connectors::snapshot::REVISION.to_string();
     Mock::given(method("GET"))
         .and(path("/manifest"))
         .and(header("X-Picsou-Sidecar-Key", key))
         .and(header("X-Picsou-Contract-Version", "1"))
-        .and(header("X-Picsou-Contract-Revision", "1"))
+        .and(header("X-Picsou-Contract-Revision", revision.as_str()))
         .respond_with(answer)
         .mount(&server)
         .await;
@@ -143,7 +144,7 @@ async fn a_manifest_outside_the_contract_names_its_fields() {
         connector(KEY, challenge).await,
         connector(
             KEY,
-            ResponseTemplate::new(200).set_body_string("x".repeat(70_000)),
+            ResponseTemplate::new(200).set_body_string("x".repeat(170_000)),
         )
         .await,
     ];

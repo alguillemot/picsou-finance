@@ -2844,6 +2844,7 @@ async fn tools_call_enforces_timeout() {
 
 mod snapshot_history;
 mod snapshot_hook;
+mod snapshot_lines;
 mod snapshot_operations;
 
 #[tokio::test]

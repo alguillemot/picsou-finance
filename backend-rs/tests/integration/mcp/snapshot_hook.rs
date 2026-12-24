@@ -809,3 +809,77 @@ async fn a_body_over_the_limit_or_not_json_is_refused_before_anything_is_read() 
     assert_eq!(truncated.status(), StatusCode::BAD_REQUEST);
     assert!(accounts_of(&f.app, f.member_id).await.is_empty());
 }
+
+#[tokio::test]
+async fn a_savings_book_and_an_employee_plan_are_read_and_an_opening_day_is_kept_once() {
+    let f = fixture().await;
+    let snapshot = |opened: Value| {
+        let mut book = json!({
+            "id": "book", "name": "My Club book", "type": "LIVRET_A", "currency": "EUR",
+            "balance": "1000.00",
+        });
+        if !opened.is_null() {
+            book["openedAt"] = opened;
+        }
+        envelope(json!([
+            book,
+            {"id": "plan", "name": "My Club plan", "type": "EMPLOYEE_SAVINGS", "currency": "EUR",
+             "balance": "500.00",
+             "holdings": [{"id": "fund-1", "name": "Harbor Balanced Fund", "quantity": "5",
+                 "value": "500.00"}]},
+            // Positions are read on a plan, never required: a balance alone is an account too.
+            {"id": "bare", "name": "My Club bare plan", "type": "EMPLOYEE_SAVINGS",
+             "currency": "EUR", "balance": "50.00"},
+        ]))
+    };
+    let day = |year: i32| chrono::NaiveDate::from_ymd_opt(year, 1, 1).unwrap();
+
+    let (status, body) = push(&f.app, &f.key, &snapshot(json!("2018-01-01"))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let book = account(&f.app, f.member_id, "ext_my-club_book")
+        .await
+        .unwrap();
+    let plan = account(&f.app, f.member_id, "ext_my-club_plan")
+        .await
+        .unwrap();
+    let bare = account(&f.app, f.member_id, "ext_my-club_bare")
+        .await
+        .unwrap();
+    assert_eq!(book.account_type, AccountType::LivretA);
+    assert_eq!(plan.account_type, AccountType::EmployeeSavings);
+    assert_eq!(positions(&f.app, plan.id).await.len(), 1);
+    for (id, worth) in [(book.id, 1000.0), (plan.id, 500.0), (bare.id, 50.0)] {
+        assert_eq!(live_value(&f.alice, id).await, Some(worth));
+    }
+    assert_eq!((book.opened_at, plan.opened_at), (Some(day(2018)), None));
+
+    // Another day, then none: the day the account has stays, since absent never erases and a
+    // day already known is not the source's to change.
+    for opened in [json!("2019-01-01"), Value::Null] {
+        let (status, body) = push(&f.app, &f.key, &snapshot(opened)).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let book = account(&f.app, f.member_id, "ext_my-club_book")
+            .await
+            .unwrap();
+        assert_eq!(book.opened_at, Some(day(2018)));
+    }
+
+    // The test clock is on 2026-01-15.
+    for (opened, word) in [("1900-06-01", "between 1901"), ("2026-01-16", "future")] {
+        let (status, body) = push(&f.app, &f.key, &snapshot(json!(opened))).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+        let message = body["errors"]["snapshot.accounts[0].openedAt"]
+            .as_str()
+            .unwrap_or_default();
+        assert!(message.contains(word), "{body}");
+    }
+    // A savings book holds no positions, whichever book it is.
+    let with_positions = envelope(json!([{
+        "id": "book", "name": "My Club book", "type": "PEL", "currency": "EUR", "balance": "10.00",
+        "holdings": [{"id": "fund-1", "name": "Harbor Balanced Fund", "quantity": "1",
+            "value": "10.00"}],
+    }]));
+    let (status, body) = push(&f.app, &f.key, &with_positions).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert!(body["errors"]["snapshot.accounts[0].holdings"].is_string());
+}
