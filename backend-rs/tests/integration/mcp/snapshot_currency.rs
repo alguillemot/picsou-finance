@@ -29,18 +29,25 @@ async fn fixture(app: TestApp) -> Fixture {
     }
 }
 
+const DOLLAR: &str = "/v8/finance/chart/USDEUR=X";
+
+/// The provider's answer: 0.9 euro for a dollar.
+fn ninety_cents() -> ResponseTemplate {
+    ResponseTemplate::new(200).set_body_json(json!({
+        "chart": {"result": [{
+            "meta": {"currency": "EUR", "regularMarketPrice": 0.9},
+            "timestamp": [1768471200],
+            "indicators": {"quote": [{"close": [0.9]}]}
+        }], "error": null}
+    }))
+}
+
 /// A rate provider that gives 0.9 euro for a dollar.
 async fn dollar_at_ninety_cents() -> MockServer {
     let yahoo = MockServer::start().await;
     Mock::given(method("GET"))
-        .and(path("/v8/finance/chart/USDEUR=X"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "chart": {"result": [{
-                "meta": {"currency": "EUR", "regularMarketPrice": 0.9},
-                "timestamp": [1768471200],
-                "indicators": {"quote": [{"close": [0.9]}]}
-            }], "error": null}
-        })))
+        .and(path(DOLLAR))
+        .respond_with(ninety_cents())
         .mount(&yahoo)
         .await;
     yahoo
@@ -96,6 +103,35 @@ async fn a_balance_in_dollars_is_kept_in_dollars_and_its_point_is_drawn_in_euros
     let drawn: Vec<_> = points(&f.app, stored.id).await;
     assert_eq!(drawn.len(), 1, "{drawn:?}");
     assert_eq!(drawn[0].0, d("1000"));
+}
+
+/// The rate is the only thing the write prices, and it is asked before the transaction opens:
+/// a provider that takes its time keeps no other write waiting.
+#[tokio::test]
+async fn the_rate_of_a_balance_in_dollars_is_asked_before_the_writer_opens() {
+    use crate::writer_free::{Slow, stays_writable_while};
+
+    let yahoo = MockServer::start().await;
+    let (slow, asked) = Slow::answering(ninety_cents());
+    Mock::given(method("GET"))
+        .and(path(DOLLAR))
+        .respond_with(slow)
+        .mount(&yahoo)
+        .await;
+    let app = TestApp::builder()
+        .with_admin()
+        .env("YAHOO_FINANCE_BASE_URL", yahoo.uri())
+        .spawn()
+        .await;
+    let f = fixture(app).await;
+
+    let dollars = envelope(json!([pocket("USD")]));
+    let pushed = push(&f.app, &f.key, &dollars);
+    let (status, body) = stays_writable_while(&f.app.state.db, &asked, pushed).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let drawn: Vec<_> = points(&f.app, stored_pocket(&f).await.id).await;
+    assert_eq!(drawn.len(), 1, "{drawn:?}");
+    assert_eq!(drawn[0].0, d("900"));
 }
 
 /// No provider answers in this test, so the dollar has no rate: the balance is saved, and 1,000
