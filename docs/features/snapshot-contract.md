@@ -399,7 +399,8 @@ one that sends a newer field to an older Picsou gets the 422 that names it.
 - `loans` is a section the contract names but this version does not read: sending it is
   refused, never dropped in silence.
 - When a corrected operation was one leg of an internal transfer, its other leg, on another
-  account, goes back to the member's rules, and pairing runs again. With no single candidate for
+  account, goes back to the member's rules, and pairing runs again, over the last 90 days and
+  what the snapshot booked; older, the two legs wait for a recategorization. With no single candidate for
   that other leg (none, or several of the same amount within three days), nothing is changed and
   a warning is logged: the member files the row left as a transfer by hand.
 - No past day of an account's balance curve is drawn from its operations: the balance a
