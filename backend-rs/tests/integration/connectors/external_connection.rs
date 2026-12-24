@@ -447,7 +447,6 @@ async fn a_second_factor_the_manifest_does_not_declare_is_refused() {
     );
 }
 
-#[derive(Clone, Default)]
 /// A square PNG of one colour, in base64 as a manifest sends it.
 fn logo(shade: u8) -> String {
     use base64::Engine;
@@ -543,6 +542,7 @@ async fn a_logo_that_is_not_a_small_png_makes_the_manifest_invalid() {
     }
 }
 
+#[derive(Clone, Default)]
 struct LogBuffer(Arc<Mutex<Vec<u8>>>);
 
 impl Write for LogBuffer {

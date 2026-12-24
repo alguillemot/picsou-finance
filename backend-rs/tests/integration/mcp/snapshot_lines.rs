@@ -73,15 +73,15 @@ async fn deal_code(app: &TestApp, account_id: i64) -> String {
     .unwrap()
 }
 
+/// A slice of a stored profile: its kind, its key and its weight.
+type Slice = (String, String, Decimal);
+/// A stored profile: its sector, its country and its slices.
+type Profile = (Option<String>, Option<String>, Vec<Slice>);
+/// A stored logo: its light image and its dark one.
+type StoredLogo = (Option<Vec<u8>>, Option<Vec<u8>>);
+
 /// The keys of a stored profile, and its slices of each kind in the order they were sent.
-async fn profile(
-    app: &TestApp,
-    ticker: &str,
-) -> Option<(
-    Option<String>,
-    Option<String>,
-    Vec<(String, String, Decimal)>,
-)> {
+async fn profile(app: &TestApp, ticker: &str) -> Option<Profile> {
     let row: Option<(i64, Option<String>, Option<String>)> = picsou::db::query_as(
         "SELECT id, sector_key, country_key FROM security_profile WHERE ticker = $1",
     )
@@ -101,7 +101,7 @@ async fn profile(
     Some((sector, country, slices))
 }
 
-async fn stored_logo(app: &TestApp, ticker: &str) -> Option<(Option<Vec<u8>>, Option<Vec<u8>>)> {
+async fn stored_logo(app: &TestApp, ticker: &str) -> Option<StoredLogo> {
     picsou::db::query_as("SELECT image, image_dark FROM instrument_logo WHERE ticker = $1")
         .bind(ticker)
         .fetch_optional(&app.state.db)
@@ -124,7 +124,7 @@ async fn sectors(client: &Client) -> Vec<String> {
         .collect()
 }
 
-fn slice(kind: &str, label: &str, percent: &str) -> (String, String, Decimal) {
+fn slice(kind: &str, label: &str, percent: &str) -> Slice {
     (kind.to_owned(), label.to_owned(), d(percent))
 }
 

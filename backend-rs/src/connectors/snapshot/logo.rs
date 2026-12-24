@@ -90,6 +90,9 @@ pub fn read(encoded: &str) -> Result<Vec<u8>, String> {
     Ok(stored)
 }
 
+/// A stored logo: its light image and its dark one.
+type StoredLogo = (Option<Vec<u8>>, Option<Vec<u8>>);
+
 /// What became of the logos an account's lines came with.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -124,7 +127,7 @@ pub(super) async fn write(
             .logo_dark
             .as_deref()
             .and_then(|dark| read(dark).ok());
-        let known: Option<(Option<Vec<u8>>, Option<Vec<u8>>)> =
+        let known: Option<StoredLogo> =
             crate::db::query_as("SELECT image, image_dark FROM instrument_logo WHERE ticker = $1")
                 .bind(&ticker)
                 .fetch_optional(&mut *conn)
