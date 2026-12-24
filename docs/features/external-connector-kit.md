@@ -57,6 +57,34 @@ The contract itself is HTTP and JSON; another language works, without the kit.
    - when anything could not be read, answer `PORTFOLIO_INCOMPLETE`: a partial snapshot would
      replace a good state with a wrong one.
 
+   **Send everything the provider knows.** Each of these is optional, and one left out blocks
+   nothing and erases nothing: Picsou keeps what it has, and what the member typed always wins.
+   `services/example-auth/snapshot.py` uses every one of them.
+
+   | What | Model | Notes |
+   |---|---|---|
+   | Trades | `Operation(type="BUY" \| "SELL", holding_id=…, quantity=…, unit_price=…, fees=…)` | on the account that holds the position; they change no position |
+   | Past days | `Account(history=[Point(date=…, balance=…, invested=…)])` | before today; a statement the member typed is never touched |
+   | The day an account was opened | `Account(opened_at=…)` | kept only when Picsou has none |
+   | Where a position belongs | `Holding(sector=…)` or `sectors=[Weight(…)]`, `country=…` or `countries=[Weight(…)]`, `wealth_tier=…` | Picsou's codes (`SECTORS`); sector and country are written for a position no market quotes |
+   | A position's logo | `Holding(logo=png_logo(bytes), logo_dark=…)` | written for a position no market quotes |
+   | The connector's logo | `logo` and `logoDark` in `manifest.json` | shown on the Connections page |
+   | More account types | `LIVRET_A`, `LDDS`, `LEP`, `LIVRET_JEUNE`, `PEL`, `CEL`, `EMPLOYEE_SAVINGS` | the savings books read like `SAVINGS`; employee savings may hold positions |
+
+   **A logo is bytes, never a URL.** Picsou reads a PNG and nothing else, 32 to 256 pixels a
+   side and 48 KB at most, decodes it, writes it again and serves that from its own origin.
+   `png_logo(bytes)` gives the text a `logo` field takes and raises when Picsou would refuse
+   the image. Convert any other format when you build the connector, not at each sync:
+
+   ```bash
+   magick logo.svg -background none -resize 128x128 -strip logo.png   # ImageMagick
+   python -c "import base64,sys; print(base64.b64encode(open(sys.argv[1],'rb').read()).decode())" logo.png
+   ```
+
+   On a listed position (one with an `isin` or a `ticker`), a sector, a country and a logo are
+   accepted and not written: they are Picsou's own for every member who holds the instrument,
+   and the answer of a sync counts them as skipped.
+
 4. **Fail with a code, never a sentence**: `raise error(INVALID_CREDENTIALS)`. Picsou shows its
    own words for each code, and nothing a connector writes.
 

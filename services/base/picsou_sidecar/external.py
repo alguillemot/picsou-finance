@@ -30,7 +30,7 @@ from pydantic.alias_generators import to_camel
 from .app import create_app
 
 CONTRACT_VERSION = 1
-REVISION = 3
+REVISION = 4
 # Picsou says which contract it speaks on every call.
 VERSION_HEADER = "X-Picsou-Contract-Version"
 REVISION_HEADER = "X-Picsou-Contract-Revision"
@@ -122,7 +122,7 @@ def _unique(values: list, says: str) -> None:
 # --- the snapshot -------------------------------------------------------------
 
 MAX_ACCOUNTS, MAX_HOLDINGS, MAX_OPERATIONS, MAX_POINTS = 50, 2_000, 5_000, 4_000
-MAX_MANIFEST_BYTES = 64 * 1024  # Picsou reads no manifest larger than this
+MAX_MANIFEST_BYTES = 160 * 1024  # Picsou reads no manifest larger than this: fields, and two logos
 _AMOUNT = re.compile(r"-?(?P<whole>[0-9]+)(\.(?P<fraction>[0-9]+))?")
 
 
@@ -160,19 +160,106 @@ def _isin(value: str) -> str:
     return value
 
 
+# --- a logo -------------------------------------------------------------------
+
+MAX_LOGO_BYTES = 48 * 1024
+MIN_LOGO_SIDE, MAX_LOGO_SIDE = 32, 256
+_PNG = b"\x89PNG\r\n\x1a\n"
+
+
+def png_logo(png: bytes) -> str:
+    """The text a `logo` field takes: the bytes of a PNG, in base64. Never a URL.
+
+    Picsou reads a PNG and nothing else, 32 to 256 pixels a side, 48 KB at most. It decodes the
+    image, writes it again as a plain PNG and serves that from its own origin. Convert any
+    other format before the connector is built, for instance with ImageMagick:
+
+        magick logo.svg -background none -resize 128x128 -strip logo.png
+
+    Raises ValueError when Picsou would refuse the image.
+    """
+    if len(png) > MAX_LOGO_BYTES:
+        raise ValueError(f"must be at most {MAX_LOGO_BYTES // 1024} KB once decoded")
+    if not png.startswith(_PNG):
+        raise ValueError("must be a PNG image: no other format is read")
+    # The header chunk comes first: its length, "IHDR", then the width and the height.
+    if len(png) < 24 or png[12:16] != b"IHDR":
+        raise ValueError("is not a PNG that can be read")
+    width, height = int.from_bytes(png[16:20], "big"), int.from_bytes(png[20:24], "big")
+    if not (MIN_LOGO_SIDE <= width <= MAX_LOGO_SIDE and MIN_LOGO_SIDE <= height <= MAX_LOGO_SIDE):
+        raise ValueError(f"must be {MIN_LOGO_SIDE} to {MAX_LOGO_SIDE} pixels a side")
+    return base64.b64encode(png).decode("ascii")
+
+
+def _logo(value: str) -> str:
+    try:
+        png = base64.b64decode(value, validate=True)
+    except (binascii.Error, ValueError):
+        raise ValueError("must be the base64 of a PNG image") from None
+    png_logo(png)
+    return value
+
+
+Logo = Annotated[str, AfterValidator(_logo)]
+
+
+# --- where a position belongs ---------------------------------------------------
+
+SECTORS = ("technology", "communication_services", "consumer_cyclical", "consumer_defensive", "healthcare",
+           "industrials", "utilities", "basic_materials", "energy", "financial_services", "real_estate",
+           "private_equity")
+Sector = Literal["technology", "communication_services", "consumer_cyclical", "consumer_defensive", "healthcare",
+                 "industrials", "utilities", "basic_materials", "energy", "financial_services", "real_estate",
+                 "private_equity"]
+# ISO 3166-1, two capitals; XU is what sits outside the listed world.
+Country = _matching("[A-Z]{2}", "must be an ISO 3166-1 code in two capitals")
+WealthTier = Literal["SAFETY_NET", "REAL_ESTATE", "EQUITY", "CRYPTO", "ALTERNATIVE"]
+
+
+def _share(value: str) -> str:
+    share = Decimal(value)
+    if not 0 < share <= 100 or -share.normalize().as_tuple().exponent > 3:
+        raise ValueError("must be a share in percent, above 0 and at most 100, with at most 3 decimals")
+    return value
+
+
+class Weight(Strict):
+    """One share of a breakdown: a key of the axis, or `other`, and its weight in percent."""
+
+    key: str
+    weight: Annotated[str, AfterValidator(_amount), AfterValidator(_share)]
+
+
+def _breakdown(axis: str, slices: list[Weight] | None, known) -> None:
+    if slices is None:
+        return
+    if not slices:
+        raise ValueError(f"{axis} must hold at least one share: leave it out to say nothing")
+    for share in slices:
+        if share.key != "other" and not known(share.key):
+            raise ValueError(f"a key of {axis} is not one this axis reads")
+    _unique([share.key for share in slices], f"a key must appear once in {axis}")
+    if sum(Decimal(share.weight) for share in slices) > 101:
+        raise ValueError(f"the weights of {axis} must add up to 101 at most")
+
+
 # A decimal string, never a JSON number: a float would have rounded it already.
 Amount = Annotated[str, AfterValidator(_amount)]
 Unsigned = Annotated[Amount, AfterValidator(_not_negative)]
 IsoDate = Annotated[str, AfterValidator(_dated)]
 Id = _matching(r"[A-Za-z0-9._-]{1,64}", "must be 1 to 64 letters, digits, dots, dashes or underscores")
 AccountType = Literal["BROKERAGE", "COMPTE_TITRES", "PEA", "ASSURANCE_VIE", "PER", "CRYPTO", "CROWDFUNDING",
-                      "CHECKING", "SAVINGS", "OTHER"]
+                      "EMPLOYEE_SAVINGS", "CHECKING", "SAVINGS", "LIVRET_A", "LDDS", "LEP", "LIVRET_JEUNE", "PEL",
+                      "CEL", "OTHER"]
 OperationType = Literal["TRANSFER", "INVESTMENT", "INTEREST", "DIVIDEND", "TAX", "FEE", "OTHER", "BUY", "SELL"]
 TRADES = frozenset({"BUY", "SELL"})
 Ticker = _matching("[A-Za-z0-9.=^-]{1,30}", "must be 1 to 30 letters, digits, dots, dashes, = or ^")
 # The types whose value is their positions: `holdings` is required there, `[]` when empty.
 INVESTMENT_TYPES = frozenset({"BROKERAGE", "COMPTE_TITRES", "PEA", "ASSURANCE_VIE", "PER", "CRYPTO"})
-CASH_TYPES = frozenset({"CHECKING", "SAVINGS"})
+# A balance and the operations of its cash: the regulated savings books read like SAVINGS.
+CASH_TYPES = frozenset({"CHECKING", "SAVINGS", "LIVRET_A", "LDDS", "LEP", "LIVRET_JEUNE", "PEL", "CEL"})
+# Positions are read there without being required: a balance alone is an account too.
+POSITION_TYPES = INVESTMENT_TYPES | {"CROWDFUNDING", "EMPLOYEE_SAVINGS"}
 
 
 class Holding(Strict):
@@ -190,6 +277,17 @@ class Holding(Strict):
     value: Unsigned  # the provider's own valuation, in the account's currency
     pnl: Amount | None = None
     price_date: IsoDate | None = None
+    # Revision 4, each optional. Left out, Picsou keeps what it has: absent never erases.
+    wealth_tier: WealthTier | None = None  # the line's place in the wealth pyramid; the member's own wins
+    # Where the position belongs, each axis stated once: one key, or a breakdown for a fund.
+    # Written for a position no market quotes (no isin, no ticker); counted as skipped on a
+    # listed one, whose sector, country and logo are Picsou's own for every member.
+    sector: Sector | None = None
+    sectors: list[Weight] | None = Field(default=None, max_length=20)
+    country: Country | None = None
+    countries: list[Weight] | None = Field(default=None, max_length=60)
+    logo: Logo | None = None  # `png_logo(bytes)`: a PNG in base64, never a URL
+    logo_dark: Logo | None = None  # the same mark drawn for a dark background
 
     @model_validator(mode="after")
     def _states_its_cost_once(self):
@@ -197,6 +295,14 @@ class Holding(Strict):
             raise ValueError("averageBuyIn must be left out when pnl is given: a position states its cost once")
         if self.pnl is not None and Decimal(self.pnl) > Decimal(self.value):
             raise ValueError("pnl must not exceed value")
+        if self.sector is not None and self.sectors is not None:
+            raise ValueError("sector must be left out when sectors is given: an axis is stated once")
+        if self.country is not None and self.countries is not None:
+            raise ValueError("country must be left out when countries is given: an axis is stated once")
+        _breakdown("sectors", self.sectors, lambda key: key in SECTORS)
+        _breakdown("countries", self.countries, lambda key: re.fullmatch("[A-Z]{2}", key) is not None)
+        if self.logo_dark is not None and self.logo is None:
+            raise ValueError("logoDark is only read with logo")
         return self
 
 
@@ -269,6 +375,8 @@ class Account(Strict):
     cash: Unsigned | None = None
     holdings: list[Holding] | None = Field(default=None, max_length=MAX_HOLDINGS)
     transactions: list[Operation] | None = Field(default=None, max_length=MAX_OPERATIONS)
+    # The day the account was opened, kept only when Picsou has none: the member's own stays.
+    opened_at: IsoDate | None = None
     # Past days only. Left out, nothing stored is touched: absent never erases.
     history: list[Point] | None = Field(default=None, max_length=MAX_POINTS)
 
@@ -286,7 +394,7 @@ class Account(Strict):
             if self.cash is not None:
                 raise ValueError("cash is only read with holdings")
             return self
-        if self.holdings and self.type not in INVESTMENT_TYPES | {"CROWDFUNDING"}:
+        if self.holdings and self.type not in POSITION_TYPES:
             raise ValueError("holdings must be empty on this account type, which holds no positions")
         if self.type == "CRYPTO" and any(h.ticker is None for h in self.holdings):
             raise ValueError("ticker is required on a CRYPTO account")
@@ -301,7 +409,7 @@ class Account(Strict):
 
     def _reads_its_operations(self) -> None:
         """A cash account gives the operations of its cash, one that holds positions its trades."""
-        holds_positions = self.type in INVESTMENT_TYPES | {"CROWDFUNDING"}
+        holds_positions = self.type in POSITION_TYPES
         if self.transactions is not None and self.type not in CASH_TYPES and not holds_positions:
             raise ValueError("transactions is only read on a CHECKING or SAVINGS account, or on one that holds positions")
         _unique([o.external_id for o in self.transactions or []], "externalId must be unique in the account")
@@ -339,7 +447,7 @@ class Account(Strict):
 
     def adds_up(self) -> bool:
         """Whether positions and cash make the balance, to a cent a position and 1.00 over the account."""
-        if self.holdings is None or self.type not in INVESTMENT_TYPES | {"CROWDFUNDING"}:
+        if self.holdings is None or self.type not in POSITION_TYPES:
             return True
         total = sum((Decimal(h.value) for h in self.holdings), Decimal(self.cash or "0"))
         tolerance = min(Decimal("0.01") * max(len(self.holdings), 1), Decimal(1))
@@ -462,10 +570,19 @@ class Manifest(Strict):
     category: Literal["banks", "investing", "cryptoAndWealth"]
     keywords: list[_text(30)] | None = Field(default=None, max_length=10)
     color: _matching("#[0-9a-fA-F]{6}", "must be a colour such as #0f766e") | None = None
+    # The connector's own mark, `png_logo(bytes)`: Picsou stores it and serves it itself.
+    logo: Logo | None = None
+    logo_dark: Logo | None = None  # the same mark drawn for a dark background
     account_types: list[AccountType] = Field(min_length=1)
     login: Login
     capabilities: Capabilities | None = None
     timeouts: Timeouts | None = None
+
+    @model_validator(mode="after")
+    def _draws_its_dark_logo_beside_the_light_one(self):
+        if self.logo_dark is not None and self.logo is None:
+            raise ValueError("logoDark is only read with logo")
+        return self
 
 
 # --- the sidecar's side ---------------------------------------------------------

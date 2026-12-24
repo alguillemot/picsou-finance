@@ -1,5 +1,6 @@
 {
   "wallet": {
+    "opened_on": "2026-01-05",
     "balance_cents": 32050,
     "movements": [
       { "ref": "mv-1001", "on": "2026-01-05", "label": "Top-up by transfer", "kind": "TOP_UP", "cents": 1000000 },
@@ -12,8 +13,21 @@
     ]
   },
   "portfolio_cents": 1845000,
+  "opened_on": "2026-01-05",
   "deals": [
-    { "id": 2041, "company": "Acme Robotics (Series B)", "units": 100, "paid_cents": 1000000, "valued_cents": 1250000, "valued_on": "2026-03-31" },
+    { "id": 2041, "company": "Acme Robotics (Series B)", "units": 100, "paid_cents": 1000000, "valued_cents": 1250000, "valued_on": "2026-03-31",
+      "industry": "ROBOTICS", "footprint": { "FR": 70, "DE": 30 },
+      "badge_png": "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAAZ0lEQVR42u3YsQkAMAhFQdvMl1XdL5kgraC5B78WrjRCkiTpUe51Og8AAAAAAAAAAAAAAAAAAAAAUA/Q/T4AAAAAAAAAAAAAAAAAAAAAwEMEAAAAAAAAAAAAAAAAAAAA+AFAkiSN7QLlxXjxK//x7gAAAABJRU5ErkJggg==" },
     { "id": 2188, "company": "Northwind Energy", "isin": "FR0019990001", "units": 48, "unit_cost_cents": 10000, "valued_cents": 595000 }
+  ],
+  "orders": [
+    { "ref": "or-3001", "on": "2026-01-06", "deal": 2041, "side": "BUY", "units": 100, "unit_cents": 10000, "fee_cents": 0, "cents": -1000000 },
+    { "ref": "or-3002", "on": "2026-02-03", "deal": 2188, "side": "BUY", "units": 50, "unit_cents": 10000, "fee_cents": 0, "cents": -500000 },
+    { "ref": "or-3003", "on": "2026-03-02", "deal": 2188, "side": "SELL", "units": 2, "unit_cents": 10000, "fee_cents": 0, "cents": 20000 }
+  ],
+  "month_ends": [
+    { "on": "2026-01-31", "valued_cents": 1000000, "paid_cents": 1000000 },
+    { "on": "2026-02-28", "valued_cents": 1500000, "paid_cents": 1500000 },
+    { "on": "2026-03-31", "valued_cents": 1845000 }
   ]
 }

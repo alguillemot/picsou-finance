@@ -95,7 +95,10 @@ class ExampleConnectorTest(unittest.TestCase):
             [h.document() for h in portfolio.holdings],
             [
                 {"id": "deal-2041", "name": "Acme Robotics (Series B)", "quantity": "100", "value": "12500.00",
-                 "pnl": "2500.00", "priceDate": "2026-03-31"},
+                 "pnl": "2500.00", "priceDate": "2026-03-31", "wealthTier": "EQUITY", "sector": "technology",
+                 "countries": [{"key": "FR", "weight": "70"}, {"key": "DE", "weight": "30"}],
+                 "logo": PROVIDER["deals"][0]["badge_png"]},
+                # Listed: where it belongs is Picsou's own to say, so nothing is sent.
                 {"id": "deal-2188", "name": "Northwind Energy", "isin": "FR0019990001", "quantity": "48",
                  "averageBuyIn": "100.00", "value": "5950.00"},
             ],
@@ -108,6 +111,23 @@ class ExampleConnectorTest(unittest.TestCase):
              ("mv-1005-capital", "200.00", "INVESTMENT"), ("mv-1005-interest", "52.50", "INTEREST"),
              ("mv-1006", "-12.00", "TAX"), ("mv-1007", "-20.00", "FEE")],
         )
+        self.assertEqual(
+            [o.document() for o in portfolio.transactions][1:],
+            [{"externalId": "or-3002", "date": "2026-02-03", "description": "Buy order or-3002",
+              "amount": "-5000.00", "type": "BUY", "holdingId": "deal-2188", "quantity": "50",
+              "unitPrice": "100.00", "fees": "0.00"},
+             {"externalId": "or-3003", "date": "2026-03-02", "description": "Sell order or-3003",
+              "amount": "200.00", "type": "SELL", "holdingId": "deal-2188", "quantity": "2",
+              "unitPrice": "100.00", "fees": "0.00"}],
+        )
+        self.assertEqual(
+            [p.document() for p in portfolio.history],
+            [{"date": "2026-01-31", "balance": "10000.00", "invested": "10000.00"},
+             {"date": "2026-02-28", "balance": "15000.00", "invested": "15000.00"},
+             # The provider did not say what the portfolio had cost that day: left out.
+             {"date": "2026-03-31", "balance": "18450.00"}],
+        )
+        self.assertEqual((portfolio.opened_at, wallet.opened_at), ("2026-01-05", "2026-01-05"))
 
     def test_a_session_that_is_over_or_unreadable_says_which(self):
         expired = self.sign_in("expired@example.org")
@@ -157,6 +177,18 @@ class SnapshotTest(unittest.TestCase):
         portfolio, wallet = snapshot.read(provider).accounts
         self.assertEqual(portfolio.document()["holdings"], [])
         self.assertEqual(wallet.document()["transactions"], [])
+        # What the provider does not say is left out of the snapshot, never guessed.
+        self.assertNotIn("openedAt", wallet.document())
+
+    def test_an_industry_the_connector_does_not_know_is_left_out(self):
+        provider = copy.deepcopy(PROVIDER)
+        provider["deals"][0].update(industry="AEROSPACE", footprint=None, badge_png=None)
+        acme, northwind = (h.document() for h in snapshot.read(provider).accounts[0].holdings)
+        self.assertEqual(acme["wealthTier"], "EQUITY")
+        for field in ("sector", "sectors", "country", "countries", "logo"):
+            self.assertNotIn(field, acme)
+            self.assertNotIn(field, northwind)
+        self.assertNotIn("wealthTier", northwind)
 
 
 if __name__ == "__main__":

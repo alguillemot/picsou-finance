@@ -9,7 +9,9 @@ import copy
 import json
 import logging
 import os
+import struct
 import unittest
+import zlib
 from pathlib import Path
 from unittest.mock import patch
 
@@ -37,6 +39,19 @@ MANIFEST = {
     "accountTypes": ["BROKERAGE"],
     "login": {"type": "form", "fields": [{"id": "email", "type": "email", "label": {"en": "E-mail"}}]},
 }
+
+
+def png(width: int, height: int) -> bytes:
+    """A PNG of one flat colour, written by hand: the tests need no imaging library."""
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    rows = (b"\x00" + b"\x10\x80\xc0" * width) * height
+    header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b"")
+
+
+LOGO = external.png_logo(png(64, 64))
 
 
 def portfolio(account=None, holding=None) -> dict:
@@ -114,7 +129,7 @@ class SnapshotTest(ContractCase):
                             ("contractVersion", 1.0), ("contractVersion", ...), ("snapshotComplete", "true"),
                             ("snapshotComplete", 1),
                             ("snapshotComplete", ...), ("accounts", {}), ("accounts.0.currency", "USD"),
-                            ("accounts.0.currency", ...), ("accounts.0.type", "LIVRET_A"),
+                            ("accounts.0.currency", ...), ("accounts.0.type", "REAL_ESTATE"),
                             ("accounts.0.id", "a b"), ("accounts.0.id", "x" * 65), ("accounts.0.name", " "),
                             ("accounts.0.name", "x" * 101), ("accounts.0.name", "a\nb")):
             with self.subTest(path=path, value=value):
@@ -239,6 +254,70 @@ class SnapshotTest(ContractCase):
         self.assert_refused(Snapshot, snapshot(portfolio({"type": "CRYPTO", "transactions": [sold]}, {"ticker": "BTC"})),
                             "ticker is required on a CRYPTO account")
 
+    def test_a_position_says_where_it_belongs_each_axis_once(self):
+        said = {"wealthTier": "EQUITY", "country": "FR", "logo": LOGO, "logoDark": LOGO,
+                "sectors": [{"key": "technology", "weight": "60"}, {"key": "other", "weight": "40.5"}]}
+        document = snapshot(portfolio(holding=said))
+        self.assertEqual(Snapshot.model_validate(document).document(), document)
+        Snapshot.model_validate(snapshot(portfolio(holding={
+            "sector": "private_equity", "countries": [{"key": "FR", "weight": "50"}, {"key": "XU", "weight": "50"}]})))
+        for holding, says in (
+            ({"sector": "technology", "sectors": [{"key": "energy", "weight": "100"}]}, "sector must be left out"),
+            ({"country": "FR", "countries": [{"key": "DE", "weight": "100"}]}, "country must be left out"),
+            ({"sector": "software"}, "Input should be 'technology'"),
+            ({"country": "fr"}, "must be an ISO 3166-1 code in two capitals"),
+            ({"country": "FRA"}, "must be an ISO 3166-1 code in two capitals"),
+            ({"wealthTier": "GROWTH"}, "Input should be 'SAFETY_NET'"),
+            ({"sectors": []}, "sectors must hold at least one share"),
+            ({"sectors": [{"key": "software", "weight": "100"}]}, "a key of sectors is not one this axis reads"),
+            ({"countries": [{"key": "France", "weight": "100"}]}, "a key of countries is not one this axis reads"),
+            ({"sectors": [{"key": "energy", "weight": "50"}] * 2}, "a key must appear once in sectors"),
+            ({"sectors": [{"key": "energy", "weight": "0"}]}, "must be a share in percent"),
+            ({"sectors": [{"key": "energy", "weight": "100.5"}]}, "must be a share in percent"),
+            ({"sectors": [{"key": "energy", "weight": "1.0005"}]}, "must be a share in percent"),
+            ({"sectors": [{"key": "energy", "weight": 50}]}, "Input should be a valid string"),
+            ({"sectors": [{"key": "energy", "weight": "60"}, {"key": "utilities", "weight": "41.5"}]},
+             "the weights of sectors must add up to 101 at most"),
+            ({"logoDark": LOGO}, "logoDark is only read with logo"),
+        ):
+            with self.subTest(holding=holding):
+                self.assert_refused(Snapshot, snapshot(portfolio(holding=holding)), says)
+
+    def test_a_logo_is_a_small_png_in_base64_and_never_a_url(self):
+        self.assertEqual(base64.b64decode(LOGO), png(64, 64))
+        for side in (external.MIN_LOGO_SIDE, external.MAX_LOGO_SIDE):
+            external.png_logo(png(side, side))
+        for image, says in (
+            (b"<svg xmlns='http://www.w3.org/2000/svg'/>", "must be a PNG image"),
+            (b"\xff\xd8\xff\xe0 JFIF", "must be a PNG image"),
+            (png(64, 64)[:20], "is not a PNG that can be read"),
+            (png(257, 64), "pixels a side"),
+            (png(64, 31), "pixels a side"),
+            (png(64, 64) + b"\x00" * external.MAX_LOGO_BYTES, "at most 48 KB"),
+        ):
+            with self.subTest(says=says), self.assertRaisesRegex(ValueError, says):
+                external.png_logo(image)
+        for logo, says in (("https://example.org/logo.png", "must be the base64 of a PNG image"),
+                           ("data:image/png;base64,AAAA", "must be the base64 of a PNG image"),
+                           (base64.b64encode(b"<svg/>").decode(), "must be a PNG image")):
+            with self.subTest(logo=logo):
+                self.assert_refused(Snapshot, snapshot(portfolio(holding={"logo": logo})), says)
+                self.assert_refused(Manifest, {**MANIFEST, "logo": logo}, says)
+        self.assert_refused(Manifest, {**MANIFEST, "logoDark": LOGO}, "logoDark is only read with logo")
+        self.assertEqual(Manifest.model_validate({**MANIFEST, "logo": LOGO, "logoDark": LOGO}).logo, LOGO)
+
+    def test_the_savings_books_read_like_savings_and_employee_savings_may_hold_positions(self):
+        book = {**CASH, "type": "LIVRET_A", "balance": "1000.00", "openedAt": "2018-01-01",
+                "transactions": [OPERATION]}
+        document = snapshot(book, {**PORTFOLIO, "id": "plan", "type": "EMPLOYEE_SAVINGS"},
+                            {**CASH, "id": "bare", "type": "EMPLOYEE_SAVINGS", "balance": "50.00"})
+        self.assertEqual(Snapshot.model_validate(document).document(), document)
+        for kind in ("LDDS", "LEP", "LIVRET_JEUNE", "PEL", "CEL"):
+            Snapshot.model_validate(snapshot({**book, "type": kind}))
+        self.assert_refused(Snapshot, snapshot({**book, "balance": "-1.00"}), "only a CHECKING account is overdrawn")
+        self.assert_refused(Snapshot, snapshot({**book, "holdings": [HOLDING]}), "holdings must be empty")
+        self.assert_refused(Snapshot, snapshot({**book, "openedAt": "01/01/2018"}), "must be a date between 1900 and 2100")
+
     def test_the_lists_are_capped(self):
         many = [{**CASH, "id": f"a{i}"} for i in range(external.MAX_ACCOUNTS + 1)]
         self.assert_refused(Snapshot, snapshot(*many), "at most 50 items")
@@ -296,7 +375,7 @@ class ManifestTest(ContractCase):
             ("version", "x" * 21), ("description", {"fr": "Sans anglais"}), ("description", {"en": "x" * 201}),
             ("description", {"en": "ok", "it": "no"}), ("category", "insurance"), ("keywords", ["k"] * 11),
             ("keywords", ["x" * 31]), ("color", "teal"), ("color", "#0f766"), ("accountTypes", []),
-            ("accountTypes", ["LIVRET_A"]), ("login.type", "browser"), ("login.fields", []),
+            ("accountTypes", ["REAL_ESTATE"]), ("login.type", "browser"), ("login.fields", []),
             ("login.fields", [MANIFEST["login"]["fields"][0]] * 2), ("login.fields.0.id", "Email"),
             ("login.fields.0.id", "e-mail"), ("login.fields.0.type", "checkbox"),
             ("login.fields.0.label", {"en": "x" * 61}), ("login.fields.0.required", "yes"),
@@ -369,8 +448,8 @@ class SidecarSideTest(unittest.TestCase):
         with self.assertRaises(ValidationError):
             self._app(changed_since)
         # Inside every bound of a field, and larger than Picsou reads.
-        with self.assertRaisesRegex(ValueError, "at most 65536 bytes"):
-            self._app({**MANIFEST, "accountTypes": ["PEA"] * 12_000})
+        with self.assertRaisesRegex(ValueError, "at most 163840 bytes"):
+            self._app({**MANIFEST, "accountTypes": ["PEA"] * 30_000})
 
     def test_a_malformed_body_and_an_unforeseen_failure_answer_a_code(self):
         class Call(BaseModel):

@@ -8,11 +8,14 @@ here fails in this connector's tests and not in somebody's sync.
 
 from decimal import Decimal
 
-from picsou_sidecar.external import CONTRACT_VERSION, Account, Holding, Operation, Snapshot
+from picsou_sidecar.external import CONTRACT_VERSION, Account, Holding, Operation, Point, Snapshot, Weight
 
 # What each movement of the provider's wallet is to Picsou, which settles how it
 # counts. One this table does not know is OTHER by choice: the member's rules decide.
 KINDS = {"TOP_UP": "TRANSFER", "WITHDRAWAL": "TRANSFER", "SUBSCRIPTION": "INVESTMENT", "TAX": "TAX", "FEE": "FEE"}
+# The provider's own word for an industry, in the sector Picsou files it under. One this table
+# does not know is left out, never guessed: the member can still classify the line themselves.
+SECTORS = {"ROBOTICS": "technology", "BIOTECH": "healthcare", "UTILITIES": "utilities"}
 
 
 def euros(cents: int) -> str:
@@ -37,6 +40,19 @@ def _operations(movement: dict) -> list[Operation]:
     return [Operation(external_id=movement["ref"], amount=euros(movement["cents"]), type=kind, **said)]
 
 
+def _belongs(deal: dict) -> dict:
+    """What the provider knows of where an unlisted deal belongs: every field is optional, and
+    one left out changes nothing in Picsou. A listed deal says nothing here: Picsou has its own
+    sources for an instrument a market quotes, and would only count what is sent as skipped."""
+    if "isin" in deal:
+        return {}
+    said = {"wealth_tier": "EQUITY", "sector": SECTORS.get(deal.get("industry")), "logo": deal.get("badge_png")}
+    # Where the company works, in percent: a breakdown, as a fund would give for its sectors.
+    if footprint := deal.get("footprint"):
+        said["countries"] = [Weight(key=country, weight=str(share)) for country, share in footprint.items()]
+    return said
+
+
 def _holding(deal: dict) -> Holding:
     # A position states what it cost once: its gain when the provider gives what was
     # paid, else its average price. With neither, both are left out, never guessed.
@@ -52,7 +68,32 @@ def _holding(deal: dict) -> Holding:
         value=euros(deal["valued_cents"]),
         price_date=deal.get("valued_on"),
         **cost,
+        **_belongs(deal),
     )
+
+
+def _trade(order: dict) -> Operation:
+    # A trade names its position by the id the position has in `holdings`, sold out or not.
+    # Its amount is the cash that moved, fees included: negative on a BUY.
+    return Operation(
+        external_id=order["ref"],
+        date=order["on"],
+        description=f"{order['side'].capitalize()} order {order['ref']}",
+        amount=euros(order["cents"]),
+        type=order["side"],
+        holding_id=f"deal-{order['deal']}",
+        quantity=str(Decimal(order["units"])),
+        unit_price=euros(order["unit_cents"]),
+        fees=euros(order["fee_cents"]),
+    )
+
+
+def _past(month_end: dict) -> Point:
+    # What the portfolio was worth at the end of a past day, and what it had cost by then when
+    # the provider says. Today's value is the account's `balance`, never a point of the list.
+    paid = month_end.get("paid_cents")
+    return Point(date=month_end["on"], balance=euros(month_end["valued_cents"]),
+                 invested=None if paid is None else euros(paid))
 
 
 def read(provider: dict) -> Snapshot:
@@ -73,6 +114,9 @@ def read(provider: dict) -> Snapshot:
                 # add up to it, something was misread and Picsou must write nothing.
                 balance=euros(provider["portfolio_cents"]),
                 holdings=holdings,  # [] when the member holds nothing: never left out on this type
+                transactions=[_trade(order) for order in provider.get("orders", [])],
+                history=[_past(month_end) for month_end in provider.get("month_ends", [])],
+                opened_at=provider.get("opened_on"),
             ),
             Account(
                 id="wallet",
@@ -81,6 +125,7 @@ def read(provider: dict) -> Snapshot:
                 currency="EUR",
                 balance=euros(wallet["balance_cents"]),
                 transactions=[operation for movement in wallet["movements"] for operation in _operations(movement)],
+                opened_at=wallet.get("opened_on"),
             ),
         ],
     )
