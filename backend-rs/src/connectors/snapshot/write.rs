@@ -9,6 +9,7 @@ use serde::Serialize;
 
 use super::classification::{self, LinesClassified};
 use super::history::{self, PointsWritten};
+use super::logo::{self, LogosWritten};
 use super::model::SnapshotHolding;
 use super::operations::{self, OperationsWritten};
 use super::source::Target;
@@ -58,6 +59,9 @@ pub struct Written {
     /// What became of the sector and country its lines came with, when some did and the
     /// account was written.
     pub classified: Option<LinesClassified>,
+    /// What became of the logos its lines came with, when some did and the account was
+    /// written.
+    pub logos: Option<LogosWritten>,
 }
 
 /// Writes every account of the snapshot inside the caller's transaction, in the document's
@@ -146,6 +150,7 @@ async fn write_account(
                 transactions: None,
                 history: None,
                 classified: None,
+                logos: None,
             });
         }
         // A new balance beside the positions of an earlier snapshot would show a wrong total.
@@ -235,6 +240,10 @@ async fn write_account(
         }
         None => None,
     };
+    let logos = match &saved {
+        Some(_) => logo::write(conn, &lines, held, checked.logos(), state.clock.now()).await?,
+        None => None,
+    };
     let history = match (&saved, &account.history) {
         (Some(saved), Some(points)) => {
             Some(history::write(conn, saved.id, points, state.clock.now()).await?)
@@ -252,6 +261,7 @@ async fn write_account(
         transactions,
         history,
         classified,
+        logos,
     })
 }
 
