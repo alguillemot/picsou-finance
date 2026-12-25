@@ -892,13 +892,15 @@ async fn a_session_is_set_aside_once_its_connector_is_another() {
     assert!(stored(&app, "my-club", alice_id).await.is_none());
 
     // The same for a session opened when the id pointed somewhere else.
-    picsou::db::query("UPDATE sidecar_session SET connector_url = $1, connector_name = $2 WHERE member_id = $3")
-        .bind("https://elsewhere.example")
-        .bind("Another Club")
-        .bind(bob_id)
-        .execute(&app.state.db)
-        .await
-        .unwrap();
+    picsou::db::query(
+        "UPDATE sidecar_session SET connector_url = $1, connector_name = $2 WHERE member_id = $3",
+    )
+    .bind("https://elsewhere.example")
+    .bind("Another Club")
+    .bind(bob_id)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
     aside(status(&bob, "my-club").await);
     // Connecting again binds the new session to the connector of today.
     assert_eq!(
@@ -1024,8 +1026,7 @@ async fn a_removal_wins_over_the_second_factor_and_over_a_slow_manifest() {
     // While the manifest is read, before the connector is asked anything.
     let opened = ok(json!({"sessionState": SESSION}));
     let first = answers(&server, KEY, "/initiate", opened).await;
-    let (signed_in, ()) =
-        tokio::join!(sign_in(&alice, "my-club", "ada@example.org"), removal(300));
+    let (signed_in, ()) = tokio::join!(sign_in(&alice, "my-club", "ada@example.org"), removal(300));
     assert_eq!(code_of(&signed_in), expired);
     assert!(stored(&app, "my-club", alice_id).await.is_none());
     drop(first);

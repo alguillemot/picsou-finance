@@ -519,7 +519,11 @@ async fn open(
     turn: u64,
 ) -> AppResult<AuthInitResponse> {
     let registry = &state.connectors.external;
-    let client = registry.client(&connector, SidecarErrorCode::AuthAttemptExpired, SIGN_IN_MAX);
+    let client = registry.client(
+        &connector,
+        SidecarErrorCode::AuthAttemptExpired,
+        SIGN_IN_MAX,
+    );
     let timeout = Duration::from_secs(manifest.initiate_seconds().into()) + GRACE;
     let answer: SidecarInitiate = client
         .post(
@@ -679,7 +683,11 @@ async fn finish(
     member_id: i64,
 ) -> AppResult<Status> {
     let registry = &state.connectors.external;
-    let client = registry.client(&connector, SidecarErrorCode::AuthAttemptExpired, SIGN_IN_MAX);
+    let client = registry.client(
+        &connector,
+        SidecarErrorCode::AuthAttemptExpired,
+        SIGN_IN_MAX,
+    );
     let mut request = json!({ "processId": attempt.connector_process_id });
     if let Some(code) = code {
         request["code"] = json!(code);
@@ -794,8 +802,7 @@ pub async fn sign_out(state: &AppState, id: &str, existing: &SidecarSession, mem
     let Some(connector) = registry.find(id) else {
         return;
     };
-    let ManifestState::Ready(manifest) = registry.manifest(connector, &state.clock).await
-    else {
+    let ManifestState::Ready(manifest) = registry.manifest(connector, &state.clock).await else {
         return;
     };
     // A session is only ever sent to the connector it was opened with.

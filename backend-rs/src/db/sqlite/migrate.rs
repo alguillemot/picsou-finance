@@ -1693,10 +1693,7 @@ mod tests {
     fn v32_accepts_external_connectors_and_keeps_the_stored_sessions() {
         let db = SqliteDb::open_in_memory().expect("open in-memory SQLite");
         let all = migrations();
-        let before_v32 = all
-            .iter()
-            .position(|m| m.version == "32")
-            .expect("V32");
+        let before_v32 = all.iter().position(|m| m.version == "32").expect("V32");
         let sessions = "SELECT id, bank, member_id, session_state, encrypted_credentials, skipped_accounts, region, \
                         sync_status, last_sync_error, last_successful_sync_at, created_at, updated_at \
                         FROM sidecar_session ORDER BY id";

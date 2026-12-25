@@ -162,14 +162,26 @@ async fn deleting_the_last_account_of_a_connector_removes_its_connection() {
 
     // One kept by hand now is not fed by the connector, and the name is the connector's own,
     // whatever the member calls their account.
-    seed_account(&app, alice_id, "ext_my-club_old", "Old", "CHECKING", "My Club", true).await;
+    seed_account(
+        &app,
+        alice_id,
+        "ext_my-club_old",
+        "Old",
+        "CHECKING",
+        "My Club",
+        true,
+    )
+    .await;
     picsou::db::query("UPDATE account SET provider = 'Savings' WHERE id = $1")
         .bind(wallet)
         .execute(&app.state.db)
         .await
         .unwrap();
     let old = account_id(&app, alice_id, "ext_my-club_old").await;
-    assert_eq!(impact(&alice, old).await, json!({"removesConnection": false}));
+    assert_eq!(
+        impact(&alice, old).await,
+        json!({"removesConnection": false})
+    );
 
     // The last one takes the connection with it.
     assert_eq!(

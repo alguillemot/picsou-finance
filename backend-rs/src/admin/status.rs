@@ -363,10 +363,7 @@ async fn probe_in_use(state: &AppState) -> Vec<SidecarIssue> {
     // Side by side, each within `PROBE_TIMEOUT`: what is wrong with one hides nothing of the other.
     let (probed, connectors) =
         tokio::join!(futures::future::join_all(probes), connectors_in_use(state));
-    let mut issues: Vec<SidecarIssue> = probed
-        .into_iter()
-        .flatten()
-        .collect();
+    let mut issues: Vec<SidecarIssue> = probed.into_iter().flatten().collect();
     issues.sort_by(|a, b| a.sidecar.cmp(b.sidecar));
     issues.extend(connectors);
     issues

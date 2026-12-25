@@ -254,8 +254,7 @@ pub async fn resync_reporting(
         Err(_) => return result(connector, SyncStatus::Failed, "Database error"),
     }
     let registry = &state.connectors.external;
-    let ManifestState::Ready(manifest) = registry.manifest(connector, &state.clock).await
-    else {
+    let ManifestState::Ready(manifest) = registry.manifest(connector, &state.clock).await else {
         return result(connector, SyncStatus::Failed, NOT_READY);
     };
     if !manifest.syncs_unattended() {

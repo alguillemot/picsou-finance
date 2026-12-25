@@ -215,11 +215,44 @@ impl Manifest {
 
 /// The names of the document: what a refusal may say of where it stopped.
 const FIELDS: [&str; 38] = [
-    "contractVersion", "name", "version", "description", "category", "keywords", "color", "logo",
-    "logoDark", "accountTypes", "login", "capabilities", "timeouts", "en", "fr", "de", "es",
-    "type", "notice", "fields", "secondFactors", "id", "label", "hint", "required", "minLength",
-    "maxLength", "options", "value", "length", "numeric", "transactions", "logout",
-    "unattendedSync", "initiateSeconds", "completeSeconds", "syncSeconds", "body",
+    "contractVersion",
+    "name",
+    "version",
+    "description",
+    "category",
+    "keywords",
+    "color",
+    "logo",
+    "logoDark",
+    "accountTypes",
+    "login",
+    "capabilities",
+    "timeouts",
+    "en",
+    "fr",
+    "de",
+    "es",
+    "type",
+    "notice",
+    "fields",
+    "secondFactors",
+    "id",
+    "label",
+    "hint",
+    "required",
+    "minLength",
+    "maxLength",
+    "options",
+    "value",
+    "length",
+    "numeric",
+    "transactions",
+    "logout",
+    "unattendedSync",
+    "initiateSeconds",
+    "completeSeconds",
+    "syncSeconds",
+    "body",
 ];
 
 /// The refusal of the strict reader without the connector's own text, which it quotes: the name
@@ -268,10 +301,7 @@ impl Found {
     }
 
     fn text(&mut self, path: &str, value: &str, max: usize) {
-        if value.trim().is_empty()
-            || value.chars().count() > max
-            || !value.chars().all(is_shown)
-        {
+        if value.trim().is_empty() || value.chars().count() > max || !value.chars().all(is_shown) {
             self.add(path, format!("must be 1 to {max} printable characters"));
         }
     }
