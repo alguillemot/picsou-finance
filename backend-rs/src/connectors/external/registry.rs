@@ -536,10 +536,7 @@ mod tests {
             "{line}"
         );
         assert_eq!(experimental(&[]), None);
-        assert_eq!(
-            format!("{:?}", registry.declared()),
-            "[my-club]"
-        );
+        assert_eq!(format!("{:?}", registry.declared()), "[my-club]");
     }
 
     #[test]

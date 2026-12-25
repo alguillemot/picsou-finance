@@ -622,8 +622,21 @@ async fn store(
     let plain = session_state
         .filter(|session| !session.trim().is_empty() && session.len() <= SESSION_MAX)
         .ok_or_else(|| error(SidecarErrorCode::InvalidData, NO_SESSION))?;
-    let kept = keep(state, connector, manifest, member_id, plain.clone(), started, turn).await;
-    let last = state.connectors.external.attempts.is_last(connector.id, member_id, turn);
+    let kept = keep(
+        state,
+        connector,
+        manifest,
+        member_id,
+        plain.clone(),
+        started,
+        turn,
+    )
+    .await;
+    let last = state
+        .connectors
+        .external
+        .attempts
+        .is_last(connector.id, member_id, turn);
     let removals = &state.connectors.removals;
     let removed = removals.removed_since(started, connector.owner().connection(), member_id);
     if kept.is_err() && (!last || removed) && manifest.can_logout() {

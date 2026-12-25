@@ -245,7 +245,9 @@ pub async fn resync_reporting(
     // No trace of the connector's words: an error of the database, and whose sync it stopped.
     let unread = |error: String| {
         let label = connector.owner().label();
-        tracing::error!("The {label} sync could not read its session (member={member_id}): {error}");
+        tracing::error!(
+            "The {label} sync could not read its session (member={member_id}): {error}"
+        );
         result(connector, SyncStatus::Failed, "Database error")
     };
     match session::find(&state.db, key, member_id).await {
