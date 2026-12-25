@@ -472,7 +472,10 @@ mod tests {
     fn startup_says_a_declared_connector_is_experimental_and_never_its_key() {
         let registry = registry("http://my-club:8001/").expect("a declaration");
         let line = experimental(registry.declared()).expect("a line");
-        assert!(line.contains("experimental") && line.contains("my-club"), "{line}");
+        assert!(
+            line.contains("experimental") && line.contains("my-club"),
+            "{line}"
+        );
         assert_eq!(experimental(&[]), None);
         assert_eq!(
             format!("{:?}", registry.declared()),
