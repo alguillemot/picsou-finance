@@ -53,7 +53,7 @@ pub struct Declared {
 impl std::fmt::Debug for Declared {
     /// The id alone: neither the key nor the URL, whose path may be a secret of its own.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.id)
+        write!(f, "{}", self.id)
     }
 }
 
