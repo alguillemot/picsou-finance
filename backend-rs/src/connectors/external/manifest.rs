@@ -301,10 +301,7 @@ impl Found {
     }
 
     fn text(&mut self, path: &str, value: &str, max: usize) {
-        if is_blank(value)
-            || value.chars().count() > max
-            || !value.chars().all(is_printable)
-        {
+        if is_blank(value) || value.chars().count() > max || !value.chars().all(is_printable) {
             self.add(path, format!("must be 1 to {max} printable characters"));
         }
     }

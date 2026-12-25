@@ -1109,7 +1109,12 @@ async fn a_key_refused_with_the_code_alone_is_not_a_wrong_password() {
     let refused = ResponseTemplate::new(401).set_body_json(json!({"detail": "UNAUTHORIZED"}));
     let _initiate = answers(&server, KEY, "/initiate", refused).await;
     let answer = sign_in(&alice, "my-club", "ada@example.org").await;
-    assert_ne!(answer.json()["code"], "INVALID_CREDENTIALS", "{}", answer.text());
+    assert_ne!(
+        answer.json()["code"],
+        "INVALID_CREDENTIALS",
+        "{}",
+        answer.text()
+    );
     assert!(!answer.status.is_success());
 }
 
