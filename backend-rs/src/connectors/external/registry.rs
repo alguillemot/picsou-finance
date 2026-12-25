@@ -14,10 +14,10 @@ use serde::Serialize;
 use super::connection::{Attempts, SESSION_MAX};
 use super::manifest::{self, Logo, Manifest};
 use crate::AppState;
-use crate::config::{Config, external_connector_key_var};
+use crate::config::{ExternalConnectorConfig, external_connector_key_var};
 use crate::connectors::sidecar::client::{API_KEY_HEADER, AUTH_CHALLENGE};
 use crate::connectors::sidecar::{Owner, SidecarClient, SidecarHttp, base_url, session};
-use crate::connectors::snapshot::{CONTRACT_VERSION, REVISION};
+use crate::connectors::snapshot::{CONTRACT_VERSION, EXPERIMENTAL, REVISION};
 use crate::error::{AppError, AppResult, FieldErrors};
 use crate::http::json::parse_strict;
 use crate::ledger::sidecar::SidecarErrorCode;
@@ -36,7 +36,7 @@ const ORIGIN_MAX: usize = 255;
 
 /// One declared connector. What names it lives as long as the process, as the sync queues and
 /// the scheduler's sources expect.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Declared {
     pub id: &'static str,
     /// Its validated base URL, without a trailing slash.
@@ -46,6 +46,13 @@ pub struct Declared {
     /// Scheme, host and port of `base`: what a session is bound to.
     origin: String,
     owner: Owner,
+}
+
+impl std::fmt::Debug for Declared {
+    /// Without the key.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}={}", self.id, self.base)
+    }
 }
 
 impl Declared {
@@ -60,6 +67,19 @@ impl Declared {
 
 fn forever(text: String) -> &'static str {
     Box::leak(text.into_boxed_str())
+}
+
+/// What startup logs once a connector is declared: version 1 of the contract is experimental
+/// (docs/features/snapshot-contract.md, "Experimental").
+fn experimental(declared: &[Declared]) -> Option<String> {
+    let ids: Vec<&str> = declared.iter().map(|connector| connector.id).collect();
+    (EXPERIMENTAL && !ids.is_empty()).then(|| {
+        format!(
+            "External connectors are experimental: what Picsou asks of them may change with any \
+             release, so check each one before upgrading (declared: {})",
+            ids.join(", ")
+        )
+    })
 }
 
 /// What a connector last said of itself.
@@ -94,10 +114,23 @@ pub struct Registry {
 impl Registry {
     /// Checks every declared URL as a sidecar's is, so a connector that would receive a login
     /// in cleartext over a network stops startup. `http` must not follow redirects.
-    pub fn new(config: &Config, http: reqwest::Client) -> anyhow::Result<Self> {
-        let mut declared = Vec::with_capacity(config.external_connectors.len());
-        for connector in &config.external_connectors {
+    pub fn new(
+        connectors: &[ExternalConnectorConfig],
+        http: reqwest::Client,
+    ) -> anyhow::Result<Self> {
+        let mut declared = Vec::with_capacity(connectors.len());
+        for connector in connectors {
             let label = format!("external connector '{}'", connector.id);
+            // Refused here and not below, where the message repeats the URL.
+            let with_login = reqwest::Url::parse(connector.url.trim()).is_ok_and(|url| {
+                !url.username().is_empty() || url.password().is_some() || url.query().is_some()
+            });
+            if with_login {
+                anyhow::bail!(
+                    "APP_EXTERNAL_CONNECTORS: the URL of '{}' must hold no login and no query",
+                    connector.id
+                );
+            }
             let base = base_url::validate(&label, &connector.url).map_err(anyhow::Error::msg)?;
             if crate::native_sidecars::is_native_url(&base) {
                 anyhow::bail!(
@@ -131,6 +164,9 @@ impl Registry {
                 )
                 .with_session_max(SESSION_MAX),
             });
+        }
+        if let Some(line) = experimental(&declared) {
+            tracing::warn!("{line}");
         }
         Ok(Self {
             declared,
@@ -418,6 +454,42 @@ mod tests {
                 assert!(manifest.can_logout() && manifest.syncs_unattended());
             }
             other => panic!("{other:?}"),
+        }
+    }
+
+    const CLUB_KEY: &str = "my-club-key-0123456789abcdef0123456789";
+
+    fn registry(url: &str) -> Result<Registry, String> {
+        let club = ExternalConnectorConfig {
+            id: "my-club".to_owned(),
+            url: url.to_owned(),
+            key: CLUB_KEY.to_owned(),
+        };
+        Registry::new(&[club], reqwest::Client::new()).map_err(|error| error.to_string())
+    }
+
+    #[test]
+    fn startup_says_a_declared_connector_is_experimental_and_never_its_key() {
+        let registry = registry("http://my-club:8001/").expect("a declaration");
+        let line = experimental(registry.declared()).expect("a line");
+        assert!(line.contains("experimental") && line.contains("my-club"), "{line}");
+        assert_eq!(experimental(&[]), None);
+        assert_eq!(
+            format!("{:?}", registry.declared()),
+            "[my-club=http://my-club:8001]"
+        );
+    }
+
+    #[test]
+    fn a_url_that_holds_a_login_is_refused_without_being_repeated() {
+        for url in [
+            "https://ada:hunter2@connector.example",
+            "https://hunter2@connector.example",
+            "https://connector.example/?token=hunter2",
+        ] {
+            let refusal = registry(url).err().expect("refused");
+            assert!(refusal.contains("'my-club'"), "{refusal}");
+            assert!(!refusal.contains("hunter2"), "{refusal}");
         }
     }
 }

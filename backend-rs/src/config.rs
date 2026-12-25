@@ -133,6 +133,12 @@ fn external_connectors(env: &Env) -> Result<Vec<ExternalConnectorConfig>, Config
                 "{var} is too short: use at least {EXTERNAL_KEY_MIN} characters"
             )));
         }
+        // It travels in a header: any other character would make every call fail, unexplained.
+        if !key.chars().all(|c| c.is_ascii_graphic()) {
+            return Err(invalid(format!(
+                "{var} must hold only ASCII letters, digits and punctuation, without spaces"
+            )));
+        }
         if sidecar_key.as_deref() == Some(key.as_str()) {
             return Err(invalid(format!(
                 "{var} must not be the key of the built-in sidecars (APP_SIDECAR_API_KEY)"
@@ -1680,7 +1686,7 @@ mod tests {
             "APP_EXTERNAL_CONNECTORS",
             "my-club=http://a:1,other=http://b:1",
         );
-        let cases: [(Vec<(&str, &str)>, &str); 7] = [
+        let cases: [(Vec<(&str, &str)>, &str); 8] = [
             (vec![("APP_EXTERNAL_CONNECTORS", "my-club")], "<id>=<url>"),
             (
                 vec![("APP_EXTERNAL_CONNECTORS", "My_Club=http://a:1")],
@@ -1699,6 +1705,16 @@ mod tests {
                 "APP_EXTERNAL_CONNECTOR_KEY_MY_CLUB is too short",
             ),
             (
+                vec![
+                    club,
+                    (
+                        "APP_EXTERNAL_CONNECTOR_KEY_MY_CLUB",
+                        "my-club-kéy-0123456789abcdef0123456789",
+                    ),
+                ],
+                "only ASCII",
+            ),
+            (
                 vec![club, CLUB_KEY, ("APP_SIDECAR_API_KEY", CLUB_KEY.1)],
                 "APP_SIDECAR_API_KEY",
             ),
@@ -1715,7 +1731,9 @@ mod tests {
             let error = connectors_of(&vars).expect_err(word);
             assert!(error.contains(word), "{error}");
             assert!(
-                !error.contains(CLUB_KEY.1) && !error.contains("tiny-key"),
+                !error.contains(CLUB_KEY.1)
+                    && !error.contains("tiny-key")
+                    && !error.contains("kéy"),
                 "{error}"
             );
         }

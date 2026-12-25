@@ -108,7 +108,7 @@ impl Connectors {
         Ok(Self {
             bases,
             api_key: config.sidecar_api_key.clone(),
-            external: external::Registry::new(config, sidecar_http.clone())?,
+            external: external::Registry::new(&config.external_connectors, sidecar_http.clone())?,
             sidecar_http,
             jobs: Jobs::default(),
             seams: Seams::new(db),

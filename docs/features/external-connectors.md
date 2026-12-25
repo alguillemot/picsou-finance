@@ -40,8 +40,9 @@ APP_EXTERNAL_CONNECTOR_KEY_OTHER=<another key>
 
 Picsou does not start when the declaration is badly written, and says which variable is wrong,
 never its value: an entry that is not `<id>=<url>`, a malformed or repeated id, a missing key, a
-key under 32 characters, a key equal to `APP_SIDECAR_API_KEY` or to another connector's, a URL
+key under 32 characters or with anything but ASCII letters, digits and punctuation, a key equal to `APP_SIDECAR_API_KEY` or to another connector's, a URL
 the rule above refuses. That is the only case where a connector stops Picsou.
+When at least one connector is declared, startup logs that they are experimental, with their ids.
 
 ### What a connector says of itself
 
