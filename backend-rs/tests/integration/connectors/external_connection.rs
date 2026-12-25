@@ -563,7 +563,9 @@ async fn no_secret_reaches_a_log_or_an_answer() {
     let _serial = crate::LOG_CAPTURE.lock().await;
     let logs = LogBuffer::default();
     let writer = logs.clone();
+    // Without the time: its digits could hold the code looked for below.
     let subscriber = tracing_subscriber::fmt()
+        .without_time()
         .with_ansi(false)
         .with_max_level(tracing::Level::DEBUG)
         .with_writer(move || writer.clone())

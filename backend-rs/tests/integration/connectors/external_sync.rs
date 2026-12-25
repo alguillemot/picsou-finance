@@ -6,6 +6,8 @@ use std::time::Duration;
 
 use picsou::ledger::accounts;
 use picsou::ledger::model::Account;
+use picsou::ledger::sidecar::SyncStatus;
+use picsou::sync::member_sync::resync_scheduled;
 use picsou::testing::{Client, TestApp};
 use rust_decimal::Decimal;
 use serde_json::{Value, json};
@@ -459,6 +461,26 @@ async fn the_daily_sync_runs_only_the_connectors_whose_manifest_allows_it() {
     // The member asks: it syncs as any other.
     assert_eq!(sync(&app, &alice, "other").await.status, 202);
     assert_eq!(calls().await, (2, 2));
+}
+
+#[tokio::test]
+async fn a_session_that_cannot_be_read_asks_its_member_to_sign_in_again() {
+    let (server, app) = my_club().await;
+    let (alice, alice_id) = member(&app, "alice").await;
+    let _initiate = opens(&server, KEY).await;
+    let _sync = answers(&server, KEY, "/sync", synced(RENEWED, club())).await;
+    connect(&app, &alice, "my-club").await;
+    picsou::db::query("UPDATE sidecar_session SET session_state = 'unreadable'")
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+
+    let results = resync_scheduled(&app.state, alice_id).await;
+
+    let found = results.iter().find(|result| result.source == "ext-my-club");
+    let result = found.expect("the connector's result");
+    assert_eq!(result.status, SyncStatus::NeedsReauth);
+    assert_eq!(result.message, "INVALID_SESSION_STATE");
 }
 
 #[tokio::test]

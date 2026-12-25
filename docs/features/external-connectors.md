@@ -64,13 +64,13 @@ its own components.
 | `keywords` | optional | at most 10 |
 | `color` | optional | `#rrggbb`, the colour of a new account |
 | `logo`, `logoDark` | optional | the connector's mark and the same mark drawn for a dark background: a PNG in base64, 32 to 256 pixels a side, 48 KB at most, never a URL (see [The connector's logo](#the-connectors-logo)); `logoDark` only with `logo` |
-| `accountTypes` | required | the types its snapshots may hold, among those of the snapshot contract, each once |
+| `accountTypes` | required | the types its snapshots may hold, among those of the snapshot contract: at least one, each once |
 | `login.type` | required | `form`, the only way to sign in this version drives |
 | `login.notice` | optional | a text above the form, 500 characters |
 | `login.fields[]` | required | 1 to 6: `id`, `type` (`text`, `email`, `password`, `tel`, `numeric`, `select`), `label`, and optionally `hint`, `required`, `minLength`, `maxLength` (1000 at most), `options[]` for a `select`, each value once and within the two lengths |
 | `login.secondFactors[]` | optional | at most 4: `id`, `type` (`code` or `app`), `label`, and optionally `hint`, `length`, `numeric` |
 | `capabilities` | optional | `transactions`, `logout`, `unattendedSync` |
-| `timeouts` | optional | `initiateSeconds` (at most 180), `completeSeconds` (300), `syncSeconds` (600) |
+| `timeouts` | optional | `initiateSeconds` (1 to 180), `completeSeconds` (1 to 300), `syncSeconds` (1 to 600) |
 
 An `id` of a field is 1 to 30 letters or digits and starts with a lowercase letter; one of a second
 factor is 1 to 30 capital letters, digits or `_` and starts with a letter. A `version` has at most 20
@@ -138,7 +138,8 @@ member's to remove.
 ### What Picsou asks of a connector
 
 Each call is a `POST` with a JSON body, the key and the contract's two headers. An unknown field of a
-body is to be ignored. A failure is `{"detail": "<CODE>"}`, a code of [the table below](#the-api-the-app-builds-on),
+body is to be ignored. A failure is `{"detail": "<CODE>"}`, a code of [the table below](#the-api-the-app-builds-on)
+but the two Picsou alone answers, `CONNECTOR_UNAVAILABLE` and `SIDECAR_UNAUTHORIZED`,
 with any 4xx or 5xx status; text beside it is never shown.
 
 | Call | Body | Answer |

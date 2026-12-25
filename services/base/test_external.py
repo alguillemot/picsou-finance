@@ -567,6 +567,7 @@ class SidecarSideTest(unittest.TestCase):
         session at once, and the second of two codes of different lengths."""
         class Start(BaseModel):
             fields: dict[str, str]
+            locale: str
 
         class Finish(BaseModel):
             processId: str

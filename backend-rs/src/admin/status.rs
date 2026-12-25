@@ -19,6 +19,7 @@ use crate::single_flight::SingleFlight;
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 const OVERALL_DEADLINE: Duration = Duration::from_secs(3);
+const DEADLINE_MARGIN: Duration = Duration::from_millis(200);
 const RELEASE_TIMEOUT: Duration = Duration::from_secs(5);
 const CACHE_TTL: chrono::Duration = chrono::Duration::hours(6);
 const GITHUB_API: &str = "https://api.github.com";
@@ -346,6 +347,7 @@ async fn probe(
 }
 
 async fn probe_in_use(state: &AppState) -> Vec<SidecarIssue> {
+    let started = tokio::time::Instant::now();
     let cache = &state.admin.status;
     let Some(counting) = cache.counting.try_enter() else {
         tracing::info!("instance-status.counts.busy");
@@ -361,12 +363,16 @@ async fn probe_in_use(state: &AppState) -> Vec<SidecarIssue> {
     let probes = in_use
         .into_iter()
         .map(|(name, base)| probe(state, name, base));
-    // Side by side, each within `PROBE_TIMEOUT`: what is wrong with one hides nothing of the other.
-    let (probed, connectors) =
-        tokio::join!(futures::future::join_all(probes), connectors_in_use(state));
+    // Side by side: what is wrong with one hides nothing of the other. The connectors have what
+    // the counts left of the deadline, short of its end, past which nothing at all is told.
+    let left = (OVERALL_DEADLINE - DEADLINE_MARGIN).saturating_sub(started.elapsed());
+    let (probed, connectors) = tokio::join!(
+        futures::future::join_all(probes),
+        tokio::time::timeout(left, connectors_in_use(state)),
+    );
     let mut issues: Vec<SidecarIssue> = probed.into_iter().flatten().collect();
     issues.sort_by(|a, b| a.sidecar.cmp(b.sidecar));
-    issues.extend(connectors);
+    issues.extend(connectors.unwrap_or_default());
     issues
 }
 

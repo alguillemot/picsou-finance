@@ -706,16 +706,15 @@ impl<S: SyncStrategy> SyncTemplate<S> {
                 tracing::warn!(
                     "Could not queue scheduled {label} sync (member={member_id}; code={code})"
                 );
-                let classified = SourceSyncResult::from_sync_exception(source, Some(&code), None);
+                // By its bank: the source of an external connector is its own, and names none.
+                let bank = self.owner.bank.source();
+                let classified = SourceSyncResult::from_sync_exception(bank, Some(&code), None);
                 let message = if classified.status == SyncStatus::NeedsReauth {
                     code
                 } else {
                     "Sync failed".to_owned()
                 };
-                SourceSyncResult {
-                    message,
-                    ..classified
-                }
+                result_of(source, classified.status, &message)
             }
             Err(AppError::Status { status, .. })
                 if status == http::StatusCode::UNPROCESSABLE_ENTITY =>

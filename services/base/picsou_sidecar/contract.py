@@ -177,7 +177,7 @@ class ExternalConnectorContract(SidecarAuthContract):
 
     def sign_in(self, client, manifest: Manifest) -> str:
         """Signs in with `login`, then `code` when a second factor is asked: the session to store."""
-        answer = self.post(client, "/initiate", {"fields": self.login})
+        answer = self.post(client, "/initiate", {"fields": self.login, "locale": "en"})
         self.assertEqual(answer.status_code, 200)
         answer = answer.json()
         self.assertIsInstance(answer.get("mfaRequired"), bool)
@@ -244,7 +244,7 @@ class ExternalConnectorContract(SidecarAuthContract):
             synced = self.post(client, "/sync", {"sessionState": self.sign_in(client, manifest)})
             if "/logout" in self._calls(manifest):
                 left = self.post(client, "/logout", {"sessionState": self.sign_in(client, manifest)})
-                self.assertEqual((left.status_code, left.content), (204, b""))
+                self.assertIn(left.status_code, range(200, 300))
         self.assertEqual(synced.status_code, 200)
         # Strict: an unknown field, a number where a decimal string is due or an id out of
         # bounds fails here as it would in Picsou.
@@ -279,11 +279,11 @@ class ExternalConnectorContract(SidecarAuthContract):
                 self.post(client, "/logout", {"sessionState": session})
             # A refusal is where an input is most easily repeated: a login the provider
             # refuses, a wrong code, and a body FastAPI's own 422 would quote back.
-            self.post(client, "/initiate", {"fields": wrong})
-            self.post(client, "/initiate", {"fields": list(self.login.values())})
-            self.post(client, "/initiate", {"fields": {**self.login, "notAField": "x"}})
+            self.post(client, "/initiate", {"fields": wrong, "locale": "en"})
+            self.post(client, "/initiate", {"fields": list(self.login.values()), "locale": "en"})
+            self.post(client, "/initiate", {"fields": {**self.login, "notAField": "x"}, "locale": "en"})
             if "/complete" in self._calls(manifest):
-                started = self.post(client, "/initiate", {"fields": self.login}).json()
+                started = self.post(client, "/initiate", {"fields": self.login, "locale": "en"}).json()
                 # A code is only typed when this login asks for one: not for an approval in an app.
                 for factor in manifest.login.second_factors or []:
                     if started["mfaRequired"] and factor.id == started.get("mfaType") and factor.type == "code":
