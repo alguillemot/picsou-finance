@@ -148,7 +148,8 @@ RFC 4180: UTF-8 (no BOM), comma-separated, CRLF line endings, fields containing 
 | `balance_snapshots.csv`        | `BalanceSnapshot` (only if toggle on)  | date, **accountId**, balance, currency                 |
 
 `ticker` is the key a holding is stored under in its account, the one `transactions.csv` names it
-by: rows are joined on `accountId` and `ticker`, as long as the holding is still stored under that
+by: rows are joined on `account_id`
+(the header in the file of **accountId** above) and `ticker`, as long as the holding is still stored under that
 ticker. For an unlisted line it is Picsou's own code (`UNLISTED-…`, see
 [snapshot-contract.md](snapshot-contract.md)): the screens never print it, the export keeps it,
 or its rows could no longer be joined.
