@@ -69,8 +69,6 @@ its own components.
 | `capabilities` | optional | `transactions`, `logout`, `unattendedSync` |
 | `timeouts` | optional | `initiateSeconds` (at most 180), `completeSeconds` (300), `syncSeconds` (600) |
 
-There is no logo: an account of an external connector shows its colour.
-
 ### The connector's logo
 
 A manifest may carry the connector's mark, `logo`, and the same mark drawn for a dark
@@ -100,7 +98,6 @@ connector that is not ready, or sent no logo, answers 404. The list of connector
 | `UNAUTHORIZED` | the connector refused its key | give both sides the same key |
 | `INCOMPATIBLE` | it speaks another `contractVersion` | update the connector or Picsou |
 | `MANIFEST_INVALID` | its manifest breaks the contract; `errors` names each field | fix the connector |
-
 | `REMOVED` | the connector is no longer declared, while members still hold a connection to it; `name` is the one it had | declare it again, or remove what it left (below) |
 
 Each entry also says how many members hold a connection to the connector (`connections`). A
@@ -484,7 +481,7 @@ The app holds no code, type or locale key for one connector: it draws what the l
 |--------|-----|----------------------|
 | A key per connector | A third-party container must learn neither the key that protects the sidecars holding bank logins, nor another third party's | One key for all, or `APP_SIDECAR_API_KEY` |
 | The URL comes from the environment only | A URL typed in the app, sent by the API or given by a manifest would let a member or a connector make the backend call anything | A URL field in the app |
-| No logo | A manifest holds no URL Picsou or the browser would load, and an inline image is one more thing to bound and scan | An inline PNG (question 6 of #1264) |
+| A logo sent as bytes, written again by Picsou | A URL would make Picsou or the browser load what a connector chose, and the bytes as sent are a third party's | A URL, or the PNG served as received |
 | A panel of its own, from the shared bricks | `SidecarSessionPanel` takes a provider of a closed table, a locale prefix per connector and two fixed fields; making it take a manifest would have rewritten the panel a dozen built-in connectors depend on | A descriptor prop on `SidecarSessionPanel` (section 6 of #1264) |
 | The sign-in is not a TanStack mutation | A mutation's variables stay in its cache after the call, and these are a password and a code | `useMutation`, as the built-in panels |
 | A wrong connector is data, not an error | An outage of a third-party container must not take the instance down | Failing startup on an unreachable connector |
@@ -515,6 +512,8 @@ The app holds no code, type or locale key for one connector: it draws what the l
 
 - `backend-rs/src/config.rs`: `external_connectors_are_declared_with_a_key_each`,
   `a_badly_written_declaration_names_its_variable_and_never_a_key`.
+- `backend-rs/src/connectors/external/registry.rs`: startup says a declared connector is
+  experimental, a URL that holds a login is refused without being repeated.
 - `backend-rs/tests/integration/connectors/external.rs`: a declared connector is listed with
   what its manifest says (read once, then kept); one that is wrong stops no other; a manifest
   outside the contract names its fields; the list is the administrator's.
