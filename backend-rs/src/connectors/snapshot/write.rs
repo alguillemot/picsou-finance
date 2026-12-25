@@ -5,6 +5,7 @@
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 
+use super::history::{self, PointsWritten};
 use super::model::SnapshotHolding;
 use super::operations::{self, OperationsWritten};
 use super::source::Target;
@@ -48,6 +49,9 @@ pub struct Written {
     /// What became of its operations, when the snapshot carried some and the account was
     /// written.
     pub transactions: Option<OperationsWritten>,
+    /// What became of its past days, when the snapshot carried some and the account was
+    /// written.
+    pub history: Option<PointsWritten>,
 }
 
 /// Writes every account of the snapshot inside the caller's transaction, in the document's
@@ -134,6 +138,7 @@ async fn write_account(
                 account_id: Some(stored.id),
                 status: Outcome::SkippedManual,
                 transactions: None,
+                history: None,
             });
         }
         // A new balance beside the positions of an earlier snapshot would show a wrong total.
@@ -148,6 +153,15 @@ async fn write_account(
                 "is required: the account has stored positions ([] when it holds none any more)",
             ));
         }
+    }
+    // The point of today is the snapshot's balance, and no day after it has happened.
+    let points = account.history.as_deref().unwrap_or_default();
+    if let Some(index) = history::not_past(points, state.clock.today()) {
+        return Err(refused(
+            checked,
+            &format!("history[{index}].date"),
+            "must be before today: the balance of the snapshot is today's point",
+        ));
     }
     if account
         .opened_at
@@ -204,6 +218,12 @@ async fn write_account(
         }
         _ => None,
     };
+    let history = match (&saved, &account.history) {
+        (Some(saved), Some(points)) => {
+            Some(history::write(conn, saved.id, points, state.clock.now()).await?)
+        }
+        _ => None,
+    };
     Ok(Written {
         id: account.id.clone(),
         account_id: saved.as_ref().map(|saved| saved.id),
@@ -213,6 +233,7 @@ async fn write_account(
             (Some(_), None) => Outcome::Created,
         },
         transactions,
+        history,
     })
 }
 
