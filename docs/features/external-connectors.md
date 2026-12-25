@@ -145,7 +145,7 @@ with any 4xx or 5xx status; text beside it is never shown.
 |---|---|---|
 | `/initiate` | `{"fields": {"<id>": "<value>"}, "locale": "fr"}` | `{"mfaRequired": false, "sessionState": "…"}`, or `{"mfaRequired": true, "processId": "…", "mfaType": "<id of a second factor>"}`, a `processId` of at most 200 bytes |
 | `/complete` | `{"processId": "…", "code": "…"}`, `code` absent for an `app` factor | `{"sessionState": "…"}` |
-| `/logout` | `{"sessionState": "…"}` | any 2xx; asked only with `capabilities.logout` |
+| `/logout` | `{"sessionState": "…"}` | any 2xx, within 10 seconds, past which a new sign-in no longer waits for it; asked only with `capabilities.logout` |
 | `/sync` | `{"sessionState": "…"}` | `{"sessionState": "…", "snapshot": {…}}`, the [snapshot](./snapshot-contract.md) |
 
 ### What is kept of a sign-in, and what is not
@@ -164,7 +164,8 @@ with any 4xx or 5xx status; text beside it is never shown.
 - A session opened while its connection was being removed is signed out at the connector, when it
   says it can. One that a newer sign-in took the place of is only forgotten: a connector may
   answer the same session to both. For the same reason no sign-out is sent once the member
-  signed in again, and a sign-in waits for a sign-out on its way (10 seconds at most).
+  started to sign in again, even when that sign-in then fails: the session removed ends by itself
+  at the provider. A new sign-in waits for a sign-out on its way, 10 seconds at most.
 - No log quotes an answer of a connector, and no answer of Picsou repeats one: an error is one
   of the contract's codes, worded by Picsou. A connector that repeats a password in an error
   reaches neither a log nor the app.

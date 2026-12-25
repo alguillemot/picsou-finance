@@ -569,6 +569,14 @@ async fn open(
     // A sign-out on its way could close the very session the connector is about to answer.
     let signing_out = registry.attempts.of(connector.id, member_id).signing_out;
     drop(signing_out.lock().await);
+    // What was typed is not sent for a sign-in that ended while it waited.
+    if !registry.attempts.is_last(connector.id, member_id, turn) {
+        return Err(replaced().into());
+    }
+    let removals = &state.connectors.removals;
+    if removals.removed_since(started, connector.owner().connection(), member_id) {
+        return Err(error(SidecarErrorCode::AuthAttemptExpired, REMOVED_MEANWHILE).into());
+    }
     let client = registry.client(
         &connector,
         SidecarErrorCode::AuthAttemptExpired,
@@ -622,7 +630,6 @@ async fn open(
         return Err(replaced().into());
     }
     // A removal that came while the connector answered ended the attempt before it was kept.
-    let removals = &state.connectors.removals;
     if removals.removed_since(started, connector.owner().connection(), member_id) {
         registry.attempts.end(connector.id, member_id, &process_id);
         return Err(error(SidecarErrorCode::AuthAttemptExpired, REMOVED_MEANWHILE).into());
@@ -919,8 +926,17 @@ async fn ask_to_sign_out(
     // Taken before the check: a sign-in that starts after it waits for the answer.
     let signing_out = registry.attempts.of(connector.id, member_id).signing_out;
     let _held = signing_out.lock().await;
-    let stored = session::find(&state.db, connector.owner().key(), member_id).await;
-    if !matches!(stored, Ok(None)) || !registry.attempts.is_last(connector.id, member_id, turn) {
+    let in_use = match session::find(&state.db, connector.owner().key(), member_id).await {
+        Ok(stored) => stored.is_some(),
+        Err(failed) => {
+            tracing::warn!(
+                "The {} is not asked to sign out (member={member_id}): {failed}",
+                connector.owner().label()
+            );
+            return;
+        }
+    };
+    if in_use || !registry.attempts.is_last(connector.id, member_id, turn) {
         return;
     }
     let client = registry.client(connector, SidecarErrorCode::SessionExpired, SIGN_IN_MAX);

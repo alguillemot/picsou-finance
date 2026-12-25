@@ -213,7 +213,7 @@ async fn a_late_sign_out_spares_the_connection_in_use() {
     let (server, app) = my_club().await;
     let (alice, alice_id) = member(&app, "alice").await;
     let opened = ok(json!({"sessionState": SESSION}));
-    let _initiate = answers(&server, KEY, "/initiate", opened).await;
+    let initiate = answers(&server, KEY, "/initiate", opened).await;
     let _logout = answers(&server, KEY, "/logout", ResponseTemplate::new(204)).await;
     assert_eq!(
         sign_in(&alice, "my-club", "ada@example.org").await.status,
@@ -225,6 +225,20 @@ async fn a_late_sign_out_spares_the_connection_in_use() {
     sign_out(&app.state, "my-club", &session, alice_id).await;
 
     assert!(received(&server, "/logout").await.is_empty());
+
+    // Nor once the member signs in again, before anything is stored.
+    let route = "/api/external-connectors/my-club/session";
+    assert_eq!(alice.delete(route).send().await.status, 204);
+    assert_eq!(received(&server, "/logout").await.len(), 1);
+    drop(initiate);
+    let challenge = json!({"mfaRequired": true, "processId": "their-process-1", "mfaType": "OTP"});
+    let _initiate = answers(&server, KEY, "/initiate", ok(challenge)).await;
+    assert_eq!(
+        sign_in(&alice, "my-club", "ada@example.org").await.status,
+        200
+    );
+    sign_out(&app.state, "my-club", &session, alice_id).await;
+    assert_eq!(received(&server, "/logout").await.len(), 1);
 }
 
 #[tokio::test]

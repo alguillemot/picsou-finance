@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use picsou::connectors::sidecar::session::{self, NewSession};
 use picsou::connectors::sidecar::{SessionKey, SidecarSession};
+use picsou::ledger::members::lock_or_throw;
 use picsou::ledger::sidecar::SidecarBank;
 use picsou::testing::{Client, TestApp};
 use serde_json::{Value, json};
@@ -1120,16 +1121,18 @@ async fn a_new_sign_in_waits_for_the_sign_out_on_its_way() {
     let first = sign_in(&alice, "my-club", "ada@example.org").await;
     assert_eq!(first.status, 200, "{}", first.text());
 
-    let again = async {
-        tokio::time::sleep(Duration::from_millis(400)).await;
+    let after = async |wait: u64| {
+        tokio::time::sleep(Duration::from_millis(wait)).await;
         sign_in(&alice, "my-club", "ada@example.org").await
     };
     let removal = alice
         .delete("/api/external-connectors/my-club/session")
         .send();
-    let (removed, again) = tokio::join!(removal, again);
+    let (removed, given_up, again) = tokio::join!(removal, after(300), after(600));
 
     assert_eq!(removed.status, 204);
+    // Only the last of those that waited is sent: two would have the provider send two codes.
+    assert_eq!(code_of(&given_up), (422, json!("AUTH_ATTEMPT_EXPIRED")));
     assert_eq!(again.status, 200, "{}", again.text());
     assert!(stored(&app, "my-club", alice_id).await.is_some());
     let asked = asked.lock().unwrap();
@@ -1223,6 +1226,37 @@ async fn a_second_factor_is_sent_once_however_many_times_the_app_asks() {
     assert_eq!(code_of(&second), (422, json!("RATE_LIMITED")));
     assert_eq!(received(&server, "/complete").await.len(), 1);
     assert!(stored(&app, "my-club", alice_id).await.is_some());
+}
+
+#[tokio::test]
+async fn a_second_factor_asked_again_while_its_session_is_stored_is_not_over() {
+    let (server, app) = my_club().await;
+    let (alice, alice_id) = member(&app, "alice").await;
+    let challenge = json!({"mfaRequired": true, "processId": "their-process-1", "mfaType": "OTP"});
+    let _initiate = answers(&server, KEY, "/initiate", ok(challenge)).await;
+    let opened = ok(json!({"sessionState": SESSION}));
+    let _complete = answers(&server, KEY, "/complete", opened).await;
+    let started = sign_in(&alice, "my-club", "ada@example.org").await.json();
+    let body = json!({"processId": started["processId"], "code": CODE});
+    let complete = || {
+        let route = "/api/external-connectors/my-club/auth/complete";
+        alice.post(route).json(&body).send()
+    };
+
+    // Another write of the member's holds what the session is stored under.
+    let mut busy = app.state.db.begin().await.unwrap();
+    lock_or_throw(&mut busy, alice_id).await.unwrap();
+    let again = async {
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        let answer = complete().await;
+        busy.rollback().await.unwrap();
+        answer
+    };
+    let (first, second) = tokio::join!(complete(), again);
+
+    assert_eq!(first.status, 200, "{}", first.text());
+    assert_eq!(code_of(&second), (422, json!("RATE_LIMITED")));
+    assert_eq!(received(&server, "/complete").await.len(), 1);
 }
 
 #[tokio::test]

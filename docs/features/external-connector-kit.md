@@ -43,7 +43,7 @@ The contract itself is HTTP and JSON; another language works, without the kit.
    | `POST /initiate` | `{"fields": {"<field id>": "<value>"}, "locale": "fr"}` (the member's language: `en`, `fr`, `de` or `es`) | `{"mfaRequired": false, "sessionState": "…"}`, or `{"mfaRequired": true, "processId": "…", "mfaType": "<second factor id>"}` |
    | `POST /complete` | `{"processId": "…", "code": "…"}` (`code` absent for an approval in an app) | `{"sessionState": "…"}` |
    | `POST /sync` | `{"sessionState": "…"}` | `{"sessionState": "…", "snapshot": {…}}` |
-   | `POST /logout` | `{"sessionState": "…"}` | `204`; only called when the manifest says `capabilities.logout` |
+   | `POST /logout` | `{"sessionState": "…"}` | `204`, within 10 seconds; only called when the manifest says `capabilities.logout` |
 
    `sessionState` is yours: a string holding what lets you in again (cookies, a token), which
    Picsou stores encrypted and hands back untouched. `encode_session` and `decode_session`
