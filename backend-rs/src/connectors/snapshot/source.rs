@@ -37,6 +37,12 @@ pub fn is_shown(c: char) -> bool {
             | '\u{2060}'..='\u{2069}' | '\u{feff}')
 }
 
+/// What joins the letters of some scripts and the parts of an emoji: unseen, but a name may need
+/// one. They are left out when it is compared with the built-in connectors'.
+const JOINERS: [char; 2] = ['\u{200c}', '\u{200d}'];
+/// The colour of a new account whose source gives none.
+const COLOR: &str = "#6b7280";
+
 /// Whose accounts a snapshot writes. A sender outside Picsou gets it from [`ExternalSource`];
 /// a built-in connector names its own prefix and provider.
 #[derive(Debug, Clone, Copy)]
@@ -47,6 +53,8 @@ pub struct Target<'a> {
     pub id_prefix: &'a str,
     /// The source's display name, stored as `account.provider`.
     pub provider: &'a str,
+    /// The colour an account is created with; one that exists keeps its own.
+    pub color: &'a str,
 }
 
 impl Target<'_> {
@@ -68,6 +76,7 @@ impl Target<'_> {
 pub struct ExternalSource {
     id_prefix: String,
     provider: String,
+    color: String,
 }
 
 impl ExternalSource {
@@ -81,15 +90,15 @@ impl ExternalSource {
             );
         }
         let name = provider.trim();
-        if name.is_empty()
+        if name.replace(JOINERS, "").trim().is_empty()
             || name.encode_utf16().count() > PROVIDER_MAX
-            || !name.chars().all(is_shown)
+            || !name.chars().all(|c| is_shown(c) || JOINERS.contains(&c))
         {
             found.add(
                 "provider".to_owned(),
                 format!("must be 1 to {PROVIDER_MAX} printable characters"),
             );
-        } else if providers::is_built_in_name(name) {
+        } else if providers::is_built_in_name(&name.replace(JOINERS, "")) {
             // Built-in code still finds accounts by this name alone: an account carrying it
             // would be written to, restored or valued as one of that connector's.
             found.add(
@@ -103,7 +112,16 @@ impl ExternalSource {
         Ok(Self {
             id_prefix: format!("{PUSHED_ACCOUNT_PREFIX}{source}_"),
             provider: name.to_owned(),
+            color: COLOR.to_owned(),
         })
+    }
+
+    /// The colour the source gives its new accounts, `#rrggbb`, when it has one.
+    pub fn with_color(mut self, color: Option<&str>) -> Self {
+        if let Some(color) = color {
+            color.clone_into(&mut self.color);
+        }
+        self
     }
 
     /// The source's accounts for one member: the only ones its snapshots read and write.
@@ -112,6 +130,7 @@ impl ExternalSource {
             member_id,
             id_prefix: &self.id_prefix,
             provider: &self.provider,
+            color: &self.color,
         }
     }
 }
@@ -144,6 +163,13 @@ mod tests {
             (target.id_prefix, target.provider),
             ("ext_my-club_", "My Club")
         );
+        assert_eq!(target.color, COLOR);
+        // A composed emoji holds a joiner.
+        let family = "Club \u{1f469}\u{200d}\u{1f467}";
+        let source = ExternalSource::new("my-club", family).expect("a source");
+        let source = source.with_color(Some("#0f766e"));
+        let target = source.target(7);
+        assert_eq!((target.provider, target.color), (family, "#0f766e"));
         for (id, provider, field) in [
             ("My_Club", "My Club", "source"),
             ("a", "My Club", "source"),
@@ -152,6 +178,8 @@ mod tests {
             ("my-club", "Revolut", "provider"),
             ("my-club", "Trade\u{200b} Republic", "provider"),
             ("my-club", "\u{202e}My Club", "provider"),
+            ("my-club", "Trade\u{200d} Republic", "provider"),
+            ("my-club", "\u{200d}", "provider"),
         ] {
             let Err(Refusal::Invalid(errors)) = ExternalSource::new(id, provider) else {
                 panic!("accepted: {id} / {provider}");

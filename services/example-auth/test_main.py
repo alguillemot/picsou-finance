@@ -4,12 +4,13 @@ import copy
 import json
 import os
 import unittest
+from datetime import date
 from pathlib import Path
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 from picsou_sidecar.app import KEY_ENV, KEY_HEADER
-from picsou_sidecar.external import Manifest, SyncAnswer, decode_session, encode_session
+from picsou_sidecar.external import MAX_LOGOS, Manifest, SyncAnswer, decode_session, encode_session
 
 import main
 import snapshot
@@ -79,6 +80,19 @@ class ExampleConnectorTest(unittest.TestCase):
             self.post("/complete", {"processId": process_id, "code": "000000"}, "INVALID_OTP", 401)
         self.post("/complete", {"processId": process_id, "code": main.CODE}, "AUTH_ATTEMPT_EXPIRED", 410)
 
+    def test_an_attempt_is_released_once_however_it_ends(self):
+        released = []
+
+        async def release(attempt):
+            released.append(attempt)
+
+        with patch.object(main, "_release", release), patch.object(main._pending, "_dispose", release):
+            for codes in ((main.CODE,), ("000000", main.CODE), ("000000",) * main.MAX_CODE_TRIES):
+                process_id = self.post("/initiate", {"fields": LOGIN}).json()["processId"]
+                for code in codes:
+                    self.client.post("/complete", json={"processId": process_id, "code": code})
+        self.assertEqual(len(released), 3)
+
     def test_an_attempt_left_too_long_has_expired(self):
         process_id = self.post("/initiate", {"fields": LOGIN}).json()["processId"]
         with patch("time.time", return_value=main.time.time() + main._pending.ttl_seconds + 1):
@@ -98,9 +112,9 @@ class ExampleConnectorTest(unittest.TestCase):
                  "pnl": "2500.00", "priceDate": "2026-03-31", "wealthTier": "EQUITY", "sector": "technology",
                  "countries": [{"key": "FR", "weight": "70"}, {"key": "DE", "weight": "30"}],
                  "logo": PROVIDER["deals"][0]["badge_png"]},
-                # Listed: where it belongs is Picsou's own to say, so nothing is sent.
+                # Listed: beyond its place in the pyramid, where it belongs is Picsou's own to say.
                 {"id": "deal-2188", "name": "Northwind Energy", "isin": "FR0019990001", "quantity": "48",
-                 "averageBuyIn": "100.00", "value": "5950.00"},
+                 "averageBuyIn": "100.00", "value": "5950.00", "wealthTier": "EQUITY"},
             ],
         )
         self.assertEqual((wallet.id, wallet.type, wallet.balance, wallet.holdings), ("wallet", "CHECKING", "320.50", None))
@@ -114,11 +128,11 @@ class ExampleConnectorTest(unittest.TestCase):
         self.assertEqual(
             [o.document() for o in portfolio.transactions][1:3],
             [{"externalId": "or-3002", "date": "2026-02-03", "description": "Buy order or-3002",
-              "amount": "-5000.00", "type": "BUY", "holdingId": "deal-2188", "quantity": "50",
-              "unitPrice": "100.00", "fees": "0.00"},
+              "amount": "-5000.00", "type": "BUY", "holdingId": "deal-2188",
+              "isin": "FR0019990001", "name": "Northwind Energy", "quantity": "50", "unitPrice": "100.00", "fees": "0.00"},
              {"externalId": "or-3003", "date": "2026-03-02", "description": "Sell order or-3003",
-              "amount": "200.00", "type": "SELL", "holdingId": "deal-2188", "quantity": "2",
-              "unitPrice": "100.00", "fees": "0.00"}],
+              "amount": "200.00", "type": "SELL", "holdingId": "deal-2188",
+              "isin": "FR0019990001", "name": "Northwind Energy", "quantity": "2", "unitPrice": "100.00", "fees": "0.00"}],
         )
         # What the positions paid or cost, each under its position when the provider names one,
         # and the cash taken out.
@@ -151,7 +165,9 @@ class ExampleConnectorTest(unittest.TestCase):
 
     def test_a_provider_that_changed_its_answer_stops_the_sync_without_a_snapshot(self):
         session = self.sign_in()
-        for broken in ("{}", '{"wallet": {"balance_cents": 1.5, "movements": []}, "portfolio_cents": 0, "deals": []}', "not json"):
+        for broken in ("{}", '{"wallet": {"balance_cents": 1.5, "movements": []}, "portfolio_cents": 0, "deals": []}', "not json",
+                       json.dumps({**PROVIDER, "deals": [{**PROVIDER["deals"][0], "units": "n/a"}]}),
+                       json.dumps({**PROVIDER, "deals": [{**PROVIDER["deals"][0], "footprint": ["FR"]}]})):
             with self.subTest(broken=broken), patch.object(Path, "read_text", return_value=broken):
                 with self.assertLogs("example-connector", level="WARNING") as logged:
                     self.post("/sync", {"sessionState": session}, "UPSTREAM_FORMAT_CHANGED", 502)
@@ -196,7 +212,31 @@ class SnapshotTest(unittest.TestCase):
         for field in ("sector", "sectors", "country", "countries", "logo"):
             self.assertNotIn(field, acme)
             self.assertNotIn(field, northwind)
-        self.assertNotIn("wealthTier", northwind)
+        self.assertEqual(northwind["wealthTier"], "EQUITY")
+
+    def test_what_the_provider_leaves_at_zero_or_unsaid_never_stops_a_sync(self):
+        provider = copy.deepcopy(PROVIDER)
+        # A repayment of capital alone, a position given for free, and today among the past days.
+        provider["wallet"]["movements"][4]["interest_cents"] = 0
+        del provider["deals"][1]["unit_cost_cents"]
+        provider["month_ends"].append({"on": date.today().isoformat(), "valued_cents": 1845000})
+        portfolio, wallet = snapshot.read(provider).accounts
+        self.assertEqual([o.external_id for o in wallet.transactions if o.external_id.startswith("mv-1005")],
+                         ["mv-1005-capital"])
+        self.assertEqual((portfolio.holdings[1].pnl, portfolio.holdings[1].average_buy_in), (None, None))
+        self.assertEqual(len(portfolio.history), 3)
+
+    def test_a_position_sold_out_is_still_named_by_its_orders(self):
+        provider = copy.deepcopy(PROVIDER)
+        del provider["deals"][1]
+        order = snapshot.read(provider).accounts[0].transactions[2]
+        self.assertEqual((order.holding_id, order.isin, order.name), ("deal-2188", "FR0019990001", "Northwind Energy"))
+
+    def test_no_more_logos_are_sent_than_a_snapshot_carries(self):
+        provider = copy.deepcopy(PROVIDER)
+        provider["deals"] = [{**provider["deals"][0], "id": i} for i in range(MAX_LOGOS + 1)]
+        held = snapshot.read(provider).accounts[0].holdings
+        self.assertEqual([h.logo is not None for h in held], [True] * MAX_LOGOS + [False])
 
 
 if __name__ == "__main__":

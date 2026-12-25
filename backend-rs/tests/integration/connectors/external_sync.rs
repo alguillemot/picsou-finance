@@ -162,6 +162,8 @@ async fn signing_in_queues_a_first_sync_that_writes_the_members_accounts() {
             .iter()
             .all(|a| a.provider.as_deref() == Some("My Club") && !a.is_manual)
     );
+    // In the colour of its manifest.
+    assert!(accounts.iter().all(|a| a.color == "#0f766e"));
     // The session the sync answered replaces the one it was made with.
     assert_eq!(session_of(&app, "my-club", alice_id).await, RENEWED);
 
@@ -600,6 +602,18 @@ async fn a_connector_in_use_that_is_not_ready_is_an_issue_of_the_instance() {
         issues(&administrator).await,
         json!([{"code": "CONNECTOR_UNREACHABLE", "sidecar": "my-club", "expectedBase": null, "name": "My Club"}])
     );
+    // One that takes the call and never answers is reported too, in the time the alert has.
+    let hangs = wiremock::Mock::given(wiremock::matchers::method("GET"))
+        .and(wiremock::matchers::path("/manifest"))
+        .respond_with(ok(manifest()).set_delay(Duration::from_secs(30)))
+        .mount_as_scoped(&server)
+        .await;
+    app.clock.advance(Duration::from_secs(60));
+    assert_eq!(
+        issues(&administrator).await[0]["code"],
+        "CONNECTOR_UNREACHABLE"
+    );
+    drop(hangs);
     // Named as its members know it, here and in the administrator's list: the name their
     // connections kept. A connector nobody ever connected to has its id alone.
     let listed = administrator.get("/api/admin/external-connectors");

@@ -405,9 +405,6 @@ impl<S: SyncStrategy> SyncTemplate<S> {
         }
         match object.remove("sessionState") {
             Some(serde_json::Value::String(plain)) => {
-                if plain.len() > self.owner.session_max {
-                    return Err(invalid().into());
-                }
                 if !plain.trim().is_empty() && !sync_values::java_is_blank(&plain) {
                     self.save_renewal(state, job, &plain).await?;
                 }
@@ -428,6 +425,10 @@ impl<S: SyncStrategy> SyncTemplate<S> {
         job: &SyncJob,
         plain: &str,
     ) -> JobResult<()> {
+        if plain.len() > self.owner.session_max {
+            let refused = format!("The session {} renewed is too large", self.owner.label);
+            return Err(error(SidecarErrorCode::UpstreamUnavailable, refused).into());
+        }
         let encrypted = state.crypto.encrypt(plain)?;
         let mut tx = state.db.begin().await?;
         self.lock_member_if_needed(&mut tx.as_handle(), job.member_id)

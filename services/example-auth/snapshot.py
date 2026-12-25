@@ -6,9 +6,10 @@ of `picsou_sidecar.external` refuse what Picsou would refuse, so a mistake made
 here fails in this connector's tests and not in somebody's sync.
 """
 
+from datetime import date
 from decimal import Decimal
 
-from picsou_sidecar.external import CONTRACT_VERSION, Account, Holding, Operation, Point, Snapshot, Weight
+from picsou_sidecar.external import CONTRACT_VERSION, MAX_LOGOS, Account, Holding, Operation, Point, Snapshot, Weight
 
 # What each movement of the provider's wallet is to Picsou, which settles how it
 # counts. One this table does not know is OTHER by choice: the member's rules decide.
@@ -34,12 +35,12 @@ def _operations(movement: dict) -> list[Operation]:
     said = {"date": movement["on"], "description": movement["label"]}
     if movement["kind"] == "REPAYMENT":
         # Capital coming back and the interest it earned do not count the same way: two
-        # operations, each under an id of its own. Only the connector knows the split.
+        # operations, each under an id of its own. Only the connector knows the split. A half
+        # that is nothing is no operation: Picsou reads no amount of zero.
+        halves = (("capital", "INVESTMENT"), ("interest", "INTEREST"))
         return [
-            Operation(external_id=f"{movement['ref']}-capital", amount=euros(movement["capital_cents"]),
-                      type="INVESTMENT", **said),
-            Operation(external_id=f"{movement['ref']}-interest", amount=euros(movement["interest_cents"]),
-                      type="INTEREST", **said),
+            Operation(external_id=f"{movement['ref']}-{half}", amount=euros(movement[f"{half}_cents"]), type=kind, **said)
+            for half, kind in halves if movement[f"{half}_cents"] != 0
         ]
     kind = KINDS.get(movement["kind"], "OTHER")
     return [Operation(external_id=movement["ref"], amount=euros(movement["cents"]), type=kind, **said)]
@@ -47,10 +48,11 @@ def _operations(movement: dict) -> list[Operation]:
 
 def _belongs(deal: dict) -> dict:
     """What the provider knows of where an unlisted deal belongs: every field is optional, and
-    one left out changes nothing in Picsou. A listed deal says nothing here: Picsou has its own
-    sources for an instrument a market quotes, and would only count what is sent as skipped."""
+    one left out changes nothing in Picsou. A listed deal only says its place in the wealth
+    pyramid: Picsou has its own sources for the rest of an instrument a market quotes, and would
+    only count what is sent as skipped."""
     if "isin" in deal:
-        return {}
+        return {"wealth_tier": "EQUITY"}
     said = {"wealth_tier": "EQUITY", "sector": SECTORS.get(deal.get("industry")), "logo": deal.get("badge_png")}
     # Where the company works, in percent: a breakdown, as a fund would give for its sectors.
     if footprint := deal.get("footprint"):
@@ -63,8 +65,10 @@ def _holding(deal: dict) -> Holding:
     # paid, else its average price. With neither, both are left out, never guessed.
     if "paid_cents" in deal:
         cost = {"pnl": euros(deal["valued_cents"] - deal["paid_cents"])}
-    else:
+    elif "unit_cost_cents" in deal:
         cost = {"average_buy_in": euros(deal["unit_cost_cents"])}
+    else:
+        cost = {}
     return Holding(
         id=f"deal-{deal['id']}",  # the provider's own id: stable from one sync to the next
         name=deal["company"],
@@ -77,8 +81,13 @@ def _holding(deal: dict) -> Holding:
     )
 
 
+def _instrument(line: dict) -> dict:
+    """The position a line of the provider is about: by the id it has or had in `holdings`, and by
+    what the provider says of it, without which Picsou cannot tell what a position sold out was."""
+    return {"holding_id": f"deal-{line['deal']}", "name": line["company"], "isin": line.get("isin")}
+
+
 def _trade(order: dict) -> Operation:
-    # A trade names its position by the id the position has in `holdings`, sold out or not.
     # Its amount is the cash that moved, fees included: negative on a BUY.
     return Operation(
         external_id=order["ref"],
@@ -86,10 +95,10 @@ def _trade(order: dict) -> Operation:
         description=f"{order['side'].capitalize()} order {order['ref']}",
         amount=euros(order["cents"]),
         type=order["side"],
-        holding_id=f"deal-{order['deal']}",
         quantity=str(Decimal(order["units"])),
         unit_price=euros(order["unit_cents"]),
         fees=euros(order["fee_cents"]),
+        **_instrument(order),
     )
 
 
@@ -97,30 +106,32 @@ def _paid(line: dict) -> Operation:
     # What a position paid or cost names it the way a trade does, when the provider says which
     # one: Picsou files the row under that line. A fee of the whole account names none. Income
     # counts in the budget; a tax or a fee of a securities account does not.
-    deal = line.get("deal")
     return Operation(
         external_id=line["ref"],
         date=line["on"],
         description=line["label"],
         amount=euros(line["cents"]),
         type=STATEMENT[line["kind"]],
-        holding_id=None if deal is None else f"deal-{deal}",
+        **(_instrument(line) if "deal" in line else {}),
     )
 
 
 def _past(month_end: dict) -> Point:
     # What the portfolio was worth at the end of a past day, and what it had cost by then when
-    # the provider says. Today's value is the account's `balance`, never a point of the list.
+    # the provider says. Today's value is the account's `balance`: `read` drops it from the list.
     paid = month_end.get("paid_cents")
     return Point(date=month_end["on"], balance=euros(month_end["valued_cents"]),
                  invested=None if paid is None else euros(paid))
 
 
 def read(provider: dict) -> Snapshot:
-    """The whole reading, or an exception (KeyError, TypeError, ValueError) when the
-    provider no longer answers what this connector knows: nothing is ever half read."""
+    """The whole reading, or an exception when the provider no longer answers what this
+    connector knows (`/sync` in main.py names them): nothing is ever half read."""
     wallet = provider["wallet"]
     holdings = [_holding(deal) for deal in provider["deals"]]
+    # A snapshot carries so many images and no more. Picsou keeps the ones it has for the others.
+    for holding in [holding for holding in holdings if holding.logo][MAX_LOGOS:]:
+        holding.logo = None
     return Snapshot(
         contract_version=CONTRACT_VERSION,
         snapshot_complete=True,
@@ -136,7 +147,7 @@ def read(provider: dict) -> Snapshot:
                 holdings=holdings,  # [] when the member holds nothing: never left out on this type
                 transactions=[_trade(order) for order in provider.get("orders", [])]
                 + [_paid(line) for line in provider.get("statement", [])],
-                history=[_past(month_end) for month_end in provider.get("month_ends", [])],
+                history=[_past(day) for day in provider.get("month_ends", []) if day["on"] < date.today().isoformat()],
                 opened_at=provider.get("opened_on"),
             ),
             Account(

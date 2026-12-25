@@ -22,7 +22,7 @@ use crate::auth::Auth;
 use crate::connectors::sidecar::keypad::no_store;
 use crate::connectors::sidecar::template::{SyncJob, SyncStrategy, SyncTemplate, error};
 use crate::connectors::sidecar::{JobError, JobResult, SidecarSession, SyncError, session};
-use crate::connectors::snapshot::{self, ExternalSource, Refusal, Snapshot};
+use crate::connectors::snapshot::{self, CheckedSnapshot, ExternalSource, Refusal, Snapshot};
 use crate::db::DbHandle;
 use crate::error::{AppError, AppResult, FieldErrors};
 use crate::http::client_ip::ClientIp;
@@ -57,7 +57,7 @@ pub struct Strategy {
 /// it is about to price.
 pub struct Reading {
     source: ExternalSource,
-    snapshot: Snapshot,
+    snapshot: CheckedSnapshot,
     needs: PriceNeeds,
 }
 
@@ -138,16 +138,18 @@ impl SyncStrategy for Strategy {
         // What the reader refused is not repeated: it may quote the document.
         let snapshot: Snapshot = parse_strict(&document).map_err(|_| outside())?;
         let source = ExternalSource::new(connector.id, &manifest.name)
+            .map_err(|refusal| self.refused(refusal, job.member_id))?
+            .with_color(manifest.color.as_deref());
+        let operations = snapshot.accounts.iter().any(|a| a.transactions.is_some());
+        let snapshot = CheckedSnapshot::new(snapshot)
             .map_err(|refusal| self.refused(refusal, job.member_id))?;
-        let checked = snapshot::validate(&snapshot)
-            .map_err(|refusal| self.refused(refusal, job.member_id))?;
+        let checked = snapshot.checked();
         // Only what the manifest said the connector brings.
         let kinds = manifest.account_kinds();
         let undeclared = checked
             .accounts()
             .iter()
             .any(|account| !kinds.contains(&account.kind()));
-        let operations = snapshot.accounts.iter().any(|a| a.transactions.is_some());
         if undeclared || (operations && !manifest.brings_transactions()) {
             tracing::warn!(
                 "The {} sent what its manifest does not declare (member={}; accountType={undeclared}; transactions={operations})",
@@ -158,6 +160,7 @@ impl SyncStrategy for Strategy {
         }
         let target = source.target(job.member_id);
         let needs = snapshot::rate_needs(&mut state.db.pool_handle(), target, &checked).await?;
+        drop(checked);
         Ok(Reading {
             source,
             snapshot,
@@ -174,8 +177,7 @@ impl SyncStrategy for Strategy {
         reading: &Reading,
         synced_at: DateTime<Utc>,
     ) -> JobResult<()> {
-        let checked = snapshot::validate(&reading.snapshot)
-            .map_err(|refusal| self.refused(refusal, job.member_id))?;
+        let checked = reading.snapshot.checked();
         let target = reading.source.target(job.member_id);
         match snapshot::write(state, conn, target, &checked, synced_at).await {
             Ok(_) => Ok(()),
@@ -193,7 +195,7 @@ impl SyncStrategy for Strategy {
     }
 
     fn describe(&self, reading: &Reading) -> String {
-        format!("accounts={}", reading.snapshot.accounts.len())
+        format!("accounts={}", reading.snapshot.checked().accounts().len())
     }
 
     fn redacts_unexpected_failures(&self) -> bool {

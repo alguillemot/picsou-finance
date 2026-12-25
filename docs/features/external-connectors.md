@@ -168,9 +168,10 @@ syncs of one connector never overlap, and a slow connector holds nobody else bac
   another is set aside before a sync is queued, and again when the sync starts.
 - `SESSION_EXPIRED` and `INVALID_SESSION_STATE` end the connection (`isActive: false`) until
   the member signs in again. No other code does.
-- A log says the code of a failed sync and, for a snapshot outside the contract, the paths of
-  the fields at fault (`accounts[0].holdings[2].value`): never a value, never the connector's
-  own words.
+- A log says the code of a failed sync and, for a snapshot whose values break the contract, the
+  paths of the fields at fault (`accounts[0].holdings[2].value`): never a value, never the
+  connector's own words. A document that cannot be read at all (an unknown field, a wrong type)
+  is `INVALID_DATA` and nothing more: validate it where it is written.
 - A sync a restart interrupted reads `FAILED` at the next start, and can be asked again.
 
 ### The API the app builds on

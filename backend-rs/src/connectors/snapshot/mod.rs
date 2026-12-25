@@ -25,7 +25,7 @@ pub use model::{
 };
 pub use operations::OperationsWritten;
 pub use source::{ExternalSource, Target, source_of};
-pub use validate::{Checked, CheckedAccount, Refusal, validate};
+pub use validate::{Checked, CheckedAccount, CheckedSnapshot, Refusal, validate};
 pub use write::{Outcome, Written, rate_needs, write};
 
 /// The version a snapshot must name. A change that breaks a sender raises it.

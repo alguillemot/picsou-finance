@@ -82,16 +82,17 @@ The contract itself is HTTP and JSON; another language works, without the kit.
    **A logo is bytes, never a URL.** Picsou reads a PNG and nothing else, 32 to 256 pixels a
    side and 48 KB at most, decodes it, writes it again and serves that from its own origin.
    `png_logo(bytes)` gives the text a `logo` field takes and raises when Picsou would refuse
-   the image. Convert any other format when you build the connector, not at each sync:
+   the image. A snapshot carries at most 100 images, a dark one counted apart, and 2 MB in all:
+   leave out the logos beyond, Picsou keeps the ones it has. Convert any other format when you build the connector, not at each sync:
 
    ```bash
    magick logo.svg -background none -resize 128x128 -strip logo.png   # ImageMagick
    python -c "import base64,sys; print(base64.b64encode(open(sys.argv[1],'rb').read()).decode())" logo.png
    ```
 
-   On a listed position (one with an `isin` or a `ticker`), a sector, a country and a logo are
-   accepted and not written: they are Picsou's own for every member who holds the instrument,
-   and the answer of a sync counts them as skipped.
+   On a listed position (one with an `isin` or a `ticker`), a `wealth_tier` is written, while a
+   sector, a country and a logo are accepted and left out: they are Picsou's own for every
+   member who holds the instrument.
 
 4. **Fail with a code, never a sentence**: `raise error(INVALID_CREDENTIALS)`. Picsou shows its
    own words for each code, and nothing a connector writes.
@@ -147,7 +148,8 @@ The contract itself is HTTP and JSON; another language works, without the kit.
 ### What stays out of a connector
 
 - Real data, anywhere a file is kept: fixtures, tests and logs hold invented values only.
-- Logged values: log what happened and the type of an error, never a login, a session, an
+- Logged values: `httpx` logs the URL of every request, token included, unless
+  `configure_logging(…, quiet=("httpx", "httpcore"))` keeps it quiet. Log what happened and the type of an error, never a login, a session, an
   amount or an answer of the provider. The models leave inputs out of the message of their
   errors (`str(error)`); `error.errors()` still holds them.
 - The reference connector itself: its image is never published and no Compose file or chart
@@ -179,6 +181,10 @@ The contract itself is HTTP and JSON; another language works, without the kit.
   the authority.
 - They refuse a few forms Picsou tolerates: spaces around a `ticker` or an `isin`, a date not
   written `YYYY-MM-DD`, an amount of more than 28 digits. A connector has no reason to send one.
+- `PendingStore.take` hands an attempt over: release what it holds (a browser, an HTTP client)
+  yourself when it ends, as `/complete` does in the reference connector.
+- A `history` point dated today is refused, and today is Picsou's: a connector whose clock is
+  ahead of Picsou's time zone leaves yesterday out too.
 - A model reports a broken rule of several fields (a cost stated twice, an instrument named
   twice) on the object, where Picsou names one field.
 - The contract test looks for the values of `login` and `code` in every answer and log line:

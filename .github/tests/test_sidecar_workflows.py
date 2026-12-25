@@ -407,6 +407,8 @@ class SidecarWorkflowInventoryTest(unittest.TestCase):
         self.assertIn(REFERENCE, legs)
         self.assertEqual(json.loads(_select_sidecars([f"services/{REFERENCE}/main.py"], changes=["sidecar"])["jobs"]),
                          ["sidecar"])
+        # A backend test reads its manifest: a change there runs both.
+        self.assertIn("backend-rs", _selected(_load(CI_WORKFLOW)["jobs"], f"services/{REFERENCE}/manifest.json"))
         published = json.loads(_sidecars("--publish", env={"GITHUB_REPOSITORY": "o/r"}))
         self.assertNotIn(REFERENCE, json.dumps(published))
         shipped = [s for s in json.loads(_sidecars("--desktop"))["sidecars"]

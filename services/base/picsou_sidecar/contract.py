@@ -30,6 +30,8 @@ from .external import (
     INVALID_DATA,
     INVALID_SESSION_STATE,
     MAX_MANIFEST_BYTES,
+    MAX_PROCESS_ID_BYTES,
+    MAX_SESSION_BYTES,
     REVISION,
     REVISION_HEADER,
     VERSION_HEADER,
@@ -151,7 +153,7 @@ class ExternalConnectorContract(SidecarAuthContract):
         response = client.get("/manifest", headers=self.headers)
         self.assertEqual(response.status_code, 200)
         self.assertLessEqual(len(response.content), MAX_MANIFEST_BYTES, "Picsou reads no manifest this large")
-        return Manifest.model_validate_json(response.content)
+        return Manifest.read(response.json())
 
     def assert_coded(self, response, code=None, status=None):
         """The answer is a failure the contract knows: {"detail": "<CODE>"} and nothing else."""
@@ -165,6 +167,12 @@ class ExternalConnectorContract(SidecarAuthContract):
         if status is not None:
             self.assertEqual(response.status_code, status)
 
+    def assert_bounded(self, value, limit: int):
+        """A text Picsou keeps: never blank, and at most `limit` bytes."""
+        self.assertIsInstance(value, str)
+        self.assertTrue(value.strip())
+        self.assertLessEqual(len(value.encode()), limit, "Picsou keeps no text this long")
+
     def sign_in(self, client, manifest: Manifest) -> str:
         """Signs in with `login`, then `code` when a second factor is asked: the session to store."""
         answer = self.post(client, "/initiate", {"fields": self.login})
@@ -174,13 +182,12 @@ class ExternalConnectorContract(SidecarAuthContract):
         if answer["mfaRequired"]:
             # The app shows the step the manifest declared under that id.
             self.assertIn(answer.get("mfaType"), [factor.id for factor in manifest.login.second_factors or []])
-            self.assertIsInstance(answer.get("processId"), str)
+            self.assert_bounded(answer.get("processId"), MAX_PROCESS_ID_BYTES)
             body = {"processId": answer["processId"]} | ({} if self.code is None else {"code": self.code})
             answer = self.post(client, "/complete", body)
             self.assertEqual(answer.status_code, 200)
             answer = answer.json()
-        self.assertIsInstance(answer.get("sessionState"), str)
-        self.assertTrue(answer["sessionState"])
+        self.assert_bounded(answer.get("sessionState"), MAX_SESSION_BYTES)
         return answer["sessionState"]
 
     def _calls(self, manifest: Manifest) -> list[str]:
@@ -233,7 +240,7 @@ class ExternalConnectorContract(SidecarAuthContract):
         self.assertEqual(synced.status_code, 200)
         # Strict: an unknown field, a number where a decimal string is due or an id out of
         # bounds fails here as it would in Picsou.
-        answer = SyncAnswer.model_validate(synced.json())
+        answer = SyncAnswer.read(synced.json())
         self.assertIsNone(answer.snapshot.refusal())
         self.assertTrue(answer.snapshot.accounts, "the fixtures hold no account")
         for account in answer.snapshot.accounts:

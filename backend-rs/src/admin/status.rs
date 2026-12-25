@@ -360,13 +360,15 @@ async fn probe_in_use(state: &AppState) -> Vec<SidecarIssue> {
     let probes = in_use
         .into_iter()
         .map(|(name, base)| probe(state, name, base));
-    let mut issues: Vec<SidecarIssue> = futures::future::join_all(probes)
-        .await
+    // Side by side, each within `PROBE_TIMEOUT`: what is wrong with one hides nothing of the other.
+    let (probed, connectors) =
+        tokio::join!(futures::future::join_all(probes), connectors_in_use(state));
+    let mut issues: Vec<SidecarIssue> = probed
         .into_iter()
         .flatten()
         .collect();
     issues.sort_by(|a, b| a.sidecar.cmp(b.sidecar));
-    issues.extend(connectors_in_use(state).await);
+    issues.extend(connectors);
     issues
 }
 
@@ -383,7 +385,11 @@ async fn connectors_in_use(state: &AppState) -> Vec<SidecarIssue> {
     };
     let in_use = registry.declared().iter().filter_map(|connector| {
         let (_, name, _) = connected.iter().find(|(id, ..)| id == connector.id)?;
-        Some(async move { (connector, name, registry.manifest(connector, &state.clock).await) })
+        Some(async move {
+            let read = registry.manifest(connector, &state.clock);
+            let read = tokio::time::timeout(PROBE_TIMEOUT, read).await;
+            (connector, name, read.unwrap_or(ManifestState::Unreachable))
+        })
     });
     let mut issues = Vec::new();
     for (connector, name, manifest) in futures::future::join_all(in_use).await {

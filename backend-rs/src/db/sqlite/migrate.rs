@@ -1693,6 +1693,10 @@ mod tests {
     fn v32_accepts_external_connectors_and_keeps_the_stored_sessions() {
         let db = SqliteDb::open_in_memory().expect("open in-memory SQLite");
         let all = migrations();
+        let before_v32 = all
+            .iter()
+            .position(|m| m.version == "32")
+            .expect("V32");
         let sessions = "SELECT id, bank, member_id, session_state, encrypted_credentials, skipped_accounts, region, \
                         sync_status, last_sync_error, last_successful_sync_at, created_at, updated_at \
                         FROM sidecar_session ORDER BY id";
@@ -1713,7 +1717,7 @@ mod tests {
                 .collect()
         };
         db.with_conn(|conn| {
-            assert_eq!(migrate_with(conn, &all[..25])?, 25);
+            assert_eq!(migrate_with(conn, &all[..before_v32])?, before_v32);
             conn.execute_batch(
                 "INSERT INTO family_member (id, display_name, is_managed) VALUES (1, 'Bob', 0);
                  INSERT INTO sidecar_session (bank, member_id, session_state, skipped_accounts, last_successful_sync_at)
@@ -1732,7 +1736,7 @@ mod tests {
             let before = read(conn)?;
             assert_eq!(before.len(), 4);
 
-            assert_eq!(migrate_with(conn, &all[..26])?, 1);
+            assert_eq!(migrate_with(conn, &all[..=before_v32])?, 1);
 
             // Every stored session is the row it was, and belongs to no connector.
             assert_eq!(read(conn)?, before);
@@ -1769,7 +1773,7 @@ mod tests {
             migrate_with(conn, &all)?;
             Ok(())
         })
-        .expect("v29");
-        db.verify_schema().expect("schema parity after V29");
+        .expect("v32");
+        db.verify_schema().expect("schema parity after V32");
     }
 }

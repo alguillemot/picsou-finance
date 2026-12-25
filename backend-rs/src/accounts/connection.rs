@@ -137,7 +137,8 @@ fn resolve(account: &Account, links: &ScpiLinks) -> Option<ConnectionRef> {
         {
             return singleton(*kind);
         }
-        if let Some(source) = snapshot::source_of(external) {
+        // One the member keeps by hand now is fed by no connector, whatever its key says.
+        if let Some(source) = snapshot::source_of(external).filter(|_| !account.is_manual) {
             return Some(ConnectionRef {
                 kind: ConnectionKind::External,
                 discriminator: source.to_owned(),
@@ -242,12 +243,19 @@ async fn label(
         K::Simplefin => "SimpleFIN".to_owned(),
         K::Yomoni => "Yomoni".to_owned(),
         K::Wise => "Wise Jars".to_owned(),
-        // The name the connector's snapshots give its accounts; its id when the member renamed it away.
-        K::External => account
-            .provider
-            .clone()
-            .filter(|name| !name.trim().is_empty())
-            .unwrap_or_else(|| connection.discriminator.clone()),
+        // The name the connection was opened with: the member may have edited the account's.
+        K::External => {
+            let name: Option<Option<String>> = db::query_scalar(
+                "SELECT connector_name FROM sidecar_session \
+                 WHERE bank = 'EXTERNAL' AND connector_id = $1 AND member_id = $2",
+            )
+            .bind(&connection.discriminator)
+            .bind(member_id)
+            .fetch_optional(db)
+            .await?;
+            name.flatten()
+                .unwrap_or_else(|| connection.discriminator.clone())
+        }
         K::EnableBanking => {
             let name: Option<Option<String>> =
                 match connection.discriminator.parse::<i64>() {

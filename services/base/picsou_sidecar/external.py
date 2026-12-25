@@ -21,10 +21,11 @@ import json
 import logging
 import re
 import unicodedata
+import zlib
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, Self
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -84,6 +85,12 @@ class Strict(BaseModel):
         """The JSON to answer: fields left out when they have no value, as Picsou reads them."""
         return self.model_dump(by_alias=True, exclude_none=True)
 
+    @classmethod
+    def read(cls, document: Any) -> Self:
+        """A document as it travels: the contract's camelCase names alone. The constructor also takes
+        Python's, which Picsou would refuse."""
+        return cls.model_validate(document, by_alias=True, by_name=False)
+
 
 def _matching(pattern: str, says: str):
     compiled = re.compile(pattern)
@@ -131,6 +138,10 @@ def _unique(values: list, says: str) -> None:
 # --- the snapshot -------------------------------------------------------------
 
 MAX_ACCOUNTS, MAX_HOLDINGS, MAX_OPERATIONS, MAX_POINTS = 50, 2_000, 5_000, 4_000
+MAX_LOGOS = 100  # in a whole snapshot, a dark one counted apart: one left out keeps the stored one
+MAX_SNAPSHOT_BYTES = 2 * 1024 * 1024
+MAX_SESSION_BYTES = 256 * 1024
+MAX_PROCESS_ID_BYTES = 200
 MAX_MANIFEST_BYTES = 160 * 1024  # Picsou reads no manifest larger than this: fields, and two logos
 _AMOUNT = re.compile(r"-?(?P<whole>[0-9]+)(\.(?P<fraction>[0-9]+))?")
 
@@ -162,6 +173,35 @@ def _dated(value: str) -> str:
     return value
 
 
+def _past(value: str) -> str:
+    if date.fromisoformat(value) >= date.today():
+        raise ValueError("must be before today: today's point is the account's balance")
+    return value
+
+
+def _opened(value: str) -> str:
+    if not date(1901, 1, 1) <= date.fromisoformat(value) <= date.today():
+        raise ValueError("must be a date from 1901 to today")
+    return value
+
+
+def _currency(value: str) -> str:
+    if value not in CURRENCIES:
+        raise ValueError("must be the ISO 4217 code of a currency, in capitals (EUR, USD)")
+    return value
+
+
+def _symbol(value: str) -> str:
+    if value.upper().startswith("UNLISTED-"):
+        raise ValueError("must not start with UNLISTED-, which is Picsou's own: leave it out")
+    return value
+
+
+def wire_size(document: Any) -> int:
+    """The bytes of a document as it is sent: compact JSON in UTF-8."""
+    return len(json.dumps(document, ensure_ascii=False, separators=(",", ":")).encode())
+
+
 def _isin(value: str) -> str:
     # As written: Picsou trims spaces around an ISIN and a ticker, a connector sends none.
     if not re.fullmatch(r"[A-Za-z]{2}[A-Za-z0-9]{9}[0-9]", value) or value.upper().startswith("XF000"):
@@ -176,6 +216,30 @@ MIN_LOGO_SIDE, MAX_LOGO_SIDE = 32, 256
 _PNG = b"\x89PNG\r\n\x1a\n"
 
 
+def _whole(png: bytes, width: int, height: int) -> bool:
+    """Whether every chunk is there and intact, down to the pixels of each row."""
+    at, packed, header = len(_PNG), b"", b""
+    while True:
+        size, kind = int.from_bytes(png[at:at + 4], "big"), png[at + 4:at + 8]
+        data, crc = png[at + 8:at + 8 + size], png[at + 8 + size:at + 12 + size]
+        if len(crc) != 4 or zlib.crc32(kind + data) != int.from_bytes(crc, "big"):
+            return False
+        if kind == b"IEND":
+            break
+        header = header or data
+        packed += data if kind == b"IDAT" else b""
+        at += 12 + size
+    samples = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}.get(header[9]) if len(header) == 13 else None
+    if samples is None:
+        return False
+    # One filter byte a row. An interlaced image holds more: never less than this.
+    expected = height * (1 + (width * samples * header[8] + 7) // 8)
+    try:
+        return len(zlib.decompressobj().decompress(packed, expected)) == expected
+    except zlib.error:
+        return False
+
+
 def png_logo(png: bytes) -> str:
     """The text a `logo` field takes: the bytes of a PNG, in base64. Never a URL.
 
@@ -185,7 +249,8 @@ def png_logo(png: bytes) -> str:
 
         magick logo.svg -background none -resize 128x128 -strip logo.png
 
-    Raises ValueError when Picsou would refuse the image.
+    Raises ValueError when Picsou would refuse the image: another format, another size, a file cut
+    short or damaged. What only decoding the pixels tells is left to Picsou.
     """
     if len(png) > MAX_LOGO_BYTES:
         raise ValueError(f"must be at most {MAX_LOGO_BYTES // 1024} KB once decoded")
@@ -197,6 +262,8 @@ def png_logo(png: bytes) -> str:
     width, height = int.from_bytes(png[16:20], "big"), int.from_bytes(png[20:24], "big")
     if not (MIN_LOGO_SIDE <= width <= MAX_LOGO_SIDE and MIN_LOGO_SIDE <= height <= MAX_LOGO_SIDE):
         raise ValueError(f"must be {MIN_LOGO_SIDE} to {MAX_LOGO_SIDE} pixels a side")
+    if not _whole(png, width, height):
+        raise ValueError("is not a PNG that can be read")
     return base64.b64encode(png).decode("ascii")
 
 
@@ -264,7 +331,20 @@ OperationType = Literal["TRANSFER", "INVESTMENT", "INTEREST", "DIVIDEND", "TAX",
 TRADES = frozenset({"BUY", "SELL"})
 # What a position paid or cost its account: such an operation may say which position (`holding_id`).
 OF_A_POSITION = frozenset({"INTEREST", "DIVIDEND", "TAX", "FEE"})
-Ticker = _matching("[A-Za-z0-9.=^-]{1,30}", "must be 1 to 30 letters, digits, dots, dashes, = or ^")
+Ticker = Annotated[_matching("[A-Za-z0-9.=^-]{1,30}", "must be 1 to 30 letters, digits, dots, dashes, = or ^"),
+                   AfterValidator(_symbol)]
+# The currencies Picsou reads (`backend-rs/src/sync/simplefin/currency.rs`): no metal, no made-up code.
+CURRENCIES = frozenset((
+    "ADP AED AFA AFN ALL AMD ANG AOA ARS ATS AUD AWG AYM AZM AZN BAM BBD BDT BEF BGL BGN BHD BIF BMD BND BOB "
+    "BOV BRL BSD BTN BWP BYB BYN BYR BZD CAD CDF CHE CHF CHW CLF CLP CNY COP COU CRC CSD CUC CUP CVE CYP CZK "
+    "DEM DJF DKK DOP DZD EEK EGP ERN ESP ETB EUR FIM FJD FKP FRF GBP GEL GHC GHS GIP GMD GNF GRD GTQ GWP GYD "
+    "HKD HNL HRK HTG HUF IDR IEP ILS INR IQD IRR ISK ITL JMD JOD JPY KES KGS KHR KMF KPW KRW KWD KYD KZT LAK "
+    "LBP LKR LRD LSL LTL LUF LVL LYD MAD MDL MGA MGF MKD MMK MNT MOP MRO MRU MTL MUR MVR MWK MXN MXV MYR MZM "
+    "MZN NAD NGN NIO NLG NOK NPR NZD OMR PAB PEN PGK PHP PKR PLN PTE PYG QAR ROL RON RSD RUB RUR RWF SAR SBD "
+    "SCR SDD SDG SEK SGD SHP SIT SKK SLE SLL SOS SRD SRG SSP STD STN SVC SYP SZL THB TJS TMM TMT TND TOP TPE "
+    "TRL TRY TTD TWD TZS UAH UGX USD USN USS UYI UYU UZS VEB VED VEF VES VND VUV WST XAF XCD XCG XOF XPF YER "
+    "YUM ZAR ZMK ZMW ZWD ZWL ZWN ZWR "
+).split())
 # The types whose value is their positions: `holdings` is required there, `[]` when empty.
 INVESTMENT_TYPES = frozenset({"BROKERAGE", "COMPTE_TITRES", "PEA", "ASSURANCE_VIE", "PER", "CRYPTO"})
 # A balance and the operations of its cash: the regulated savings books read like SAVINGS.
@@ -375,7 +455,7 @@ class Point(Strict):
     """What an account was worth at the end of a past day (revision 3). Picsou creates the day,
     or corrects the point it had worked out; a statement the member typed is never touched."""
 
-    date: IsoDate  # before today: today's point is the account's `balance`
+    date: Annotated[IsoDate, AfterValidator(_past)]  # today's point is the account's `balance`
     balance: Amount
     invested: Unsigned | None = None  # what the content had cost by then, when the provider says
 
@@ -394,13 +474,13 @@ class Account(Strict):
     id: Id
     name: _text(100, utf16=True)
     type: AccountType
-    currency: _matching("[A-Z]{3}", "must be a three-letter ISO 4217 code in capitals")
+    currency: Annotated[str, AfterValidator(_currency)]
     balance: Amount
     cash: Unsigned | None = None
     holdings: list[Holding] | None = Field(default=None, max_length=MAX_HOLDINGS)
     transactions: list[Operation] | None = Field(default=None, max_length=MAX_OPERATIONS)
     # The day the account was opened, kept only when Picsou has none: the member's own stays.
-    opened_at: IsoDate | None = None
+    opened_at: Annotated[IsoDate, AfterValidator(_opened)] | None = None
     # Past days only. Left out, nothing stored is touched: absent never erases.
     history: list[Point] | None = Field(default=None, max_length=MAX_POINTS)
 
@@ -418,11 +498,11 @@ class Account(Strict):
         if self.type != "CHECKING" and any(Decimal(point.balance) < 0 for point in self.history or []):
             raise ValueError("a history balance must be greater than or equal to 0")
         self._reads_its_operations()
+        if self.cash is not None and (self.holdings is None or self.type not in POSITION_TYPES):
+            raise ValueError("cash is only read with holdings, on an account that holds positions")
         if self.holdings is None:
             if self.type in INVESTMENT_TYPES:
                 raise ValueError("holdings is required on this account type ([] when it holds nothing)")
-            if self.cash is not None:
-                raise ValueError("cash is only read with holdings")
             return self
         if self.holdings and self.type not in POSITION_TYPES:
             raise ValueError("holdings must be empty on this account type, which holds no positions")
@@ -432,7 +512,9 @@ class Account(Strict):
         # One line per instrument: a position is stored under its ticker, else its ISIN.
         stored = [(h.ticker or h.isin).upper() for h in self.holdings if h.ticker or h.isin]
         _unique(stored, "two positions of the account name the same instrument")
-        _unique([h.isin.upper() for h in self.holdings if h.isin], "two positions of the account name the same instrument")
+        # It is priced under its ISIN, else its ticker, which another position may give as the other.
+        priced = [(h.isin or h.ticker).upper() for h in self.holdings if h.isin or h.ticker]
+        _unique(priced, "two positions of the account name the same instrument")
         if abs(self._cost()) >= 10**12:
             raise ValueError("holdings cost more than 10^12 together: check averageBuyIn, quantity and pnl")
         return self
@@ -499,6 +581,9 @@ class Snapshot(Strict):
     @model_validator(mode="after")
     def _names_each_account_once(self):
         _unique([account.id for account in self.accounts], "an account id must be unique in the snapshot")
+        held = [holding for account in self.accounts for holding in account.holdings or []]
+        if sum((h.logo is not None) + (h.logo_dark is not None) for h in held) > MAX_LOGOS:
+            raise ValueError(f"a snapshot carries at most {MAX_LOGOS} images: send the others another time")
         return self
 
     def refusal(self) -> str | None:
@@ -512,8 +597,16 @@ class Snapshot(Strict):
 class SyncAnswer(Strict):
     """What /sync answers: the snapshot, and the session to store from now on."""
 
-    session_state: Annotated[str, Field(min_length=1, max_length=256 * 1024)]
+    session_state: str
     snapshot: Snapshot
+
+    @model_validator(mode="after")
+    def _fits(self):
+        if not self.session_state.strip() or len(self.session_state.encode()) > MAX_SESSION_BYTES:
+            raise ValueError(f"sessionState must be 1 to {MAX_SESSION_BYTES} bytes")
+        if wire_size(self.snapshot.document()) > MAX_SNAPSHOT_BYTES:
+            raise ValueError(f"the snapshot must be at most {MAX_SNAPSHOT_BYTES} bytes")
+        return self
 
 
 # --- the manifest ---------------------------------------------------------------
@@ -653,8 +746,8 @@ def create_connector_app(manifest: Manifest | dict | Path, *, log: logging.Logge
         manifest = json.loads(manifest.read_bytes())
     elif isinstance(manifest, Manifest):
         manifest = manifest.document()  # checked again: an instance can be changed after it was read
-    document = Manifest.model_validate(manifest).document()
-    if len(json.dumps(document).encode()) > MAX_MANIFEST_BYTES:
+    document = Manifest.read(manifest).document()
+    if wire_size(document) > MAX_MANIFEST_BYTES:
         raise ValueError(f"the manifest must be at most {MAX_MANIFEST_BYTES} bytes")
     create_app_kwargs.setdefault("validation_detail", INVALID_DATA)
     create_app_kwargs.setdefault("request_log", (log, document["name"]))

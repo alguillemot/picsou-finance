@@ -160,7 +160,18 @@ async fn deleting_the_last_account_of_a_connector_removes_its_connection() {
     assert!(stored(&app, "my-club", alice_id).await.is_some());
     assert!(received(&server, "/logout").await.is_empty());
 
-    // The last one takes the connection with it, named as its accounts are.
+    // One kept by hand now is not fed by the connector, and the name is the connector's own,
+    // whatever the member calls their account.
+    seed_account(&app, alice_id, "ext_my-club_old", "Old", "CHECKING", "My Club", true).await;
+    picsou::db::query("UPDATE account SET provider = 'Savings' WHERE id = $1")
+        .bind(wallet)
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    let old = account_id(&app, alice_id, "ext_my-club_old").await;
+    assert_eq!(impact(&alice, old).await, json!({"removesConnection": false}));
+
+    // The last one takes the connection with it.
     assert_eq!(
         impact(&alice, wallet).await,
         json!({"removesConnection": true, "connectionLabel": "My Club"})
@@ -176,7 +187,8 @@ async fn deleting_the_last_account_of_a_connector_removes_its_connection() {
     // Nothing syncs the deleted accounts back, and the other member keeps everything.
     let asked = sync(&app, &alice, "my-club").await;
     assert_ne!(asked.status, 202, "{}", asked.text());
-    assert!(accounts_of(&app, alice_id).await.is_empty());
+    let left = accounts_of(&app, alice_id).await;
+    assert_eq!(left.iter().map(|a| a.id).collect::<Vec<_>>(), [old]);
     assert!(stored(&app, "my-club", bob_id).await.is_some());
     assert_eq!(accounts_of(&app, bob_id).await.len(), 2);
     assert_eq!(status(&bob, "my-club").await["isActive"], true);

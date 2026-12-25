@@ -26,7 +26,7 @@ import secrets
 import time
 from pathlib import Path
 
-from fastapi import Response
+from fastapi import HTTPException, Response
 from picsou_sidecar import PendingStore, configure_logging
 from picsou_sidecar.external import (
     AUTH_ATTEMPT_EXPIRED,
@@ -46,7 +46,9 @@ from pydantic import BaseModel, Field
 
 from snapshot import read
 
-log = configure_logging("example-connector")
+# httpx logs the URL of every request, and a provider's URL may carry a token: kept quiet, for
+# the calls a real connector makes.
+log = configure_logging("example-connector", quiet=("httpx", "httpcore"))
 HERE = Path(__file__).parent
 
 # What the invented provider accepts, in place of a real one checking a login.
@@ -57,11 +59,13 @@ SESSION_SECONDS = 90 * 24 * 3600
 MAX_CODE_TRIES = 3
 
 
-async def _nothing_to_release(_: dict) -> None:
-    """A real connector closes here what a pending sign-in holds: a browser, an HTTP client."""
+async def _release(_: dict) -> None:
+    """A real connector closes here what a pending sign-in holds: a browser, an HTTP client.
+    The store calls it for an attempt that expires; an attempt taken out of it is its caller's
+    to release, whatever comes next."""
 
 
-_pending = PendingStore(dispose=_nothing_to_release, log=log, ttl_seconds=300, max_size=100)
+_pending = PendingStore(dispose=_release, log=log, ttl_seconds=300, max_size=100)
 # The manifest is checked against the contract here: a connector outside it does not start.
 app = create_connector_app(HERE / "manifest.json", log=log, background=_pending, title="Example connector")
 
@@ -104,7 +108,12 @@ async def initiate(call: Initiate) -> dict:
     if email.startswith("expired@"):
         return {"mfaRequired": False, "sessionState": _new_session(-1)}
     process_id = secrets.token_urlsafe(24)
-    await _pending.put_or_raise(process_id, {"created_at": time.time(), "tries": 0})
+    attempt = {"created_at": time.time(), "tries": 0}
+    try:
+        await _pending.put_or_raise(process_id, attempt)
+    except HTTPException:  # no room: the attempt is still ours
+        await _release(attempt)
+        raise
     return {"mfaRequired": True, "processId": process_id, "mfaType": SECOND_FACTOR}
 
 
@@ -113,13 +122,19 @@ async def complete(call: Complete) -> dict:
     attempt = await _pending.take(call.processId)
     if attempt is None:
         raise error(AUTH_ATTEMPT_EXPIRED)
-    if not secrets.compare_digest((call.code or "").encode(), CODE.encode()):
+    parked = False
+    try:
+        if secrets.compare_digest((call.code or "").encode(), CODE.encode()):
+            return {"sessionState": _new_session()}
         attempt["tries"] += 1
         if attempt["tries"] < MAX_CODE_TRIES:
             # The same processId can try again; after the last try the attempt is gone.
+            parked = True  # the store's again, which releases it itself when it cannot keep it
             await _pending.repark(call.processId, attempt)
         raise error(INVALID_OTP)
-    return {"sessionState": _new_session()}
+    finally:
+        if not parked:
+            await _release(attempt)
 
 
 @app.post("/sync")
@@ -129,7 +144,7 @@ async def sync(call: Session) -> dict:
     try:
         # A real connector calls its provider here, with what the session holds.
         snapshot = read(json.loads((HERE / "provider.json").read_text(encoding="utf-8")))
-    except (KeyError, TypeError, ValueError) as exc:
+    except (LookupError, TypeError, ValueError, AttributeError, ArithmeticError) as exc:
         # The values are the member's accounts: only the kind of failure is logged.
         log.warning("The provider's answer is not the one this connector reads error_type=%s", type(exc).__name__)
         raise error(UPSTREAM_FORMAT_CHANGED) from None

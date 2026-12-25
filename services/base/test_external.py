@@ -12,6 +12,7 @@ import os
 import struct
 import unittest
 import zlib
+from datetime import date, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -83,7 +84,7 @@ def changed(document: dict, path: str, value) -> dict:
 class ContractCase(unittest.TestCase):
     def assert_refused(self, model: type[BaseModel], document: dict, says: str):
         with self.assertRaises(ValidationError, msg=says) as refused:
-            model.model_validate(document)
+            model.read(document)
         self.assertIn(says, str(refused.exception))
 
 
@@ -140,6 +141,10 @@ class SnapshotTest(ContractCase):
         for account, says in (
             ({**CASH, "type": "SAVINGS"}, "only a CHECKING account is overdrawn"),
             ({**CASH, "cash": "1.00"}, "cash is only read with holdings"),
+            ({**CASH, "balance": "1.00", "cash": "1.00", "holdings": []}, "cash is only read with holdings"),
+            ({**CASH, "history": [{"date": date.today().isoformat(), "balance": "1"}]}, "must be before today"),
+            ({**CASH, "openedAt": "1900-01-01"}, "must be a date from 1901 to today"),
+            ({**CASH, "openedAt": (date.today() + timedelta(days=1)).isoformat()}, "must be a date from 1901 to today"),
             ({**CASH, "holdings": [HOLDING]}, "holdings must be empty on this account type"),
             (portfolio({"holdings": None}), "holdings is required on this account type"),
             (changed(PORTFOLIO, "holdings", ...), "holdings is required on this account type"),
@@ -173,6 +178,7 @@ class SnapshotTest(ContractCase):
         for holding, says in (
             ({"name": ""}, "must be 1 to 255 printable characters"),
             ({"ticker": "A B"}, "must be 1 to 30 letters"),
+            ({"ticker": "Unlisted-FUND"}, "must not start with UNLISTED-"),
             ({"ticker": "ACME\x1f"}, "must be 1 to 30 letters"),
             ({"isin": "FR001999000"}, "must be a 12-character ISIN"),
             ({"isin": "FR0019990001\x1f"}, "must be a 12-character ISIN"),
@@ -203,13 +209,13 @@ class SnapshotTest(ContractCase):
 
         isin = {"isin": "FR0019990001"}
         for first, second in ((isin, isin), (isin, {"isin": "fr0019990001", "ticker": "ACME"}),
-                              ({"ticker": "acme"}, {"ticker": "ACME"})):
+                              ({"ticker": "acme"}, {"ticker": "ACME"}),
+                              # Priced under one key: the ticker of one is the ISIN of the other.
+                              ({"ticker": "FR0019990001"}, {"ticker": "ACME", "isin": "FR0019990001"})):
             self.assert_refused(Snapshot, two(first, second), "name the same instrument")
         self.assert_refused(Snapshot, two({}, {"id": "a"}), "a position id must be unique")
         self.assert_refused(Snapshot, snapshot(CASH, CASH), "an account id must be unique")
         Snapshot.model_validate(two({}, {}))
-        # A ticker spelled like another position's ISIN is stored apart from it, as in Picsou.
-        Snapshot.model_validate(two({"ticker": "FR0019990001"}, {"ticker": "ACME", "isin": "FR0019990001"}))
 
     def test_each_rule_of_an_operation_is_the_backend_s(self):
         for operation, says in (
@@ -316,6 +322,9 @@ class SnapshotTest(ContractCase):
             (b"<svg xmlns='http://www.w3.org/2000/svg'/>", "must be a PNG image"),
             (b"\xff\xd8\xff\xe0 JFIF", "must be a PNG image"),
             (png(64, 64)[:20], "is not a PNG that can be read"),
+            (png(64, 64)[:90], "is not a PNG that can be read"),
+            (png(64, 64)[:-12], "is not a PNG that can be read"),
+            (png(64, 64)[:60] + b"\x00" + png(64, 64)[61:], "is not a PNG that can be read"),
             (png(257, 64), "pixels a side"),
             (png(64, 31), "pixels a side"),
             (png(64, 64) + b"\x00" * external.MAX_LOGO_BYTES, "at most 48 KB"),
@@ -352,11 +361,35 @@ class SnapshotTest(ContractCase):
             ({**pocket, "type": "CROWDFUNDING"}, "currency must be EUR on an account that holds positions"),
             ({**pocket, "transactions": [OPERATION]}, "transactions is only read on an account in EUR"),
             ({**pocket, "history": [{"date": "2018-01-01", "balance": "1"}]}, "history is only read on an account in EUR"),
-            ({**pocket, "currency": "US"}, "must be a three-letter ISO 4217 code in capitals"),
-            ({**pocket, "currency": "Usd"}, "must be a three-letter ISO 4217 code in capitals"),
+            ({**pocket, "currency": "Usd"}, "must be the ISO 4217 code of a currency"),
+            ({**pocket, "currency": "XAU"}, "must be the ISO 4217 code of a currency"),
+            ({**pocket, "currency": "XBT"}, "must be the ISO 4217 code of a currency"),
         ):
             with self.subTest(says=says):
                 self.assert_refused(Snapshot, snapshot(account), says)
+
+    def test_what_travels_has_the_names_of_the_contract_and_no_other(self):
+        # Python's own names build a document; one read from the wire never has them.
+        self.assert_refused(Snapshot, {"contract_version": 1, "snapshot_complete": True, "accounts": []},
+                            "Extra inputs are not permitted")
+        self.assert_refused(Snapshot, snapshot({**CASH, "opened_at": "2018-01-01"}), "Extra inputs are not permitted")
+        self.assert_refused(SyncAnswer, {"session_state": "opaque", "snapshot": snapshot()},
+                            "Extra inputs are not permitted")
+
+    def test_a_snapshot_is_bounded_as_a_whole(self):
+        def marked(count: int) -> dict:
+            holdings = [{**HOLDING, "id": f"h{i}", "value": "0", "logo": LOGO, "logoDark": LOGO} for i in range(count)]
+            return snapshot(portfolio({"balance": "0", "holdings": holdings}))
+
+        Snapshot.read(marked(external.MAX_LOGOS // 2))
+        self.assert_refused(Snapshot, marked(external.MAX_LOGOS // 2 + 1), "at most 100 images")
+        many = [{**CASH, "id": f"a{account}",
+                 "transactions": [{**OPERATION, "externalId": f"op-{i}", "description": "é" * 250}
+                                  for i in range(1_000)]} for account in range(4)]
+        self.assert_refused(SyncAnswer, {"sessionState": "opaque", "snapshot": snapshot(*many)},
+                            "the snapshot must be at most 2097152 bytes")
+        self.assert_refused(SyncAnswer, {"sessionState": "é" * (external.MAX_SESSION_BYTES // 2 + 1),
+                                         "snapshot": snapshot()}, "sessionState must be 1 to 262144 bytes")
 
     def test_the_lists_are_capped(self):
         many = [{**CASH, "id": f"a{i}"} for i in range(external.MAX_ACCOUNTS + 1)]
@@ -491,7 +524,7 @@ class SidecarSideTest(unittest.TestCase):
             self._app(changed_since)
         # Inside every bound of a field, and larger than Picsou reads.
         with self.assertRaisesRegex(ValueError, "at most 163840 bytes"):
-            label = {lang: "é" * 60 for lang in ("en", "fr", "de", "es")}
+            label = {lang: "\U0001f600" * 60 for lang in ("en", "fr", "de", "es")}
             options = [{"value": str(i), "label": label} for i in range(30)]
             fields = [{"id": f"f{i}", "type": "select", "label": label, "options": options} for i in range(6)]
             self._app(changed(MANIFEST, "login.fields", fields))
