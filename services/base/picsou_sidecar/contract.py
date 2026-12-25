@@ -12,6 +12,7 @@ Only tests import this module; it needs fastapi.testclient (httpx).
 """
 
 import base64
+import json
 import logging
 import os
 import re
@@ -190,6 +191,13 @@ class ExternalConnectorContract(SidecarAuthContract):
         self.assert_bounded(answer.get("sessionState"), MAX_SESSION_BYTES)
         return answer["sessionState"]
 
+    def wrong_code(self, manifest: Manifest) -> str:
+        """A code of the form the second factor asks, and not the right one."""
+        asked = [factor for factor in manifest.login.second_factors or [] if factor.type == "code"]
+        length = asked[0].length if asked and asked[0].length else 8
+        code = ("7391" * 3)[:length]
+        return code if code != self.code else ("8642" * 3)[:length]
+
     def _calls(self, manifest: Manifest) -> list[str]:
         """The calls Picsou makes to this connector, from what its manifest says."""
         calls = ["/initiate", "/sync"]
@@ -275,13 +283,18 @@ class ExternalConnectorContract(SidecarAuthContract):
             self.post(client, "/initiate", {"fields": {**self.login, "notAField": "x"}})
             if "/complete" in self._calls(manifest):
                 attempt = self.post(client, "/initiate", {"fields": self.login}).json().get("processId")
-                self.post(client, "/complete", {"processId": attempt, "code": "wrong-code-marker"})
+                # Refused by its value and not by its form, where a connector would log it.
+                refused = self.post(client, "/complete", {"processId": attempt, "code": self.wrong_code(manifest)})
+                self.assert_coded(refused)
+                self.assertNotEqual(refused.json()["detail"], INVALID_DATA, "the wrong code was refused by its form")
                 self.post(client, "/complete", {"processId": "no-such-attempt", "code": self.code})
                 self.post(client, "/complete", {"processId": [self.code]})
         # The value of a select is one of a few public choices, not a credential.
         chosen = {field.id for field in manifest.login.fields if field.type == "select"}
         secrets = [value for sent in (self.login, wrong) for field, value in sent.items() if field not in chosen]
         said = self.said + [logging.Formatter().format(record) for record in records]
-        for secret in (*secrets, self.code, "wrong-code-marker", TEST_KEY):
+        for secret in (*secrets, self.code, self.wrong_code(manifest), TEST_KEY):
+            # A session may hold it as JSON writes it: an accent or a quote escaped.
+            forms = {secret, json.dumps(secret)[1:-1]} if secret else set()
             for text in said:
-                self.assertFalse(secret and secret in text, f"a credential is echoed in: {text[:200]}")
+                self.assertFalse(any(form in text for form in forms), f"a credential is echoed in: {text[:200]}")

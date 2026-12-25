@@ -95,7 +95,7 @@ class SnapshotTest(ContractCase):
                       {"isin": "FR0019990001", "pnl": "-20.00", "priceDate": "2026-09-30"}),
             {**CASH, "transactions": [OPERATION],
              "history": [{"date": "2018-01-01", "balance": "1000.00", "invested": "1000.00"},
-                         {"date": "2018-02-01", "balance": "-10.00"}]},
+                         {"date": "2018-02-01", "balance": "-10.00", "invested": "-10.00"}]},
         )
         read = Snapshot.model_validate(document)
         self.assertEqual(read.document(), document)
@@ -154,7 +154,7 @@ class SnapshotTest(ContractCase):
             ({**CASH, "type": "SAVINGS", "balance": "5", "history": [{"date": "2018-01-01", "balance": "-1"}]},
              "a history balance must be greater than or equal to 0"),
             ({**CASH, "history": [{"date": "2018-01-01", "balance": "1", "invested": "-1"}]},
-             "must be greater than or equal to 0"),
+             "invested must be greater than or equal to 0"),
             ({**CASH, "history": [{"date": "01/01/2018", "balance": "1"}]}, "must be a date between 1900 and 2100"),
             (portfolio({"cash": "-1"}), "must be greater than or equal to 0"),
             (portfolio({"type": "CRYPTO"}), "ticker is required on a CRYPTO account"),

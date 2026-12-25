@@ -468,7 +468,8 @@ class Point(Strict):
 
     date: Annotated[IsoDate, AfterValidator(_past)]  # today's point is the account's `balance`
     balance: Amount
-    invested: Unsigned | None = None  # what the content had cost by then, when the provider says
+    # What the content had cost by then, when the provider says: below zero on an overdrawn day alone.
+    invested: Amount | None = None
 
 
 class Account(Strict):
@@ -508,6 +509,10 @@ class Account(Strict):
         _unique([point.date for point in self.history or []], "a history date must be unique in the account")
         if self.type != "CHECKING" and any(Decimal(point.balance) < 0 for point in self.history or []):
             raise ValueError("a history balance must be greater than or equal to 0")
+        for point in self.history or []:
+            overdrawn = self.type == "CHECKING" and Decimal(point.balance) < 0
+            if point.invested is not None and Decimal(point.invested) < 0 and not overdrawn:
+                raise ValueError("invested must be greater than or equal to 0, except on an overdrawn CHECKING day")
         self._reads_its_operations()
         if self.cash is not None and (self.holdings is None or self.type not in POSITION_TYPES):
             raise ValueError("cash is only read with holdings, on an account that holds positions")

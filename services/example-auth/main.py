@@ -24,6 +24,7 @@ lets the connector in again, and Picsou stores it encrypted.
 import json
 import secrets
 import time
+from decimal import Decimal
 from pathlib import Path
 
 from fastapi import HTTPException, Response
@@ -144,7 +145,7 @@ async def sync(call: Session) -> dict:
         raise error(SESSION_EXPIRED)
     try:
         # A real connector calls its provider here, with what the session holds.
-        snapshot = read(json.loads((HERE / "provider.json").read_text(encoding="utf-8")))
+        snapshot = read(json.loads((HERE / "provider.json").read_text(encoding="utf-8"), parse_float=Decimal))
     except (LookupError, TypeError, ValueError, AttributeError, ArithmeticError) as exc:
         # The values are the member's accounts: only the kind of failure is logged.
         log.warning("The provider's answer is not the one this connector reads error_type=%s", type(exc).__name__)

@@ -5,6 +5,7 @@ import json
 import os
 import unittest
 from datetime import date
+from decimal import Decimal
 from pathlib import Path
 from unittest.mock import patch
 
@@ -245,6 +246,29 @@ class SnapshotTest(unittest.TestCase):
         provider = copy.deepcopy(PROVIDER)
         provider["statement"][3]["deal"] = None
         self.assertIsNone(snapshot.read(provider).accounts[0].transactions[6].holding_id)
+
+    def test_what_is_optional_and_unreadable_is_left_out_and_the_figures_stay(self):
+        provider = copy.deepcopy(PROVIDER)
+        provider["deals"][0].update(isin=None, badge_png="bm90IGEgcG5n", footprint={"FR": 0, "DE": Decimal("33.33333")},
+                                    units=Decimal("0.00000001"), paid_cents=None)
+        provider["orders"][0]["cents"] = provider["statement"][3]["cents"] = 0
+        provider["wallet"]["movements"][6]["cents"] = 0
+        portfolio, wallet = snapshot.read(provider).accounts
+        acme = portfolio.holdings[0].document()
+        self.assertEqual((acme["quantity"], acme["sector"], acme["countries"]),
+                         ("0.00000001", "technology", [{"key": "DE", "weight": "33.333"}]))
+        self.assertNotIn("logo", acme)
+        sent = [o.external_id for account in (portfolio, wallet) for o in account.transactions]
+        for zero in ("or-3001", "st-4004", "mv-1007"):
+            self.assertNotIn(zero, sent)
+
+    def test_heavy_logos_leave_room_for_the_figures(self):
+        heavy = "A" * 60_000
+        with patch.object(snapshot, "_mark", return_value=heavy), patch("picsou_sidecar.external.png_logo"):
+            provider = copy.deepcopy(PROVIDER)
+            provider["deals"] = [{**provider["deals"][0], "id": i} for i in range(40)]
+            held = snapshot.read(provider).accounts[0].holdings
+        self.assertEqual(sum(h.logo is not None for h in held), 1024 * 1024 // 60_000)
 
     def test_no_more_logos_are_sent_than_a_snapshot_carries(self):
         provider = copy.deepcopy(PROVIDER)
