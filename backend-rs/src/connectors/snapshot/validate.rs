@@ -1,7 +1,7 @@
 //! What a snapshot must hold before anything is written, checked on the document alone: the
 //! same rules whoever sends it. The checks that need the stored accounts are the write's.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
 use chrono::Datelike;
@@ -9,13 +9,15 @@ use http::StatusCode;
 use regex::Regex;
 use rust_decimal::Decimal;
 
+use super::CONTRACT_VERSION;
+use super::logo::{self, Logo, MAX_LOGOS};
 use super::model::{
     Amount, OperationType, Snapshot, SnapshotAccount, SnapshotHolding, SnapshotPoint,
     SnapshotTransaction, SnapshotWeight,
 };
-use super::{CONTRACT_VERSION, logo};
 use crate::error::{AppError, FieldErrors};
 use crate::ledger::model::{AccountType, WealthTier, normalize_isin};
+use crate::ledger::providers::UNLISTED_LINE_PREFIX;
 use crate::ledger::sidecar::SidecarErrorCode;
 use crate::sync::simplefin::currency;
 
@@ -160,6 +162,7 @@ pub struct CheckedAccount<'a> {
     kind: AccountType,
     invested: Decimal,
     path: String,
+    logos: HashMap<String, Logo>,
 }
 
 impl<'a> CheckedAccount<'a> {
@@ -178,6 +181,11 @@ impl<'a> CheckedAccount<'a> {
         self.invested
     }
 
+    /// The logos its positions came with, by position id, as they are to be stored.
+    pub fn logos(&self) -> &HashMap<String, Logo> {
+        &self.logos
+    }
+
     /// Where the account is in the document (`snapshot.accounts[0]`), for a refusal that
     /// names one of its fields.
     pub fn path(&self) -> &str {
@@ -188,7 +196,7 @@ impl<'a> CheckedAccount<'a> {
 /// Whether the type shows positions: the investment envelopes, a crowdfunding account, whose
 /// lines are its loans, and an employee savings plan, whose lines are its funds. Positions are
 /// required on the first, and read on the other two when the source gives them.
-fn holds_positions(kind: AccountType) -> bool {
+pub(super) fn holds_positions(kind: AccountType) -> bool {
     kind.is_investment()
         || matches!(
             kind,
@@ -205,20 +213,28 @@ fn max_amount() -> Decimal {
 /// position gives neither, and for an account without positions, it is the balance itself: the
 /// account then shows a gain of 0, never one it cannot prove. The valuation computes the same
 /// figure from the stored positions, so the point agrees with the days no snapshot comes.
-fn invested(account: &SnapshotAccount) -> Decimal {
+/// `None` when the positions cost more than an amount can be.
+fn invested(account: &SnapshotAccount, kind: Option<AccountType>) -> Option<Decimal> {
+    let balance = Some(account.balance.0);
     let Some(holdings) = &account.holdings else {
-        return account.balance.0;
+        return balance;
     };
+    // Without a position the account is its balance, to the cent: the list may be empty on any type.
+    if holdings.is_empty() || !kind.is_some_and(holds_positions) {
+        return balance;
+    }
     let mut total = account.cash.map_or(Decimal::ZERO, |cash| cash.0);
     for holding in holdings {
         // A position states its cost once (`check_holdings`): the order here settles nothing.
-        total += match (holding.pnl, holding.average_buy_in) {
-            (Some(pnl), _) => holding.value.0 - pnl.0,
-            (None, Some(average)) => average.0 * holding.quantity.0,
-            (None, None) => return account.balance.0,
+        // Amounts are read before their size is refused: none of this may overflow.
+        let cost = match (holding.pnl, holding.average_buy_in) {
+            (Some(pnl), _) => holding.value.0.checked_sub(pnl.0),
+            (None, Some(average)) => average.0.checked_mul(holding.quantity.0),
+            (None, None) => return balance,
         };
+        total = total.checked_add(cost?)?;
     }
-    total
+    Some(total).filter(|total| total.abs() < max_amount())
 }
 
 /// The broken fields found so far, by their path in the document.
@@ -244,6 +260,25 @@ impl Found {
         let length = value.encode_utf16().count();
         if value.trim().is_empty() || length > max || value.chars().any(char::is_control) {
             self.add(path, format!("must be 1 to {max} printable characters"));
+        }
+    }
+
+    fn ticker(&mut self, path: String, value: &str) {
+        let ticker = value.trim();
+        if !TICKER.is_match(ticker) {
+            self.add(
+                path,
+                "must be 1 to 30 letters, digits, dots, dashes, = or ^",
+            );
+        } else if ticker
+            .to_ascii_uppercase()
+            .starts_with(UNLISTED_LINE_PREFIX)
+        {
+            // What is stored under such a code is its account's own: a source never names one.
+            self.add(
+                path,
+                "must not start with UNLISTED-, which is Picsou's own: leave it out",
+            );
         }
     }
 
@@ -276,6 +311,7 @@ pub fn validate(snapshot: &Snapshot) -> Result<Checked<'_>, Refusal> {
         );
     }
     let mut ids = HashSet::new();
+    let mut images_left = MAX_LOGOS;
     let mut accounts = Vec::with_capacity(snapshot.accounts.len());
     for (index, account) in snapshot.accounts.iter().enumerate() {
         let path = format!("snapshot.accounts[{index}]");
@@ -283,19 +319,22 @@ pub fn validate(snapshot: &Snapshot) -> Result<Checked<'_>, Refusal> {
         if !ids.insert(account.id.as_str()) {
             found.add(format!("{path}.id"), "must be unique in the snapshot");
         }
-        let invested = invested(account);
-        if invested.abs() >= max_amount() {
+        let holdings = account.holdings.as_deref().unwrap_or_default();
+        let logos = check_logos(&mut found, &path, holdings, &mut images_left);
+        let invested = invested(account, kind);
+        if invested.is_none() {
             found.add(
                 format!("{path}.holdings"),
                 "cost more than 10^12 together: check averageBuyIn, quantity and pnl",
             );
         }
-        if let Some(kind) = kind {
+        if let (Some(kind), Some(invested)) = (kind, invested) {
             accounts.push(CheckedAccount {
                 account,
                 kind,
                 invested,
                 path,
+                logos,
             });
         }
     }
@@ -381,8 +420,15 @@ fn check_account(found: &mut Found, path: &str, account: &SnapshotAccount) -> Op
         ),
         _ => {}
     }
-    if account.cash.is_some() && account.holdings.is_none() {
-        found.add(format!("{path}.cash"), "is only read with holdings");
+    // Cash is the uninvested part of an account that holds positions: beside a balance alone,
+    // or the empty list of a type that holds none, nothing would check it against the balance.
+    if account.cash.is_some()
+        && (account.holdings.is_none() || kind.is_some_and(|kind| !holds_positions(kind)))
+    {
+        found.add(
+            format!("{path}.cash"),
+            "is only read with holdings, on an account type that holds positions",
+        );
     }
     if let Some(holdings) = &account.holdings {
         let crypto = kind == Some(AccountType::Crypto);
@@ -413,7 +459,7 @@ fn check_currency(
     if kind.is_some_and(holds_positions) {
         found.add(
             format!("{path}.currency"),
-            "must be EUR on an account that holds positions: this version converts none",
+            "must be EUR on an account type that holds positions: this version converts none",
         );
     }
     let in_euros = [
@@ -426,6 +472,44 @@ fn check_currency(
             "is only read on an account in EUR: this version converts none",
         );
     }
+}
+
+/// Reads the logos of an account's positions, by position id: each is decoded and written again
+/// here, once. `left` counts down the images the whole snapshot may still carry.
+fn check_logos(
+    found: &mut Found,
+    account: &str,
+    holdings: &[SnapshotHolding],
+    left: &mut usize,
+) -> HashMap<String, Logo> {
+    let mut logos = HashMap::new();
+    for (index, holding) in holdings.iter().enumerate() {
+        let path = format!("{account}.holdings[{index}]");
+        let mut image = |field: &str, sent: Option<&str>| {
+            let sent = sent?;
+            let read = match left.checked_sub(1) {
+                Some(rest) => {
+                    *left = rest;
+                    logo::read(sent)
+                }
+                None => Err(format!(
+                    "is one too many: a snapshot carries at most {MAX_LOGOS} images, send the \
+                     others in the next ones"
+                )),
+            };
+            read.map_err(|refusal| found.add(format!("{path}.{field}"), refusal))
+                .ok()
+        };
+        let light = image("logo", holding.logo.as_deref());
+        let dark = image("logoDark", holding.logo_dark.as_deref());
+        if holding.logo_dark.is_some() && holding.logo.is_none() {
+            found.add(format!("{path}.logoDark"), "is only read with logo");
+        }
+        if let Some(light) = light {
+            logos.insert(holding.id.clone(), Logo { light, dark });
+        }
+    }
+    logos
 }
 
 fn check_holdings(
@@ -443,7 +527,7 @@ fn check_holdings(
     }
     let mut ids = HashSet::new();
     let mut tickers = HashSet::new();
-    let mut isins = HashSet::new();
+    let mut price_keys = HashSet::new();
     for (index, holding) in holdings.iter().enumerate() {
         let path = format!("{account}.holdings[{index}]");
         found.id(format!("{path}.id"), &holding.id);
@@ -451,15 +535,8 @@ fn check_holdings(
         if holding.isin.is_some() && holding.stored_isin().is_none() {
             found.add(format!("{path}.isin"), "must be a 12-character ISIN");
         }
-        if holding
-            .ticker
-            .as_deref()
-            .is_some_and(|ticker| !TICKER.is_match(ticker.trim()))
-        {
-            found.add(
-                format!("{path}.ticker"),
-                "must be 1 to 30 letters, digits, dots, dashes, = or ^",
-            );
+        if let Some(ticker) = &holding.ticker {
+            found.ticker(format!("{path}.ticker"), ticker);
         }
         if holding
             .quote_currency
@@ -511,24 +588,16 @@ fn check_holdings(
             );
         }
         check_classification(found, &path, holding);
-        for (field, sent) in [("logo", &holding.logo), ("logoDark", &holding.logo_dark)] {
-            if let Some(Err(refusal)) = sent.as_deref().map(logo::read) {
-                found.add(format!("{path}.{field}"), refusal);
-            }
-        }
-        if holding.logo_dark.is_some() && holding.logo.is_none() {
-            found.add(format!("{path}.logoDark"), "is only read with logo");
-        }
         if !ids.insert(holding.id.as_str()) {
             found.add(format!("{path}.id"), "must be unique in the account");
         }
-        // One line per instrument: the account stores a position under its ticker, and a
-        // second one under the same ISIN would be priced twice.
-        let ticker_taken = !tickers.insert(holding.stored_ticker(account_id).to_uppercase());
-        let isin_taken = holding
-            .stored_isin()
-            .is_some_and(|isin| !isins.insert(isin));
-        if ticker_taken || isin_taken {
+        // One line per instrument: the account stores a position under its ticker, and prices it
+        // by its ISIN when it has one (`valuation::price_key`), which another may give as its ticker.
+        let ticker = holding.stored_ticker(account_id).to_uppercase();
+        let price_key = holding.stored_isin().unwrap_or_else(|| ticker.clone());
+        let ticker_taken = !tickers.insert(ticker);
+        let price_key_taken = !price_keys.insert(price_key);
+        if ticker_taken || price_key_taken {
             found.add(
                 path,
                 "names the same instrument as another position of the account",
@@ -537,8 +606,9 @@ fn check_holdings(
     }
 }
 
-/// `trades` says what the account's type reads: trades alone when it holds positions, every
-/// other type of operation when it is cash, and nothing to tell when the type is unknown.
+/// `positions` says whether the account's type holds some: it then reads trades, what a position
+/// paid or cost and transfers; a cash account reads every type but trades. None when the type is
+/// unknown, which leaves nothing to tell.
 fn check_operations(
     found: &mut Found,
     account: &str,
@@ -775,11 +845,11 @@ fn check_history(found: &mut Found, account: &str, points: &[SnapshotPoint], ove
             found.add(format!("{path}.date"), "must be unique in the account");
         }
         found.amount(format!("{path}.balance"), Some(point.balance), overdraft);
-        found.amount(format!("{path}.invested"), point.invested, false);
+        let overdrawn = overdraft && point.balance.0.is_sign_negative();
+        found.amount(format!("{path}.invested"), point.invested, overdrawn);
     }
 }
 
-/// What a trade must say on top of an operation: its position, how many units and at what price.
 /// The position an operation names: its id, and what the operation says of the instrument,
 /// which must be what the position says when the snapshot lists it.
 fn check_position(
@@ -797,11 +867,8 @@ fn check_position(
         found.add(format!("{path}.isin"), "must be a 12-character ISIN");
     }
     let ticker = operation.ticker.as_deref().map(str::trim);
-    if ticker.is_some_and(|ticker| !TICKER.is_match(ticker)) {
-        found.add(
-            format!("{path}.ticker"),
-            "must be 1 to 30 letters, digits, dots, dashes, = or ^",
-        );
+    if let Some(ticker) = ticker {
+        found.ticker(format!("{path}.ticker"), ticker);
     }
     match held {
         // The position says what the instrument is: an operation that names another one would
@@ -830,6 +897,7 @@ fn check_position(
     }
 }
 
+/// What a trade must say on top of an operation: its position, how many units and at what price.
 fn check_trade(
     found: &mut Found,
     path: &str,
@@ -962,7 +1030,7 @@ mod tests {
         match validate(&snapshot(accounts)) {
             Ok(_) => Vec::new(),
             Err(Refusal::Invalid(errors)) => errors.into_keys().collect(),
-            Err(Refusal::Incomplete(detail)) => panic!("{detail}"),
+            Err(Refusal::Incomplete(_)) => panic!("refused as incomplete"),
         }
     }
 
@@ -991,6 +1059,16 @@ mod tests {
             // Only a current account can be overdrawn.
             (cash_account("SAVINGS", none.clone()), "balance"),
             (cash_account("CHECKING", json!({"cash": "1.00"})), "cash"),
+            // Nor beside the empty list of a type that holds no positions.
+            (
+                cash_account("CHECKING", json!({"cash": "1.00", "holdings": []})),
+                "cash",
+            ),
+            // Too large a balance is refused by its own name, not as a cost.
+            (
+                cash_account("SAVINGS", json!({"balance": "1000000000000"})),
+                "balance",
+            ),
             // Positions only where an account holds some; an empty list is read everywhere.
             (
                 cash_account(
@@ -1015,6 +1093,8 @@ mod tests {
         for (holding, field) in [
             (json!({"name": ""}), "name"),
             (json!({"ticker": "A B"}), "ticker"),
+            // Picsou's own code for a line no market quotes, maybe another member's.
+            (json!({"ticker": "unlisted-0A1B2C3D4E5F6071"}), "ticker"),
             (json!({"quoteCurrency": "eur"}), "quoteCurrency"),
             (json!({"pnl": "100.01"}), "pnl"),
             // A position states its cost once.
@@ -1058,7 +1138,10 @@ mod tests {
         let isin = json!({"isin": "FR0019990001"});
         assert_eq!(refused_fields(two(isin.clone(), isin.clone())), second);
         let listed = json!({"isin": "FR0019990001", "ticker": "ACME"});
-        assert_eq!(refused_fields(two(isin, listed)), second);
+        assert_eq!(refused_fields(two(isin, listed.clone())), second);
+        // The same ISIN, given as the other position's ticker.
+        let as_ticker = json!({"ticker": "fr0019990001"});
+        assert_eq!(refused_fields(two(listed, as_ticker)), second);
         assert_eq!(
             refused_fields(two(json!({"ticker": "acme"}), json!({"ticker": "ACME"}))),
             second
@@ -1077,6 +1160,38 @@ mod tests {
         assert!(
             errors.contains_key("snapshot.accounts[0].holdings"),
             "{errors:?}"
+        );
+        let first = chrono::NaiveDate::from_ymd_opt(2001, 1, 1).unwrap();
+        let days = |count: usize| {
+            let days: Vec<Value> = first
+                .iter_days()
+                .take(count)
+                .map(|day| json!({"date": day.to_string(), "balance": "1000"}))
+                .collect();
+            balance_alone("SAVINGS", json!({"history": days}))
+        };
+        assert!(refused_fields(days(MAX_POINTS)).is_empty());
+        let too_many = refused_fields(days(MAX_POINTS + 1));
+        assert_eq!(too_many, ["snapshot.accounts[0].history"]);
+    }
+
+    /// Only a current account can be overdrawn, on a past day as today, and its cost with it.
+    #[test]
+    fn a_past_day_follows_the_rule_of_the_balance() {
+        let day = json!([{"date": "2018-01-01", "balance": "-50.00", "invested": "-50.00"}]);
+        let account = |kind: &str| balance_alone(kind, json!({"history": day.clone()}));
+        assert!(refused_fields(account("CHECKING")).is_empty());
+        let unlikely = json!([{"date": "2018-01-01", "balance": "50.00", "invested": "-50.00"}]);
+        assert_eq!(
+            refused_fields(balance_alone("CHECKING", json!({"history": unlikely}))),
+            ["snapshot.accounts[0].history[0].invested"]
+        );
+        assert_eq!(
+            refused_fields(account("SAVINGS")),
+            [
+                "snapshot.accounts[0].history[0].balance",
+                "snapshot.accounts[0].history[0].invested"
+            ]
         );
     }
 
@@ -1114,6 +1229,18 @@ mod tests {
             "id": "wallet", "name": "Wallet", "type": "CHECKING", "currency": "EUR", "balance": "320.50",
         });
         assert_eq!(cost(no_positions), Decimal::new(32050, 2));
+        // The empty list of a type that holds no positions is still a balance alone.
+        let emptied = json!({
+            "id": "wallet", "name": "Wallet", "type": "CHECKING", "currency": "EUR", "balance": "320.50",
+            "holdings": [],
+        });
+        assert_eq!(cost(emptied), Decimal::new(32050, 2));
+        // A portfolio without positions, off by the cent a source may leave.
+        let rounded = json!({
+            "id": "portfolio", "name": "Portfolio", "type": "BROKERAGE", "currency": "EUR",
+            "balance": "100.01", "cash": "100.00", "holdings": [],
+        });
+        assert_eq!(cost(rounded), Decimal::new(10001, 2));
     }
 
     #[test]
@@ -1123,5 +1250,93 @@ mod tests {
             json!({"quantity": "1000000", "averageBuyIn": "1000000"}),
         )]);
         assert_eq!(refused_fields(accounts), ["snapshot.accounts[0].holdings"]);
+        // Amounts too large to multiply or subtract are refused by name: the cost never panics.
+        for (position, field) in [
+            (
+                json!({"quantity": "1000000000000000", "averageBuyIn": "1000000000000000"}),
+                "quantity",
+            ),
+            (
+                json!({"value": "79228162514264337593543950335", "pnl": "-1"}),
+                "value",
+            ),
+        ] {
+            let refused = refused_fields(json!([portfolio(json!({}), position)]));
+            let expected = format!("snapshot.accounts[0].holdings[0].{field}");
+            assert!(refused.contains(&expected), "{refused:?}");
+        }
+    }
+
+    /// An account with no position: a savings book, a pocket of cash.
+    fn balance_alone(kind: &str, extra: Value) -> Value {
+        let mut account = json!({
+            "id": "book", "name": "Book", "type": kind, "currency": "EUR", "balance": "1000.00",
+        });
+        account
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        json!([account])
+    }
+
+    #[test]
+    fn a_savings_book_is_a_balance_alone_and_an_opening_day_has_its_years() {
+        let position = json!({"holdings": [
+            {"id": "a", "name": "A", "quantity": "1", "value": "1000.00"}
+        ]});
+        for kind in [
+            "SAVINGS",
+            "LIVRET_A",
+            "LDDS",
+            "LEP",
+            "LIVRET_JEUNE",
+            "PEL",
+            "CEL",
+        ] {
+            assert!(
+                refused_fields(balance_alone(kind, json!({}))).is_empty(),
+                "{kind}"
+            );
+            assert_eq!(
+                refused_fields(balance_alone(kind, position.clone())),
+                ["snapshot.accounts[0].holdings"],
+                "{kind}"
+            );
+        }
+        // An employee savings plan may hold positions, and does not have to.
+        assert!(refused_fields(balance_alone("EMPLOYEE_SAVINGS", json!({}))).is_empty());
+        assert!(refused_fields(balance_alone("EMPLOYEE_SAVINGS", position)).is_empty());
+
+        let opened = |day: &str| balance_alone("LIVRET_A", json!({"openedAt": day}));
+        assert!(refused_fields(opened("2018-01-01")).is_empty());
+        assert_eq!(
+            refused_fields(opened("1900-01-01")),
+            ["snapshot.accounts[0].openedAt"]
+        );
+    }
+
+    #[test]
+    fn another_currency_is_read_on_an_account_that_is_a_balance_alone() {
+        let pocket = |extra: Value| balance_alone("CHECKING", extra);
+        assert!(refused_fields(pocket(json!({"currency": "USD"}))).is_empty());
+        let none = json!({});
+        for (accounts, field) in [
+            // A code, in capitals, of a currency that exists.
+            (pocket(json!({"currency": "usd"})), "currency"),
+            (pocket(json!({"currency": "ZZZ"})), "currency"),
+            // What is stored in euros is refused by name.
+            (
+                json!([portfolio(json!({"currency": "USD"}), none.clone())]),
+                "currency",
+            ),
+            (
+                pocket(json!({"currency": "USD", "transactions": []})),
+                "transactions",
+            ),
+            (pocket(json!({"currency": "USD", "history": []})), "history"),
+        ] {
+            let expected = vec![format!("snapshot.accounts[0].{field}")];
+            assert_eq!(refused_fields(accounts), expected, "{field}");
+        }
     }
 }

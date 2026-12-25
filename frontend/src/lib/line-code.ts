@@ -18,8 +18,9 @@ export function shownTicker(ticker: string | null | undefined): string | null {
 
 /**
  * What a line is called where its ticker is the usual word for it (a title, a checkbox, an
- * accessible name): the ticker, unless it is an internal key, then the name. An unlisted line
- * always has a name; the ticker is the last resort so that nothing is ever left blank.
+ * accessible name): the ticker, unless it is an internal key, then the name. A line an
+ * account holds always has a name; where it may be gone (a goal), the caller gives a word for it. The
+ * ticker is the last resort so that nothing is ever left blank.
  */
 export function lineCodeOrName(ticker: string, name: string | null | undefined): string {
   return shownTicker(ticker) ?? (name?.trim() || ticker)

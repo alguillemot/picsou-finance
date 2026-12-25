@@ -216,7 +216,7 @@ export function RecurringPlanSummary({
               {goal.allocations.map((line) => (
                 <li key={line.ticker} className="flex items-baseline justify-between gap-3">
                   <span className="flex min-w-0 items-baseline gap-2">
-                    <Text weight="medium">{lineCodeOrName(line.ticker, line.name)}</Text>
+                    <Text weight="medium">{lineCodeOrName(line.ticker, line.name || t('goals.allocation.unlistedLine'))}</Text>
                     {line.name && line.name !== line.ticker && shownTicker(line.ticker) && (
                       <Text color="secondary" maxLines={1}>{line.name}</Text>
                     )}

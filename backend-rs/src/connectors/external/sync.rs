@@ -154,7 +154,8 @@ impl SyncStrategy for Strategy {
             );
             return Err(outside().into());
         }
-        let needs = snapshot::price_needs(source.target(job.member_id), &checked);
+        let target = source.target(job.member_id);
+        let needs = snapshot::rate_needs(&mut state.db.pool_handle(), target, &checked).await?;
         Ok(Reading {
             source,
             snapshot,

@@ -45,6 +45,41 @@ pub async fn lock_by_id_and_account<'e>(
     .await
 }
 
+/// [`lock_by_id_and_account`] for a sync that corrects the row while it holds the member's. Not FOR
+/// UPDATE: a repayment being linked holds the row's key share, and may still wait for the member.
+pub async fn lock_to_correct<'e>(
+    db: impl DbExec<'e>,
+    id: i64,
+    account_id: i64,
+) -> sqlx::Result<Option<Transaction>> {
+    crate::db::query_as(&format!(
+        "{} FOR NO KEY UPDATE",
+        select("t.id = $1 AND t.account_id = $2")
+    ))
+    .bind(id)
+    .bind(account_id)
+    .fetch_optional(db)
+    .await
+}
+
+/// Counts the taxes and fees a source sent for an account in the budget, or leaves them out of it.
+pub async fn set_synced_charges_neutral<'e>(
+    db: impl DbExec<'e>,
+    account_id: i64,
+    neutral: bool,
+) -> sqlx::Result<()> {
+    crate::db::query(
+        "UPDATE \"transaction\" SET budget_neutral = $2 \
+         WHERE account_id = $1 AND is_manual = false AND type IN ('TAX', 'FEE') \
+           AND budget_neutral <> $2",
+    )
+    .bind(account_id)
+    .bind(neutral)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
 /// Those of the rows no member filed by hand, as they are now, locked until the transaction ends:
 /// what an automatic pass may still file. [`update`] writes the whole row, and a sync may have corrected
 /// it since the pass read it: the pass writes this version, or checks that the row is still the same.
@@ -692,18 +727,21 @@ impl StoredByContent {
 }
 
 /// Makes the account's synced rows those a source without ids reports, all of them: see
-/// [`StoredByContent`]. Manual rows stay.
+/// [`StoredByContent`]. Manual rows stay. A new row is stored at `now`, or on a day of `counted` at
+/// the instant it gives ([`super::manual_ledger::counted_days`]).
 pub async fn replace_synced(
     conn: &mut DbHandle<'_>,
     account_id: i64,
     reported: &[NewTransaction],
+    counted: &HashMap<NaiveDate, DateTime<Utc>>,
     now: DateTime<Utc>,
 ) -> sqlx::Result<()> {
     let mut stored =
         StoredByContent::of(find_synced_by_account(&mut *conn, account_id, None).await?);
     for row in reported {
         let Some(mut kept) = stored.take(row.date, row.amount, &row.description) else {
-            insert(&mut *conn, row, now).await?;
+            let at = counted.get(&row.date).copied().unwrap_or(now);
+            insert(&mut *conn, row, at).await?;
             continue;
         };
         if kept.kind != row.kind

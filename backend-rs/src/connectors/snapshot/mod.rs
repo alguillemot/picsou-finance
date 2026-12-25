@@ -26,13 +26,13 @@ pub use model::{
 pub use operations::OperationsWritten;
 pub use source::{ExternalSource, Target, source_of};
 pub use validate::{Checked, CheckedAccount, Refusal, validate};
-pub use write::{Outcome, Written, price_needs, rate_needs, write};
+pub use write::{Outcome, Written, rate_needs, write};
 
 /// The version a snapshot must name. A change that breaks a sender raises it.
 pub const CONTRACT_VERSION: u32 = 1;
 /// Raised by each field or value added within the version: a sender that has seen it in an
 /// answer knows which fields this Picsou reads, since an unknown one is refused.
-pub const REVISION: u32 = 4;
+pub const REVISION: u32 = 5;
 /// Version 1 is experimental: while this is true the contract may change between two releases
 /// with no transition period, and `contractVersion` stays 1
 /// (docs/features/snapshot-contract.md, "Experimental"). An answer says so to its sender.

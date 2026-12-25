@@ -24,14 +24,18 @@ static AMOUNT: LazyLock<Regex> =
 
 impl<'de> Deserialize<'de> for Amount {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        match serde_json::Value::deserialize(deserializer)? {
-            serde_json::Value::String(text) if AMOUNT.is_match(&text) => {
-                Decimal::from_str_exact(&text).ok()
+        let text = match serde_json::Value::deserialize(deserializer)? {
+            serde_json::Value::String(text) if AMOUNT.is_match(&text) => text,
+            _ => {
+                return Err(serde::de::Error::custom(
+                    "must be a decimal string such as \"1234.56\"",
+                ));
             }
-            _ => None,
-        }
-        .map(Self)
-        .ok_or_else(|| serde::de::Error::custom("must be a decimal string such as \"1234.56\""))
+        };
+        // Well formed, with more digits than a `Decimal` holds: its size is what it breaks.
+        Decimal::from_str_exact(&text)
+            .map(Self)
+            .map_err(|_| serde::de::Error::custom("must be below 10^12 with at most 8 decimals"))
     }
 }
 
@@ -63,7 +67,7 @@ crate::strict_body! {
         /// Absent (or null) is not empty: `[]` says the account holds no position any more, absent
         /// that the snapshot does not carry positions for it.
         pub holdings: Option<Vec<SnapshotHolding>>,
-        /// The operations of a cash account, each one posted. Absent is not empty either: a
+        /// The operations of the account, each one posted. Absent is not empty either: a
         /// snapshot never removes an operation.
         pub transactions: Option<Vec<SnapshotTransaction>>,
         /// What the account was worth on past days. Absent says the snapshot carries none: no
@@ -245,8 +249,8 @@ impl SnapshotHolding {
 
     /// The ticker the position is stored under, its key in the account: its own, else its ISIN,
     /// else a code no market quotes (`providers::is_fund_code`). That code is the same for the
-    /// same position of the same account (`account_key`) and for no other: classifications and
-    /// price aliases follow a ticker across the member's accounts.
+    /// same position of the same account of the same member (`account_key`) and for no other: a
+    /// classification or a logo is stored once per ticker for every member.
     pub fn stored_ticker(&self, account_key: &str) -> String {
         stored_ticker(
             account_key,
@@ -340,6 +344,14 @@ mod tests {
             "true",
         ] {
             assert_eq!(amount(refused), None, "{refused}");
+        }
+        // A number too long to hold is refused for its size, not for its form.
+        for long in [
+            format!("\"1{}\"", "0".repeat(29)),
+            format!("\"0.{}1\"", "0".repeat(28)),
+        ] {
+            let refusal = serde_json::from_str::<Amount>(&long).expect_err("too long");
+            assert!(refusal.to_string().contains("below 10^12"), "{refusal}");
         }
     }
 }

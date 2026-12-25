@@ -74,6 +74,13 @@ pub(super) async fn write(
                     )
                     .await?;
                 }
+                // A cost that is the balance is the stand-in of a cost nobody gave: it follows.
+                None if known.invested_amount == known.balance => {
+                    snapshots::update_derived_amounts(
+                        &mut *conn, account_id, point.date, balance, balance,
+                    )
+                    .await?;
+                }
                 // The cost the day already has is not the source's to erase by saying nothing.
                 None => {
                     snapshots::update_derived_balance(&mut *conn, known.id, balance).await?;

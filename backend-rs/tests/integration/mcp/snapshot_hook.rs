@@ -442,6 +442,39 @@ async fn a_position_no_market_quotes_keeps_the_value_it_was_given() {
     assert_eq!(points(&f.app, id).await, [(d("1750"), d("1450"))]);
 }
 
+/// The amounts a snapshot accepts can make a gain of more than a percentage can say.
+#[tokio::test]
+async fn a_gain_too_large_for_a_percentage_is_read_without_one() {
+    let f = fixture().await;
+    let body = envelope(json!([{
+        "id": "portfolio", "name": "Portfolio", "type": "BROKERAGE", "currency": "EUR",
+        "balance": "100000000000",
+        "holdings": [{"id": "deal-1", "name": "Acme Robotics", "quantity": "0.00000001",
+            "averageBuyIn": "0.00000001", "value": "100000000000"}],
+    }]));
+    let (status, answer) = push(&f.app, &f.key, &body).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let id = answer["accounts"][0]["accountId"].as_i64().unwrap();
+    let lines = f
+        .alice
+        .get(&format!("/api/accounts/{id}/holdings"))
+        .send()
+        .await;
+    assert_eq!(lines.status, 200, "{}", lines.text());
+    let line = &lines.json()[0];
+    assert_eq!(line["currentValueEur"].as_f64(), Some(1e11), "{line}");
+    assert!(line["pnlPercent"].is_null(), "{line}");
+    let pnl = f
+        .alice
+        .get(&format!("/api/history/pnl?accountIds={id}"))
+        .send()
+        .await;
+    assert_eq!(pnl.status, 200, "{}", pnl.text());
+    let pnl = pnl.json();
+    assert_eq!(pnl["pnl"].as_f64(), Some(1e11), "{pnl}");
+    assert!(pnl["pnlPercent"].is_null(), "{pnl}");
+}
+
 #[tokio::test]
 async fn the_cost_written_with_a_snapshot_is_the_one_the_next_days_point_keeps() {
     let f = fixture().await;
@@ -513,6 +546,53 @@ async fn an_account_the_member_deleted_is_skipped_and_stays_deleted() {
             .await
             .is_none()
     );
+}
+
+/// What is stored under a line's code (a sector, a logo) is one row for every member: two members
+/// who run the same script, with the same ids, never share a code.
+#[tokio::test]
+async fn two_members_of_one_source_never_share_the_code_of_a_line() {
+    let f = fixture().await;
+    let (user_id, bob) = f.app.create_member("bob", "password-1234").await;
+    let bobs_key = f.app.create_access_key(user_id, SCOPES).await;
+    let mut codes = Vec::new();
+    for (key, member) in [(&f.key, f.member_id), (&bobs_key, bob)] {
+        let (status, answer) = push(&f.app, key, &club()).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        let portfolio = account(&f.app, member, "ext_my-club_portfolio").await;
+        let lines = positions(&f.app, portfolio.unwrap().id).await;
+        codes.extend(lines.into_iter().map(|(ticker, ..)| ticker));
+    }
+    assert_eq!(codes.len(), 4);
+    let distinct: std::collections::HashSet<_> = codes.iter().collect();
+    assert_eq!(distinct.len(), 4, "{codes:?}");
+}
+
+/// The deletion is under way when the snapshot arrives: it is waited for, and never undone.
+#[tokio::test]
+async fn an_account_being_deleted_while_a_snapshot_arrives_stays_deleted() {
+    let f = fixture().await;
+    let (_, first) = push(&f.app, &f.key, &club()).await;
+    let wallet = first["accounts"][1]["accountId"].as_i64().unwrap();
+
+    let mut deletion = f.app.state.db.begin().await.unwrap();
+    picsou::db::query("UPDATE account SET deleted_at = updated_at WHERE id = $1")
+        .bind(wallet)
+        .execute(&mut deletion)
+        .await
+        .unwrap();
+    let again = club();
+    let ((status, answer), ()) = tokio::join!(push(&f.app, &f.key, &again), async {
+        f.app.wait_for_blocked(1).await;
+        deletion.commit().await.unwrap();
+    });
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(
+        answer["accounts"][1]["status"], "SKIPPED_DELETED",
+        "{answer}"
+    );
+    let stored = account(&f.app, f.member_id, "ext_my-club_wallet").await;
+    assert!(stored.is_none(), "{stored:?}");
 }
 
 #[tokio::test]

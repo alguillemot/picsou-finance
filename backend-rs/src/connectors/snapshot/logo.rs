@@ -7,18 +7,18 @@
 //! 1. the text is short enough to decode under [`MAX_BYTES`], and is base64;
 //! 2. the bytes start with the PNG signature: no other format is read, so an SVG, which is a
 //!    document that can carry script, never gets further than this;
-//! 3. the header's dimensions fit [`MIN_SIDE`] to [`MAX_SIDE`], read before any pixel is
-//!    decoded: a small file that announces a huge image is refused on its header alone;
+//! 3. the header's dimensions fit [`MIN_SIDE`] to [`MAX_SIDE`], read from its first bytes before
+//!    anything is inflated: a small file that announces a huge image is refused on them alone;
 //! 4. the image decodes, with its allocations capped;
 //! 5. it is encoded again as a plain RGBA PNG, which is what is stored and served. Nothing of
 //!    the file the source sent is kept: no text chunk, no colour profile, no second frame.
-
 //!
 //! The logo of a position is stored where the marks of shares and funds are (`instrument_logo`)
 //! and served by the same route. Only a line no market quotes is written: its code is its
 //! account's own, while the mark of a listed instrument is one row for every member who holds
 //! it, which a source never writes.
 
+use std::collections::HashMap;
 use std::io::Cursor;
 
 use base64::Engine;
@@ -38,6 +38,9 @@ pub const MAX_BYTES: usize = 48 * 1024;
 /// A logo is a small square mark: below, it blurs on a dense screen; above, it is a picture.
 pub const MIN_SIDE: u32 = 32;
 pub const MAX_SIDE: u32 = 256;
+/// How many images one snapshot may carry, a dark one counted apart: each is decoded. A line
+/// sent without a logo keeps its own, so a source with more sends them over several snapshots.
+pub const MAX_LOGOS: usize = 100;
 /// The type every stored logo is served with.
 pub const CONTENT_TYPE: &str = "image/png";
 /// What decoding may allocate: sixteen times the largest image read, 256 x 256 in RGBA.
@@ -65,9 +68,7 @@ pub fn read(encoded: &str) -> Result<Vec<u8>, String> {
         return Err("must be a PNG image: no other format is read".to_owned());
     }
     let unreadable = || "is not a PNG that can be read".to_owned();
-    let reader = || ImageReader::with_format(Cursor::new(bytes.as_slice()), ImageFormat::Png);
-    // The header alone: nothing is decoded before the image is known to be small.
-    let (width, height) = reader().into_dimensions().map_err(|_| unreadable())?;
+    let (width, height) = dimensions(&bytes).ok_or_else(unreadable)?;
     let fits = |side: u32| (MIN_SIDE..=MAX_SIDE).contains(&side);
     if !fits(width) || !fits(height) {
         return Err(format!("must be {MIN_SIDE} to {MAX_SIDE} pixels a side"));
@@ -76,7 +77,7 @@ pub fn read(encoded: &str) -> Result<Vec<u8>, String> {
     limits.max_image_width = Some(MAX_SIDE);
     limits.max_image_height = Some(MAX_SIDE);
     limits.max_alloc = Some(MAX_DECODE_BYTES);
-    let mut bounded = reader();
+    let mut bounded = ImageReader::with_format(Cursor::new(bytes.as_slice()), ImageFormat::Png);
     bounded.limits(limits);
     let decoded = bounded.decode().map_err(|_| unreadable())?;
     let mut stored = Vec::new();
@@ -85,9 +86,32 @@ pub fn read(encoded: &str) -> Result<Vec<u8>, String> {
         .map_err(|_| unreadable())?;
     // An image of noise can grow when written again without its palette.
     if stored.len() > MAX_IMAGE_BYTES {
-        return Err(too_large());
+        return Err(format!(
+            "is too detailed: over {} KB once written again without its palette",
+            MAX_IMAGE_BYTES / 1024
+        ));
     }
     Ok(stored)
+}
+
+/// The width and height a PNG announces, read where the format puts them: its first chunk, IHDR.
+/// A decoder would first inflate what comes before the pixels, such as a colour profile.
+fn dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    if bytes.get(12..16)? != b"IHDR" {
+        return None;
+    }
+    let side = |at: usize| {
+        let four: [u8; 4] = bytes.get(at..at + 4)?.try_into().ok()?;
+        Some(u32::from_be_bytes(four))
+    };
+    Some((side(16)?, side(20)?))
+}
+
+/// The logo of one position, checked and written again: what a write stores as it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Logo {
+    pub light: Vec<u8>,
+    pub dark: Option<Vec<u8>>,
 }
 
 /// A stored logo: its light image and its dark one.
@@ -105,17 +129,19 @@ pub struct LogosWritten {
 }
 
 /// Writes the logos the lines of one account came with, in the caller's transaction. None when
-/// no line has one. A line without a logo keeps the one stored for it.
+/// no line has one. A line without a logo keeps the one stored for it, and the same logo sent
+/// without its dark image keeps that one; another logo takes the dark image it comes with, if any.
 pub(super) async fn write(
     conn: &mut DbHandle<'_>,
     account_key: &str,
     holdings: &[SnapshotHolding],
+    logos: &HashMap<String, Logo>,
     now: DateTime<Utc>,
 ) -> JobResult<Option<LogosWritten>> {
     let mut written = LogosWritten::default();
     for holding in holdings {
-        // Checked with the document: a logo that cannot be read never reaches a write.
-        let Some(Ok(light)) = holding.logo.as_deref().map(read) else {
+        // Read with the document's checks, by the position's id: nothing is decoded here.
+        let Some(Logo { light, dark }) = logos.get(&holding.id) else {
             continue;
         };
         let ticker = holding.stored_ticker(account_key);
@@ -123,17 +149,14 @@ pub(super) async fn write(
             written.skipped_listed += 1;
             continue;
         }
-        let dark = holding
-            .logo_dark
-            .as_deref()
-            .and_then(|dark| read(dark).ok());
         let known: Option<StoredLogo> =
             crate::db::query_as("SELECT image, image_dark FROM instrument_logo WHERE ticker = $1")
                 .bind(&ticker)
                 .fetch_optional(&mut *conn)
                 .await?;
-        if known
-            .is_some_and(|(image, image_dark)| image.as_ref() == Some(&light) && image_dark == dark)
+        if let Some((image, image_dark)) = known
+            && image.as_ref() == Some(light)
+            && (dark.is_none() || image_dark == *dark)
         {
             written.unchanged += 1;
             continue;
@@ -264,6 +287,16 @@ mod tests {
                 .unwrap_err()
                 .contains("at most 48 KB")
         );
+    }
+
+    #[test]
+    fn a_huge_image_is_refused_on_its_first_bytes() {
+        // Signature and IHDR alone: whatever would follow, a colour profile that inflates to
+        // tens of megabytes for one, is never looked at.
+        let image = GrayImage::from_pixel(MAX_SIDE + 1, 64, Luma([255]));
+        let huge = png(&DynamicImage::ImageLuma8(image));
+        let refusal = read(&sent(&huge[..33])).unwrap_err();
+        assert!(refusal.contains("pixels a side"), "{refusal}");
     }
 
     #[test]

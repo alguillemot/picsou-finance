@@ -11,8 +11,8 @@ A snapshot is what a source read of a member's accounts, in one JSON document: a
 their positions. It is the document of the connectors that live outside this repository
 (#1264): a member's own script pushes it, and an external connector will answer it. The format,
 its checks and the reasons for both are settled here, once, for every sender
-([ADR](../decisions/2026-12-22-snapshot-contract-v1.md)). Nothing is written by this part: the
-write and the route that receives a snapshot build on it.
+([ADR](../decisions/2026-12-22-snapshot-contract-v1.md)). The route that receives a snapshot and
+writes it is the [push hook](snapshot-hook.md).
 
 ## How it works
 
@@ -54,7 +54,8 @@ object in every envelope.
 
 Every field added since revision 1 is optional, and says the revision it came with. A field
 left out never blocks a write and never erases what Picsou holds: absent says "this snapshot
-does not carry it".
+does not carry it". One exception: `holdings` is the whole list and replaces the last one, so a
+position is what this snapshot says of it, unless its section says that a field left out is kept.
 
 Amounts are decimal strings and nothing else (`"1234.56"`, `"-12"`: no `+`, space, exponent or
 separator; below 10^12, at most 8 decimals), dates are ISO, and an account's amounts are in its
@@ -68,9 +69,9 @@ own `currency`. A field the table does not list is refused.
 | account `id` | required | the source's own id, stable: 1 to 64 of `A-Z a-z 0-9 . _ -`, unique in the snapshot |
 | account `name` | required | at most 100 characters |
 | account `type` | required | `BROKERAGE`, `COMPTE_TITRES`, `PEA`, `ASSURANCE_VIE`, `PER`, `CRYPTO`, `CROWDFUNDING`, `EMPLOYEE_SAVINGS`, `CHECKING`, `SAVINGS`, `LIVRET_A`, `LDDS`, `LEP`, `LIVRET_JEUNE`, `PEL`, `CEL` or `OTHER` |
-| account `currency` | required | `EUR`; another ISO 4217 code only on an account that is a balance alone (see "Another currency") |
+| account `currency` | required | `EUR`; another ISO 4217 code only on a type that holds no positions (see "Another currency") |
 | account `balance` | required | not negative, except on `CHECKING` (an overdraft) |
-| account `cash` | optional | uninvested cash, only with `holdings` |
+| account `cash` | optional | uninvested cash, only with `holdings` and on a type that holds positions |
 | account `openedAt` | optional | the day the account was opened, 1901 to today; kept only when the account has none, so a day the member typed, or one already known, stays |
 | account `holdings[]` | see below | at most 2,000 |
 | account `transactions[]` | optional | its operations, see [Operations](#operations) |
@@ -83,7 +84,7 @@ own `currency`. A field the table does not list is refused.
 | holding `unitPrice`, `quoteCurrency`, `priceDate` | optional | the price the source shows, its currency, its date (1900 to 2100) |
 | holding `wealthTier` | optional | where the line sits in the wealth pyramid: `SAFETY_NET`, `REAL_ESTATE`, `EQUITY`, `CRYPTO` or `ALTERNATIVE` (revision 4) |
 | holding `sector`, `sectors[]`, `country`, `countries[]` | optional | where the line belongs, see [Sector and country](#sector-and-country-revision-4) (revision 4) |
-| holding `logo`, `logoDark` | optional | the position's mark, see [Logos](#logos-revision-4) (revision 4) |
+| holding `logo`, `logoDark` | optional | the position's mark, see [Logos](#logos-revision-5) (revision 5) |
 
 `holdings` absent and `holdings: []` are two things. The list is required on the types that hold
 positions (`BROKERAGE`, `COMPTE_TITRES`, `PEA`, `ASSURANCE_VIE`, `PER`, `CRYPTO`) and allowed on
@@ -100,7 +101,7 @@ Each axis is stated once: as one key, or as a breakdown for a fund.
 | Field | Notes |
 |---|---|
 | `sector` | `technology`, `communication_services`, `consumer_cyclical`, `consumer_defensive`, `healthcare`, `industrials`, `utilities`, `basic_materials`, `energy`, `financial_services`, `real_estate`, or `private_equity` for what sits outside the listed world |
-| `country` | an ISO 3166-1 code in two capitals (`FR`), or `XU` for what sits outside the listed world |
+| `country` | an ISO 3166-1 code in two capitals (`FR`; only the form is checked: the United Kingdom is `GB`), or `XU` for what sits outside the listed world |
 | `sectors[]` | at most 20 of `{ "key": …, "weight": … }`: a key of `sector`, or `other`; each once |
 | `countries[]` | at most 60 of `{ "key": …, "weight": … }`: a key of `country`, or `other`; each once |
 
@@ -125,14 +126,14 @@ Who wins, for each line:
    for the instrument, read by every member who holds it, and a source writes nothing another
    member would see.
 
-`wealthTier` is the line's own and is written for every position, listed or not; the member's
-tier still wins. The sector and country breakdown counts the lines of the equity tier, on the
+`wealthTier` is the line's own and is written for every position, listed or not; left out, the
+line keeps the one it has, and the member's tier still wins. The sector and country breakdown counts the lines of the equity tier, on the
 account types of that tier.
 
 A write says what it did with the lines that came with a sector or a country, when there are
 some: `classified: { "stored": 2, "skippedListed": 1 }`.
 
-### Logos (revision 4)
+### Logos (revision 5)
 
 A position may come with its mark, `logo`, and the same mark drawn for a dark background,
 `logoDark` (only with `logo`). A logo is the bytes of a PNG in base64, never a URL: no browser
@@ -145,18 +146,24 @@ the field named:
 1. the text decodes, as base64, to 48 KB at most;
 2. the bytes start with the PNG signature. No other format is read: an SVG, which is a
    document that can carry script, never gets further;
-3. the header says 32 to 256 pixels a side. It is read before any pixel is decoded, so a small
-   file that announces a huge image is refused on its header alone;
+3. the header says 32 to 256 pixels a side. It is read from the first bytes, before anything is
+   inflated, so a small file that announces a huge image is refused on its header alone;
 4. the image decodes, with what the decoder may allocate capped at 4 MB;
 5. it is written again as a plain RGBA PNG, which is what is stored. Nothing of the file the
-   source sent is kept: no text chunk, no colour profile, no second frame.
+   source sent is kept: no text chunk, no colour profile, no second frame. An image so detailed
+   that it passes 256 KB written this way is refused.
+
+A snapshot carries at most 100 images, a dark one counted apart, and a body of 2 MB like any
+other. Since a line sent without a logo keeps its own, a source with more sends them over several
+snapshots, and need not send them again.
 
 The stored PNG goes where the marks of shares and funds already are (`instrument_logo`, see
 [holding-logos.md](./holding-logos.md)) and is served by the same route, as `image/png`. As for
 a sector and a country, it is written for a position no market quotes, under the code that is
 its account's own, and accepted without being written on a listed one, whose mark is Picsou's
 own for every member. A logo sent again as it was is known as unchanged, so its address, and
-the browser's copy, stay. Left out, the stored logo stays.
+the browser's copy, stay. Left out, the stored logo stays; `logoDark` left out stays too while
+`logo` is the same, and goes with another `logo`, whose dark version it is not.
 
 A write says what it did with the logos, when there are some:
 `logos: { "stored": 1, "unchanged": 0, "skippedListed": 0 }`.
@@ -224,9 +231,13 @@ checked against the type, since taxes and rounding stand between it and quantity
 
 A trade is filed under the line its position is stored as. When `holdings` lists `holdingId`,
 that position says what the instrument is, and an `isin` or a `ticker` on the trade must be the
-position's own. A position sold out is no longer listed: the trade then says it itself, and is
-stored by the same rule as a position (its `ticker`, else its `isin`, else the `UNLISTED-…` code
-of that id in that account).
+position's own. A position sold out is no longer listed: **name the instrument on every order**, by
+the `ticker` the position had, else its `isin`. The order is stored by the same rule as a position
+(its `ticker`, else its `isin`, else the `UNLISTED-…` code of that id in that account). An order
+without a `ticker` joins the line another one, sent again without it for the same `holdingId`, is
+already stored under. Failing that, it takes the `ticker`, else the `isin`, the others give, unless
+two of them differ or operations not sent again are under its own. Alone, an order already stored keeps its line, as it keeps its `fees`,
+and a new one gets the `UNLISTED-…` code, apart from the purchases. The name is kept on the operation up to 100 characters.
 
 Trades change no position. The lines of an account are the `holdings` of its last snapshot,
 never a sum of its trades: a list of trades that starts halfway leaves the lines right. What
@@ -248,7 +259,8 @@ operation read by a built-in broker connector does:
 
 A securities account is a `BROKERAGE`, `COMPTE_TITRES`, `PEA`, `ASSURANCE_VIE`, `PER` or
 `CRYPTO` account. On a `CROWDFUNDING` or an `EMPLOYEE_SAVINGS` account a tax or a fee counts as
-on a cash account: as spending.
+on a cash account: as spending. When a source
+changes the type of an account, those already booked follow it; a cash account's own are left as they are.
 
 `DIVIDEND`, `INTEREST`, `TAX` and `FEE` may say which position paid or was charged:
 
@@ -275,7 +287,8 @@ is right on a securities account. Both are refused on `type` (422).
 
 An operation is known by its `externalId`. Sent again as it was, nothing changes. Sent again
 with another date, amount, description, counterparty or type, it is corrected in place: the
-source is the authority on its own operation, and it is never booked twice. What the member set
+source is the authority on its own operation, and it is never booked twice (a
+`counterparty` left out keeps the one stored). What the member set
 by hand stays (a category, a merchant), and an operation a peer loan is built on keeps its
 figures. A write says what it did with each account's operations: `created`, `updated`,
 `unchanged`, `skippedLinked`.
@@ -289,7 +302,7 @@ curve before the first snapshot, or the days a source was not read.
 |---|---|---|
 | `date` | required | a day before today, once per account |
 | `balance` | required | what the account was worth at the end of that day, by the rule of the account's `balance` |
-| `invested` | optional | what its content had cost by then |
+| `invested` | optional | what its content had cost by then; negative only on an overdrawn `CHECKING` day |
 
 ```json
 "history": [
@@ -303,7 +316,8 @@ The point of today is never in `history`: it is the snapshot's `balance`. For ea
 - no point is stored: one is created. Without `invested`, the day costs what it is worth, so it
   shows a gain of 0 rather than one nobody stated;
 - a point Picsou worked out is stored (a sync, the daily job, a value carried forward): it is
-  corrected. Without `invested`, the cost the day already has is kept;
+  corrected. Without `invested`, the cost the day already has is kept, unless it was the balance
+  itself, which says it was unknown: it follows the new balance;
 - a statement the member typed is stored: it is left as it is, and counted.
 
 A write says what it did with each account's days: `created`, `updated`, `unchanged`,
@@ -327,7 +341,7 @@ In another currency than the euro:
 - `transactions` and `history` are refused, each by its name (422).
 
 A source that reads such an account converts it itself and sends it in `EUR`, or sends its
-balance alone.
+balance alone under a type that holds none (`OTHER`).
 
 ### The checks
 
@@ -348,9 +362,10 @@ shows a gain of 0 until the source gives the missing cost, never a gain it canno
 valuation computes the same figure from stored positions, so a day with a snapshot and a day
 without agree.
 
-A position is stored under its `ticker`, else its `isin`, else a code derived from its account's
-key and its id (`UNLISTED-…`) that no price source is ever asked for: the same from one snapshot
-to the next whatever the names, and never shared with another account. That code is Picsou's
+A position is stored under its `ticker`, else its `isin`, else a code derived from its member, its
+account's key and its id (`UNLISTED-…`) that no price source is ever asked for: the same from one
+snapshot to the next whatever the names, and never shared with another account or another member. A
+`ticker` that starts with `UNLISTED-` is refused. That code is Picsou's
 own key: the app keeps it as the line's key and never prints it (`frontend/src/lib/line-code.ts`),
 so such a line shows its name alone, while an ISIN or a ticker a source gave is shown as before.
 The account workbook, the data export and the tools an assistant reads keep it, as the key their
@@ -422,9 +437,13 @@ The mention is lifted by a release's changelog. From that release on the rules o
 - When a corrected operation was one leg of an internal transfer, its other leg, on another
   account, goes back to the member's rules, and pairing runs again, over the last 90 days and
   what the snapshot booked; older, the two legs wait for a recategorization. With no single candidate for
-  that other leg (none, or several of the same amount within three days), nothing is changed and
-  a warning is logged: the member files the row left as a transfer by hand.
-- No past day of an account's balance curve is drawn from its operations: the balance a
+  that other leg (none, several of the same amount within three days, or another transfer that
+  close to it that may be its pair), nothing is changed and
+  a warning is logged: the member files the row left as a transfer by hand. The same goes for a leg
+  that changed while the snapshot was freeing it, and for a row entered by hand. A leg its own source
+  sent as a `TRANSFER` stays one.
+- No past day of an account's balance curve is drawn from its operations, whatever its `provider`
+  label (`no_sweep_draws_the_past_of_a_pushed_account`): the balance a
   snapshot states makes the day's point, and correcting an operation rewrites no earlier point.
   A source that knows its past states it in `history`.
 - A past day is corrected whoever worked it out, since nothing stored tells a value read live
@@ -448,27 +467,43 @@ The mention is lifted by a release's changelog. From that release on the rules o
 Unit tests, in the files they test:
 - `connectors/snapshot/validate.rs`: each rule of an account and of a position names the field
   that breaks it; one instrument per account and the caps; the tolerance (a cent a position, one
-  unit an account); the derived cost, and the balance when a cost is missing.
+  unit an account); the derived cost, and the balance when a cost is missing; the savings books
+  and the opening day; another currency on a balance alone.
 - `connectors/snapshot/model.rs`: the form of an amount; the stored ticker, and the code of an
   unlisted position (its own, stable, never shared with another account).
 - `connectors/snapshot/source.rs`: the prefix of an external source, and the names it cannot take.
+- `connectors/snapshot/logo.rs`: a PNG stored written again, another type, a truncated file, a
+  side too large or too small, a decompression bomb refused on its header.
 
 Through the hook (`backend-rs/tests/integration/mcp/snapshot_operations.rs`):
 - `operations_are_booked_once_and_each_type_counts_as_it_says`.
 - `an_operation_sent_again_with_other_figures_is_corrected_in_place`: a category chosen by hand
   stays, an automatic one follows the type.
-- `an_operation_a_peer_loan_is_built_on_keeps_its_figures`.
-- `a_transfer_that_moves_frees_its_other_leg_and_pairs_again_when_it_matches`.
+- `a_category_filed_by_hand_while_a_snapshot_corrects_the_row_is_kept`: the member files a row
+  the snapshot has already read.
+- `an_operation_a_peer_loan_is_built_on_keeps_its_figures`,
+  `an_operation_linked_to_a_peer_loan_while_a_snapshot_arrives_keeps_its_figures`,
+  `a_repayment_that_has_not_written_the_operation_does_not_hold_the_snapshot`.
+- `a_transfer_that_moves_frees_its_other_leg_and_pairs_again_when_it_matches`,
+  `a_leg_edited_while_a_snapshot_frees_it_keeps_the_edit`,
+  `a_leg_that_changed_while_a_snapshot_frees_it_is_left_alone`,
+  `a_corrected_transfer_leaves_the_leg_of_another_row_of_its_account_alone`,
+  `a_corrected_transfer_leaves_a_hand_entered_row_as_the_member_filed_it`.
+- `an_old_copy_of_a_paypal_purchase_stays_out_of_the_budget_when_its_amount_is_corrected`.
 - `operations_need_their_own_scope`, `an_operation_outside_the_contract_names_its_field`.
 - `a_trade_is_filed_under_its_position_and_changes_no_line`: the position's key and name, a
   position sold out filed under its own code, the lines left as the snapshot gave them, a trade
   sent again corrected in place.
+- `an_order_that_names_no_instrument_joins_the_one_that_does`: once the position is sold out, and
+  nothing changes when the same orders are sent again.
+- `a_merchant_chosen_by_hand_survives_a_type_corrected_twice`.
 - `a_trade_outside_the_contract_names_its_field`.
 - One test per type read on an account that holds positions:
   `a_dividend_of_a_position_is_income_filed_under_its_line` (named after the fact, then left
   unnamed: the line stays), `an_interest_of_a_position_is_income_even_once_the_position_is_gone`,
   `a_tax_of_a_securities_account_is_no_spending_of_the_household` (and spending on a
   crowdfunding account), `a_fee_of_a_securities_account_is_no_spending_of_the_household`,
+  `a_tax_and_a_fee_follow_the_type_of_their_account`, `a_fee_left_out_of_a_cash_account_stays_out`,
   `cash_paid_into_an_account_that_holds_positions_is_a_transfer`.
 - `what_a_position_paid_outside_the_contract_names_its_field`.
 
@@ -482,8 +517,20 @@ Through the hook (`backend-rs/tests/integration/mcp/snapshot_currency.rs`):
 - `a_balance_in_dollars_is_kept_in_dollars_and_its_point_is_drawn_in_euros`: and the account
   follows when the source gives it in euros again.
 - `a_balance_in_dollars_without_a_rate_is_saved_without_a_point`.
+- `the_rate_of_a_balance_in_dollars_is_asked_before_the_writer_opens`.
 - `what_is_stored_in_euros_is_refused_by_name_in_another_currency`: positions, operations, past
   days, and a code that is no currency.
+
+Through the hook (`backend-rs/tests/integration/mcp/snapshot_lines.rs`):
+- `a_line_no_market_quotes_takes_what_its_source_says_and_a_listed_one_does_not`: the sector, the
+  breakdown by country and the tier under the line's own code, nothing for the listed line, the
+  member's own classification first, and nothing erased by what is left out.
+- `what_a_line_says_outside_the_contract_names_its_field`.
+
+Through the hook (`backend-rs/tests/integration/mcp/snapshot_logos.rs`):
+- `a_line_no_market_quotes_takes_the_logo_its_source_sends_and_a_listed_one_does_not`: stored
+  written again, served as a PNG, kept when left out, known as unchanged when sent again.
+- `a_logo_that_is_not_a_small_png_names_its_field`.
 
 ## Links
 

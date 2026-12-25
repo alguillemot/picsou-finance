@@ -52,8 +52,12 @@ the currency and the date ties them. Whenever `transfers::after_import` runs (af
 after transfer pairing), a synced row of a visible `CHECKING` account whose label reads
 `PAYPAL EUROPE`, spaces and punctuation aside, leaves the budget when it and a row of a visible
 account whose provider is `PayPal` (an Enable Banking connection) have the same currency and
-signed amount, 0 to 5 days apart, and are each other's single candidate. The pass owns the flag on
-those bank rows and recomputes it both ways over the last 90 days, or the whole history before the
+signed amount, 0 to 5 days apart, and are each other's single candidate. A pushed snapshot that
+corrects operations runs it too, from the oldest one corrected; it gives back the redated rows alone
+(`connectors::snapshot::write`). A copy corrected to a label that is not PayPal's stays out, unless
+the same correction changes its amount or its type, or moves it by more than 5 days: it cannot
+follow the same purchase any more. A copy relabelled first and moved by a later push stays out.
+The pass owns the flag on those bank rows and recomputes it both ways over the last 90 days, or the whole history before the
 rules and before and after the pairing of `POST /api/categorization-rules/recategorize`, so a bank row whose PayPal row
 is gone, or whose PayPal account is hidden, counts again from the next sync. When an import brings
 older rows, the pass goes back as far as transfer pairing does, but there it only leaves copies out:
@@ -616,7 +620,14 @@ silently**, with a safety net so silent ≠ unexplained.
   typed as the statement shows it, and names a missing name, a zero amount or text that is not a
   date under its field when Save is pressed. Saving sends `PUT /api/recurring/{id}` with every editable
   field: the backend replaces label, counterparty, amount, cadence, next due date and category, so
-  an emptied field is sent absent and cleared. The status is left as it was. The form is mounted
+  an emptied field is sent absent and cleared. The status is left as it was. A new amount,
+  due date, cadence or counterparty sets `recurring_series.edited` (V179, SQLite V26): the detection
+  leaves the figures alone until a payment that is later than the last one and not linked to the
+  series yet, then they follow the payments again. A payment that comes while the series is ignored
+  ends the edit too, so one followed again catches up. The expected amount is the median of the last
+  ones, late on a new price, so an amount typed here or with a new series (`amount_typed`) stays as
+  long as the last payment is nearer to it than to the median. It never makes a price step: only the
+  payee changes a price. A new name or category edits no figure. The form is mounted
   only while open, so it always starts from the series as listed, and it keeps an archived
   category listed when the series still points at one. With hidden amounts, the edit dialog
   keeps the saved amount out of the input until you reveal it. You can edit other fields
@@ -830,6 +841,11 @@ Enable Banking sync ─▶ SyncService.fetchTransactions ─▶ dedup ─▶ per
   holds three regular payments. MCP `get_recurring_series` still finds a series left out by its
   id. Typing the label of a series left out replaces it, an `IGNORED` one included: the member names
   that payment again, which overrides the rejection.
+- **A series is written back whole, so whoever writes one locks it first.** The detection
+  (`recurring::lock_by_label`) and the member's actions (`lock_series`) read it
+  `FOR NO KEY UPDATE`, which still lets a sync that holds its transactions link one to a series.
+  Without the lock, an Ignore clicked during a sync was undone, or put older figures back. An edit
+  may delete a series left out of the list (`save_typed`), so it locks them all, in the same order.
 - **`STALE` is computed, not stored; it auto-heals.** A CONFIRMED series whose `nextDueDate` is ≥
   `STALE_MISSED_PERIODS` (2) cadence steps in the past is shown STALE and omitted from `upcoming()`.
   It reverts to a normal status on the next detection run — no DB write required. STALE takes

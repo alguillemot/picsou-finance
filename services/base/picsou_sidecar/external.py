@@ -34,7 +34,7 @@ from pydantic.alias_generators import to_camel
 from .app import create_app
 
 CONTRACT_VERSION = 1
-REVISION = 4
+REVISION = 5
 # Picsou says which contract it speaks on every call.
 VERSION_HEADER = "X-Picsou-Contract-Version"
 REVISION_HEADER = "X-Picsou-Contract-Revision"

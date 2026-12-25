@@ -6,7 +6,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use super::validate::{Found, Refusal};
-use crate::ledger::providers;
+use crate::ledger::providers::{self, PUSHED_ACCOUNT_PREFIX};
 
 /// A source id is part of the stored account key `ext_<source>_<account id>`: it has no
 /// underscore, so the key reads one way only.
@@ -23,12 +23,11 @@ pub fn is_source_id(id: &str) -> bool {
 /// The source an account was written for, read from its stored key (`ext_<source>_<id>`): the
 /// id of an external connector, or the name a script gave its pushes. None for any other account.
 pub fn source_of(external_account_id: &str) -> Option<&str> {
-    let (source, _) = external_account_id.strip_prefix(PREFIX)?.split_once('_')?;
+    let (source, _) = external_account_id
+        .strip_prefix(PUSHED_ACCOUNT_PREFIX)?
+        .split_once('_')?;
     is_source_id(source).then_some(source)
 }
-
-/// What the stored key of every account written for a source outside Picsou starts with.
-const PREFIX: &str = "ext_";
 
 /// Whose accounts a snapshot writes. A sender outside Picsou gets it from [`ExternalSource`];
 /// a built-in connector names its own prefix and provider.
@@ -46,6 +45,12 @@ impl Target<'_> {
     /// The stored key of the source's account `id`.
     pub fn account_key(&self, id: &str) -> String {
         format!("{}{id}", self.id_prefix)
+    }
+
+    /// What the codes of the unlisted lines of an account are derived from: its stored key and
+    /// its member, since two members may read the same source, account and position ids alike.
+    pub fn line_scope(&self, account_key: &str) -> String {
+        format!("{}/{account_key}", self.member_id)
     }
 }
 
@@ -88,7 +93,7 @@ impl ExternalSource {
             return Err(Refusal::Invalid(found.0));
         }
         Ok(Self {
-            id_prefix: format!("{PREFIX}{source}_"),
+            id_prefix: format!("{PUSHED_ACCOUNT_PREFIX}{source}_"),
             provider: name.to_owned(),
         })
     }

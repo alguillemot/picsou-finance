@@ -61,7 +61,26 @@ here; the rest is listed and left out.
    snapshot job recompute the cost from the stored positions, so a stated total would hold for
    the day of the snapshot and be replaced the next. It can come back, as an optional field,
    when the valuation reads a cost declared for an account.
-10. **An operation has a closed, required type, and its sign is its amount's.** `TRANSFER`,
+10. **Sections named but not written yet are refused.** `loans` answers a 422 until the pull
+    request that writes it: its shape is decided there, not here.
+11. **What a source knows is optional, and absent never erases.** Every field added after
+    revision 1 is optional. Left out, it blocks nothing and changes nothing Picsou holds; given,
+    it is the source's word, except where the member typed something themselves, which wins.
+    The answer counts what was written and what was left, so nothing is dropped in silence.
+12. **The types that are a balance and its operations, or a balance and its positions, are
+    read as such.** The regulated savings books (`LIVRET_A`, `LDDS`, `LEP`, `LIVRET_JEUNE`,
+    `PEL`, `CEL`) read like `SAVINGS`; `EMPLOYEE_SAVINGS` may hold positions, without being
+    required to. Nothing else has to be written for them. The day an account was opened
+    (`openedAt`) is kept only when the account has none.
+13. **Version 1 is experimental for a few releases.** The maintainers accepted the choices
+    above on that condition (#1264, 2026-12-24): the contract has had one sender so far, and what
+    real connectors need of it may still change it. While the documentation carries the mention,
+    the contract may change from one release of Picsou to the next with no transition period: a
+    field, a value, a check, an answer or a call can be renamed, removed or made stricter, and
+    `contractVersion` stays 1. Each change is in the changelog of its release. The rules of
+    point 5 hold in full from the release whose changelog lifts the mention; the hook's answer
+    says `"experimental": true` until then.
+14. **An operation has a closed, required type, and its sign is its amount's.** `TRANSFER`,
     `INVESTMENT`, `INTEREST`, `DIVIDEND`, `TAX`, `FEE`, `OTHER`: the type settles how the
     operation counts, with no rule per connector. `INVESTMENT` is cash going to or coming back
     from a position of the same source, which no account can pair. `OTHER` leaves the member's
@@ -70,17 +89,11 @@ here; the rest is listed and left out.
     `INVESTMENT`; `CSG_CRDS` and `INCOME_TAX` are `TAX`; `WALLET_INTEREST` is `INTEREST`;
     `GIFT_CODE` is `OTHER`; a `REPAYMENT` is two operations, its capital (`INVESTMENT`) and its
     interest (`INTEREST`), which the sender splits since a receiver cannot.
-11. **An operation is its id.** `externalId` is required. Sent again with other figures, the
+15. **An operation is its id.** `externalId` is required. Sent again with other figures, the
     stored operation is corrected in place and the answer counts it; it is never booked twice
     and never ignored in silence. What the member set by hand stays, and an operation a peer
     loan is built on keeps its figures (counted apart). Nothing is removed.
-12. **Sections named but not written yet are refused.** `loans` answers a 422 until the pull
-    request that writes it: its shape is decided there, not here.
-13. **What a source knows is optional, and absent never erases.** Every field added after
-    revision 1 is optional. Left out, it blocks nothing and changes nothing Picsou holds; given,
-    it is the source's word, except where the member typed something themselves, which wins.
-    The answer counts what was written and what was left, so nothing is dropped in silence.
-14. **A trade is an operation of the account that holds the position** (revision 2). `BUY` and
+16. **A trade is an operation of the account that holds the position** (revision 2). `BUY` and
     `SELL` carry the position's id, a quantity and a unit price, fees when the source knows
     them. They are filed under the line the position is stored as, and change no position: the
     lines stay the snapshot's `holdings`, so a partial list of trades cannot make them wrong.
@@ -89,30 +102,17 @@ here; the rest is listed and left out.
     (`TRANSFER`). They count as a built-in broker connector counts its own: income in the
     budget, a tax or a fee of a securities account out of it, since it is paid from what is
     invested. `INVESTMENT` and `OTHER` stay refused there: nothing says how they should count.
-15. **A source may state its past, and never over the member** (revision 3). `history` gives
+17. **A source may state its past, and never over the member** (revision 3). `history` gives
     past days of an account. A day without a point gets one; a point Picsou worked out is
     corrected, since nothing stored tells a value read live from one carried forward and the
     source is the authority on its own account; a statement the member typed is never touched.
     Today is not in `history`: it is the snapshot's `balance`.
-16. **A source writes nothing another member would see** (revision 4). A position may come with
-    its sector, its country (one key or a breakdown) and its logo. They are written for a
+18. **A source writes nothing another member would see** (revisions 4 and 5). A position may come
+    with its sector, its country (one key or a breakdown) and, since revision 5, its logo. They are written for a
     position no market quotes, whose stored code is its account's own. On a listed position
     they are accepted, not written, and counted: the sector, country and logo of a listed
     instrument are one row for every member who holds it, and stay Picsou's own sources'. The
     member's own classification wins over both.
-17. **The types that are a balance and its operations, or a balance and its positions, are
-    read as such.** The regulated savings books (`LIVRET_A`, `LDDS`, `LEP`, `LIVRET_JEUNE`,
-    `PEL`, `CEL`) read like `SAVINGS`; `EMPLOYEE_SAVINGS` may hold positions, without being
-    required to. Nothing else has to be written for them. The day an account was opened
-    (`openedAt`) is kept only when the account has none.
-18. **Version 1 is experimental for a few releases.** The maintainers accepted the choices
-    above on that condition (#1264, 2026-12-24): the contract has had one sender so far, and what
-    real connectors need of it may still change it. While the documentation carries the mention,
-    the contract may change from one release of Picsou to the next with no transition period: a
-    field, a value, a check, an answer or a call can be renamed, removed or made stricter, and
-    `contractVersion` stays 1. Each change is in the changelog of its release. The rules of
-    point 5 hold in full from the release whose changelog lifts the mention; the hook's answer
-    says `"experimental": true` until then.
 
 ## Alternatives considered
 
@@ -152,7 +152,7 @@ the identifiers. The format starts strict.
   field. The answer says which.
 - `BUILT_IN_NAMES` is a hand-kept list, because some built-in code still finds accounts by
   their `provider` label alone: the Trade Republic CSV import, import window and reconnection,
-  the history sweep of `COMPLETE_LEDGER_PROVIDERS`, and the valuation lists. An account of
+  and the valuation lists. An account of
   another source under one of those names would be written to, restored or valued as theirs.
   Finding accounts by their id prefix everywhere, as `COMPLETE_LEDGER_PREFIXES` and the CIC and
   BNP syncs already do, would remove the need for the list.
@@ -200,12 +200,13 @@ Each is an optional field, an accepted value or a new envelope:
 ## Consequences
 
 - `backend-rs/src/connectors/snapshot/`: the document, its checks and who may send it
-  ([feature note](../features/snapshot-contract.md)). The write and the hook that receives a
-  snapshot, `POST /mcp/hooks/snapshots`, come next, on these types.
+  ([feature note](../features/snapshot-contract.md)), and the one write of a checked snapshot.
+- `POST /mcp/hooks/snapshots` receives a snapshot a member's script pushes
+  ([feature note](../features/snapshot-hook.md)).
 - `providers::is_fund_code` and `has_security_profile` know one more prefix, `UNLISTED-`.
 - Accepted by the maintainers on 2026-12-24, from section 10 of #1264: the existing
   `accounts:write` scope (4), the `ext_` prefix and the route name (5), the list of account
-  types (7), and version 1 marked experimental for a few releases (8, point 18 above).
+  types (7), and version 1 marked experimental for a few releases (8, point 13 above).
 - A sender is tested against the Picsou it runs beside, and its author reads the changelog
   before upgrading, as long as the mention stands. A snapshot a newer Picsou refuses writes
   nothing: the accounts stay as the last accepted one left them.

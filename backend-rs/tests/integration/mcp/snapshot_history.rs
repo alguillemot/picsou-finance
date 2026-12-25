@@ -158,6 +158,48 @@ async fn past_days_fill_the_curve_and_correct_only_what_picsou_worked_out() {
     );
 }
 
+/// The cost of a day whose source gave none is its balance, and stays so once corrected: a
+/// savings book never shows a gain nobody stated.
+#[tokio::test]
+async fn a_corrected_day_without_a_cost_shows_no_gain() {
+    let f = fixture().await;
+    let past = |balance: &str| book(json!([{"date": "2026-01-02", "balance": balance}]));
+    push(&f.app, &f.key, &past("2000.00")).await;
+    let (status, answer) = push(&f.app, &f.key, &past("2100.00")).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let id = answer["accounts"][0]["accountId"].as_i64().unwrap();
+    let (_, balance, invested, _) = points(&f.app, id).await[0];
+    assert_eq!((balance, invested), (d("2100"), d("2100")));
+}
+
+/// The cost a source stated for a past day is known: a balance the member types over that day
+/// keeps it, as over a day a built-in sync wrote.
+#[tokio::test]
+async fn a_statement_over_a_stated_day_keeps_its_cost() {
+    let f = fixture().await;
+    let pushed = envelope(json!([{
+        "id": "portfolio", "name": "My Club portfolio", "type": "BROKERAGE", "currency": "EUR",
+        "balance": "1200.00",
+        "holdings": [{"id": "line-1", "name": "Acme Robotics", "quantity": "10",
+            "value": "1200.00", "averageBuyIn": "100"}],
+        "history": [{"date": "2026-01-10", "balance": "1100.00", "invested": "1000.00"}],
+    }]));
+    let (status, answer) = push(&f.app, &f.key, &pushed).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let id = answer["accounts"][0]["accountId"].as_i64().unwrap();
+    let alice = f.app.login("alice", "password-1234").await;
+    let typed = alice
+        .post(&format!("/api/accounts/{id}/history"))
+        .json(&json!({"balance": 1150, "date": "2026-01-10"}))
+        .send()
+        .await;
+    assert!(typed.status.is_success(), "{}", typed.text());
+    assert_eq!(
+        points(&f.app, id).await[0],
+        (day(10), d("1150"), d("1000"), SnapshotSource::Manual)
+    );
+}
+
 #[tokio::test]
 async fn a_past_day_outside_the_contract_names_its_field_and_nothing_is_written() {
     let f = fixture().await;

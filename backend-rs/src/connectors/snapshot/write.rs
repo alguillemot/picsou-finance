@@ -2,7 +2,9 @@
 //! positions replaced and the day's balance point, through `sidecar::portfolio` as the built-in
 //! connectors do. The caller's transaction makes it all or nothing.
 
-use chrono::{DateTime, Utc};
+use std::collections::{HashMap, HashSet};
+
+use chrono::{DateTime, Days, Utc};
 use serde::Serialize;
 
 use super::classification::{self, LinesClassified};
@@ -11,17 +13,18 @@ use super::logo::{self, LogosWritten};
 use super::model::SnapshotHolding;
 use super::operations::{self, OperationsWritten};
 use super::source::Target;
-use super::validate::{Checked, CheckedAccount, Refusal};
+use super::validate::{Checked, CheckedAccount, Refusal, holds_positions};
 use crate::AppState;
 use crate::connectors::sidecar::portfolio::{self, PortfolioAccount};
 use crate::connectors::sidecar::{JobError, JobResult};
 use crate::db::DbHandle;
 use crate::error::AppError;
 use crate::ledger::categorize::{self, CategorizationContext};
-use crate::ledger::model::{Account, HoldingDraft};
+use crate::ledger::model::{Account, HoldingDraft, WealthTier};
+use crate::ledger::paypal;
 use crate::ledger::prices::PriceNeeds;
 use crate::ledger::valuation::{self, SnapshotContext};
-use crate::ledger::{accounts, holdings, members};
+use crate::ledger::{accounts, holdings, members, transactions};
 
 /// A new account's colour, until its member picks one.
 const COLOR: &str = "#6b7280";
@@ -88,41 +91,67 @@ pub async fn write(
         let ctx = categorization.as_ref();
         written.push(write_account(state, conn, target, checked, ctx, synced_at).await?);
     }
+    // The pass that follows an import reads recent and new rows alone. Once every account is written,
+    // this one leaves out the rows a PayPal account carries too since a correction, and gives back
+    // the redated ones alone. A row a few days before a corrected one may be the copy it hid.
+    let operations = || {
+        written
+            .iter()
+            .filter_map(|account| account.transactions.as_ref())
+    };
+    let corrected_from = operations()
+        .filter_map(|written| written.corrected_from)
+        .min();
+    let redated: HashSet<i64> = operations()
+        .flat_map(|written| written.redated.iter().copied())
+        .collect();
+    if let Some(day) = corrected_from {
+        paypal::leave_paypal_copies_out_of_budget(
+            &mut *conn,
+            target.member_id,
+            day - Days::new(paypal::MAX_DAY_GAP),
+            state.clock.today(),
+            |row| redated.contains(&row.id),
+        )
+        .await?;
+    }
     Ok(written)
 }
 
-/// What [`write`] is about to price: the currencies and the lines of the snapshot's accounts.
-/// A caller that must await no price provider inside its transaction (a sync job, while
-/// SQLite's only writer is held) asks for them first.
-pub fn price_needs(target: Target<'_>, snapshot: &Checked<'_>) -> PriceNeeds {
+/// What [`write`] is about to ask a price source: the rate of each account kept in another
+/// currency than the euro, and the quote of the ticker its member may have set on it, which the
+/// day's point is then valued by. Nothing else a snapshot writes is priced.
+pub async fn rate_needs(
+    conn: &mut DbHandle<'_>,
+    target: Target<'_>,
+    snapshot: &Checked<'_>,
+) -> sqlx::Result<PriceNeeds> {
     let mut needs = PriceNeeds::default();
     for checked in snapshot.accounts() {
         let account = checked.account();
-        let key = target.account_key(&account.id);
-        let held = || account.holdings.iter().flatten();
-        let tickers = held().map(|holding| holding.stored_ticker(&key));
-        needs.account(checked.kind(), &account.currency, None, tickers);
-        for holding in held() {
-            needs.isin(holding.isin.as_deref());
-            if let Some(currency) = &holding.quote_currency {
-                needs.currency(currency);
-            }
+        if account.currency != "EUR" {
+            needs.currency(&account.currency);
+            let key = target.account_key(&account.id);
+            needs.merge(valuation::needs_of_external(conn, target.member_id, &key).await?);
         }
     }
-    needs
+    Ok(needs)
 }
 
-/// The exchange rates [`write`] is about to read: one for each account kept in another currency
-/// than the euro. The push route asks for them alone, since nothing else it writes is priced.
-pub fn rate_needs(snapshot: &Checked<'_>) -> PriceNeeds {
-    let mut needs = PriceNeeds::default();
-    for checked in snapshot.accounts() {
-        let currency = &checked.account().currency;
-        if currency != "EUR" {
-            needs.currency(currency);
-        }
-    }
-    needs
+/// The stored account, locked before it is read: the write puts every column back, so a deletion
+/// or an edit by its member that is not committed yet is waited for, never undone.
+async fn lock_stored(
+    conn: &mut DbHandle<'_>,
+    external_id: &str,
+    member_id: i64,
+) -> sqlx::Result<Option<Account>> {
+    let Some(found) =
+        accounts::find_by_external_id_and_member(&mut *conn, external_id, member_id).await?
+    else {
+        return Ok(None);
+    };
+    accounts::lock(&mut *conn, found.id).await?;
+    accounts::find_by_external_id_and_member(&mut *conn, external_id, member_id).await
 }
 
 async fn write_account(
@@ -135,9 +164,7 @@ async fn write_account(
 ) -> JobResult<Written> {
     let account = checked.account();
     let external_id = target.account_key(&account.id);
-    let stored =
-        accounts::find_by_external_id_and_member(&mut *conn, &external_id, target.member_id)
-            .await?;
+    let stored = lock_stored(conn, &external_id, target.member_id).await?;
     if let Some(stored) = &stored {
         if stored.is_manual {
             // The shared upsert would turn the member's own account into a synced one.
@@ -190,12 +217,16 @@ async fn write_account(
         cash_balance: account.cash.map(|cash| cash.0),
         invested_eur: checked.invested(),
     };
-    let drafts: Vec<HoldingDraft> = account
+    let lines = target.line_scope(&external_id);
+    let mut drafts: Vec<HoldingDraft> = account
         .holdings
         .iter()
         .flatten()
-        .map(|holding| draft(holding, &external_id, synced_at))
+        .map(|holding| draft(holding, &lines, synced_at))
         .collect();
+    if let Some(stored) = &stored {
+        keep_tiers(conn, stored.id, &mut drafts).await?;
+    }
     let mut saved = if account.currency == "EUR" {
         portfolio::write(state, conn, target.member_id, &data, &drafts, synced_at).await?
     } else {
@@ -210,6 +241,16 @@ async fn write_account(
         *known = accounts::update(&mut *conn, known, state.clock.now()).await?;
     }
     let held = account.holdings.as_deref().unwrap_or_default();
+    // A tax or a fee counts by the account's type (`operations::meaning`), those not sent again too.
+    if let (Some(saved), Some(stored)) = (&saved, &stored) {
+        let securities = saved.account_type.is_investment();
+        // The member may have changed the type before the source did: read on every snapshot. Not on
+        // a cash account, whose copies of PayPal purchases are out of the budget for another reason.
+        if holds_positions(saved.account_type) || securities != stored.account_type.is_investment()
+        {
+            transactions::set_synced_charges_neutral(&mut *conn, saved.id, securities).await?;
+        }
+    }
     let transactions = match (&saved, &account.transactions, categorization) {
         (Some(saved), Some(operations), Some(ctx)) => {
             let now = state.clock.now();
@@ -220,12 +261,12 @@ async fn write_account(
     let classified = match &saved {
         Some(_) => {
             let now = state.clock.now();
-            classification::write(conn, &external_id, target.provider, held, now).await?
+            classification::write(conn, &lines, target.provider, held, now).await?
         }
         None => None,
     };
     let logos = match &saved {
-        Some(_) => logo::write(conn, &external_id, held, state.clock.now()).await?,
+        Some(_) => logo::write(conn, &lines, held, checked.logos(), state.clock.now()).await?,
         None => None,
     };
     let history = match (&saved, &account.history) {
@@ -277,6 +318,30 @@ async fn write_foreign_balance(
     let ctx = SnapshotContext { prices, today, now };
     valuation::upsert_synced_snapshot(&mut *conn, &ctx, &saved, data.balance_eur, today).await?;
     Ok(Some(saved))
+}
+
+/// A tier the source leaves out is the one the line already has: absent never erases.
+async fn keep_tiers(
+    conn: &mut DbHandle<'_>,
+    account_id: i64,
+    drafts: &mut [HoldingDraft],
+) -> sqlx::Result<()> {
+    if drafts
+        .iter()
+        .all(|line| line.provider_wealth_tier.is_some())
+    {
+        return Ok(());
+    }
+    let known: HashMap<String, WealthTier> = holdings::find_by_account(&mut *conn, account_id)
+        .await?
+        .into_iter()
+        .filter_map(|line| Some((line.ticker, line.provider_wealth_tier?)))
+        .collect();
+    for line in drafts {
+        let kept = known.get(&line.ticker).copied();
+        line.provider_wealth_tier = line.provider_wealth_tier.or(kept);
+    }
+    Ok(())
 }
 
 fn refused(checked: &CheckedAccount<'_>, field: &str, message: &str) -> JobError {

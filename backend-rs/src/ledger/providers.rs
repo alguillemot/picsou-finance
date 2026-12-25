@@ -37,12 +37,27 @@ pub const COMPLETE_LEDGER_PREFIXES: &[&str] = &[
     "bourso_",
 ];
 
-/// The affirmative allow-list of non-sidecar providers covered by the member-wide sweep
-/// (Enable Banking accounts are covered by their requisition id instead). Only feeds proven
-/// complete over their window: revolut-sidecar.md:96 — the bounded 90-day window is fetched for
-/// every real pocket, and non-EUR pockets import no transactions at all, so their ledger is
-/// empty and nothing is drawn for them.
-pub const COMPLETE_LEDGER_PROVIDERS: &[&str] = &["Revolut"];
+/// The `external_account_id` prefix of Revolut accounts. Source identity is the prefix, never
+/// the display `provider` label, which is user-editable; rows synced before the prefix existed
+/// still carry the raw Revolut id, so lookups match both forms.
+pub const REVOLUT_ID_PREFIX: &str = "revolut_";
+
+/// The affirmative allow-list of non-sidecar sources covered by the member-wide sweep, as
+/// `external_account_id` prefixes (Enable Banking accounts are covered by their requisition id
+/// instead). Only feeds proven complete over their window: revolut-sidecar.md:96 — the bounded
+/// 90-day window is fetched for every real pocket, and non-EUR pockets import no transactions at
+/// all, so their ledger is empty and nothing is drawn for them. The match is on the stored id
+/// prefix, never on the editable `provider` label (#1447).
+pub const COMPLETE_LEDGER_ID_PREFIXES: &[&str] = &[REVOLUT_ID_PREFIX];
+
+/// Whether a stored `external_account_id` carries one of the allow-listed prefixes.
+pub fn has_complete_ledger_id(external_account_id: Option<&str>) -> bool {
+    external_account_id.is_some_and(|id| {
+        COMPLETE_LEDGER_ID_PREFIXES
+            .iter()
+            .any(|prefix| id.starts_with(prefix))
+    })
+}
 
 /// Providers that report an authoritative EUR valuation of every holding: a partial market total
 /// would understate them, so their own total wins when a line cannot be priced, moved by the
@@ -93,8 +108,9 @@ pub fn is_fund_code(ticker: &str) -> bool {
     .any(|prefix| upper.starts_with(prefix))
 }
 
-/// Whether a line can have a security profile (sector, country, composition). A La Première
-/// Brique loan or an unlisted line has none: the weekly sweep would only spend its batch on
+/// Whether a provider can be asked for a line's security profile (sector, country, composition).
+/// Not for a La Première Brique loan, nor for an unlisted line, whose profile is what its source
+/// says (`connectors::snapshot::classification`): the weekly sweep would only spend its batch on
 /// them, ahead of the member's real instruments, since a ticker never fetched goes first.
 pub fn has_security_profile(ticker: &str) -> bool {
     let upper = ticker.trim().to_uppercase();
@@ -168,6 +184,18 @@ pub fn is_provider_valued(account: &Account) -> bool {
             .provider
             .as_deref()
             .is_some_and(|p| PROVIDER_VALUED.contains(&p))
+}
+
+/// What the stored key of every account written for a source outside Picsou starts with (#1264).
+pub const PUSHED_ACCOUNT_PREFIX: &str = "ext_";
+
+/// Whether a source outside Picsou writes this account: its figures and its past are what the
+/// source states, never what Picsou works out from its lines or its operations.
+pub fn is_pushed(account: &Account) -> bool {
+    account
+        .external_account_id
+        .as_deref()
+        .is_some_and(|key| key.starts_with(PUSHED_ACCOUNT_PREFIX))
 }
 
 pub fn is_never_market_priced(account: &Account) -> bool {
@@ -280,6 +308,18 @@ mod tests {
     }
 
     #[test]
+    fn complete_ledger_id_prefixes_match_ids_never_labels() {
+        assert!(has_complete_ledger_id(Some("revolut_8f2c")));
+        assert!(!has_complete_ledger_id(Some("8f2c-revolut")));
+        assert!(!has_complete_ledger_id(Some("bourso_chk-1")));
+        assert!(!has_complete_ledger_id(Some("ce_1")));
+        assert!(!has_complete_ledger_id(None));
+        assert!(!has_complete_ledger_id(Some("")));
+        // The user-editable provider label is not an id: "Revolut" alone matches nothing.
+        assert!(!has_complete_ledger_id(Some("Revolut")));
+    }
+
+    #[test]
     fn an_unlisted_line_is_never_quoted_and_the_fund_codes_keep_their_rules() {
         assert!(is_fund_code("UNLISTED-0A1B2C3D4E5F6071"));
         assert!(is_fund_code("unlisted-0a1b"));
@@ -303,11 +343,7 @@ mod tests {
         for bank in crate::ledger::sidecar::SidecarBank::ALL {
             assert!(is_built_in_name(bank.label()), "{}", bank.label());
         }
-        for name in PROVIDER_VALUED
-            .iter()
-            .chain(NEVER_MARKET_PRICED)
-            .chain(COMPLETE_LEDGER_PROVIDERS)
-        {
+        for name in PROVIDER_VALUED.iter().chain(NEVER_MARKET_PRICED) {
             assert!(is_built_in_name(name), "{name}");
         }
         for exchange in crate::sync::exchanges::model::ExchangeType::ALL {

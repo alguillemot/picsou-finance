@@ -83,7 +83,8 @@ pub async fn push(
     let checked = snapshot::validate(&req.snapshot)?;
     // A balance in another currency is converted inside the write: its rate is asked first, so
     // no provider is awaited while the transaction holds the database.
-    let rates = snapshot::rate_needs(&checked);
+    let target = source.target(auth.member_id);
+    let rates = snapshot::rate_needs(&mut state.db.pool_handle(), target, &checked).await?;
     state
         .ledger
         .prices
@@ -96,7 +97,7 @@ pub async fn push(
     let written = snapshot::write(
         &state,
         &mut tx.as_handle(),
-        source.target(auth.member_id),
+        target,
         &checked,
         state.clock.now(),
     )
@@ -114,7 +115,7 @@ pub async fn push(
     // What follows an import, once it is committed: dividends, then transfer pairing.
     if accounts
         .iter()
-        .any(|a| a.transactions.is_some_and(|t| t.changed()))
+        .any(|a| a.transactions.as_ref().is_some_and(|t| t.changed()))
     {
         transfers::after_import(
             &state.db,

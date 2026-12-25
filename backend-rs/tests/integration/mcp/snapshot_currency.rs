@@ -134,6 +134,49 @@ async fn the_rate_of_a_balance_in_dollars_is_asked_before_the_writer_opens() {
     assert_eq!(drawn[0].0, d("900"));
 }
 
+/// The member may set a ticker on a synced account, and its point is then valued by that quote:
+/// it is asked before the transaction opens, like the rate.
+#[tokio::test]
+async fn the_quote_of_a_ticker_its_member_set_is_asked_before_the_writer_opens() {
+    use crate::writer_free::{Slow, stays_writable_while};
+
+    let yahoo = dollar_at_ninety_cents().await;
+    let (slow, asked) = Slow::answering(ResponseTemplate::new(200).set_body_json(json!({
+        "chart": {"result": [{
+            "meta": {"currency": "EUR", "regularMarketPrice": 2.0},
+            "timestamp": [1768471200],
+            "indicators": {"quote": [{"close": [2.0]}]}
+        }], "error": null}
+    })));
+    Mock::given(method("GET"))
+        .and(path("/v8/finance/chart/ACME"))
+        .respond_with(slow)
+        .mount(&yahoo)
+        .await;
+    let app = TestApp::builder()
+        .with_admin()
+        .env("YAHOO_FINANCE_BASE_URL", yahoo.uri())
+        .spawn()
+        .await;
+    let f = fixture(app).await;
+    let dollars = envelope(json!([pocket("USD")]));
+    let (status, body) = push(&f.app, &f.key, &dollars).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let id = stored_pocket(&f).await.id;
+    picsou::db::query("UPDATE account SET ticker = 'ACME' WHERE id = $1")
+        .bind(id)
+        .execute(&f.app.state.db)
+        .await
+        .unwrap();
+
+    let pushed = push(&f.app, &f.key, &dollars);
+    let (status, body) = stays_writable_while(&f.app.state.db, &asked, pushed).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let drawn: Vec<_> = points(&f.app, id).await;
+    assert_eq!(drawn.len(), 1, "{drawn:?}");
+    assert_eq!(drawn[0].0, d("2000"));
+}
+
 /// No provider answers in this test, so the dollar has no rate: the balance is saved, and 1,000
 /// USD is never drawn as 1,000 EUR.
 #[tokio::test]

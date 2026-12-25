@@ -73,7 +73,7 @@ The answer lists each account of the snapshot, in its order:
 ```json
 {
   "contractVersion": 1,
-  "revision": 3,
+  "revision": 5,
   "experimental": true,
   "accounts": [
     { "id": "portfolio", "accountId": 41, "status": "CREATED" },
@@ -89,7 +89,12 @@ so that whoever runs it knows to read the changelog before upgrading Picsou.
 `status` is `CREATED`, `UPDATED`, `SKIPPED_DELETED` (the member deleted the account; no
 `accountId`) or `SKIPPED_MANUAL` (the member made it a manual account). An account that brought
 operations also says what became of them:
-`"transactions": {"created": 2, "updated": 1, "unchanged": 40, "skippedLinked": 0}`.
+`"transactions": {"created": 2, "updated": 1, "unchanged": 40, "skippedLinked": 0}`. One that
+brought past days says it the same way:
+`"history": {"created": 30, "updated": 1, "unchanged": 0, "skippedManual": 1}`. One whose lines
+said a sector or a country says how many were stored, and how many are listed and were not:
+`"classified": {"stored": 2, "skippedListed": 1}`. One whose lines brought logos:
+`"logos": {"stored": 1, "unchanged": 4, "skippedListed": 0}`.
 
 A snapshot carries at most 5,000 operations an account: a longer history is sent in several
 snapshots, which is safe since a snapshot never removes an operation. A snapshot with operations also needs the `transactions:write` scope. Once it is written, the
@@ -122,7 +127,7 @@ corrected, and older than that, is paired again at the next recategorization.
 | Choice | Why | Rejected alternative |
 |--------|-----|----------------------|
 | The member row is locked for the write | Two sends at once would both create the same account; the second now finds it | Catching the unique-index violation and retrying |
-| Existing `accounts:write` scope | The scope already creates accounts through the MCP tools | A scope of its own (question 4 of #1264, open) |
+| Existing `accounts:write` scope | The scope already creates accounts through the MCP tools | A scope of its own (the maintainers accepted this one on #1264, 2026-12-24) |
 
 ## Gotchas / Pitfalls
 
@@ -134,6 +139,9 @@ corrected, and older than that, is paired again at the next recategorization.
 - A manual account that carries the key `ext_<source>_<id>` is never taken over: it is skipped
   (`SKIPPED_MANUAL`) and the other accounts are written.
 - The day's point is dated by the server's day.
+- The last snapshot accepted wins: nothing in a snapshot says it is older than another. A script
+  that did not get its answer reads its source again and sends what it finds, never an old document
+  after a newer one.
 
 ## Tests
 
@@ -148,6 +156,7 @@ corrected, and older than that, is paired again at the next recategorization.
 - `simultaneous_sends_of_one_snapshot_create_each_account_once`.
 - `a_position_no_market_quotes_keeps_the_value_it_was_given`: without identifier, and with an
   ISIN no market quotes; its code survives a rename.
+- `a_gain_too_large_for_a_percentage_is_read_without_one`.
 - `the_cost_written_with_a_snapshot_is_the_one_the_next_days_point_keeps`: with and without a
   cost per position, after the daily snapshot job.
 - `an_account_the_member_deleted_is_skipped_and_stays_deleted`.

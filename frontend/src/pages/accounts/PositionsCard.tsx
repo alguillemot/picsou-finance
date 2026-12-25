@@ -67,7 +67,7 @@ export function PositionsCard({ accountIds }: PositionsCardProps) {
     const query = searchable ? deferredSearch.trim().toLowerCase() : ''
     if (!query) return lines
     return lines.filter((line) =>
-      [line.nameKey ? t(line.nameKey) : line.name, line.ticker ?? '', line.accountName].some((text) =>
+      [line.nameKey ? t(line.nameKey) : line.name, shownTicker(line.ticker) ?? '', line.accountName].some((text) =>
         text.toLowerCase().includes(query),
       ),
     )
