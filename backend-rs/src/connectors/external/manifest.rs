@@ -225,9 +225,21 @@ const FIELDS: [&str; 38] = [
 /// The refusal of the strict reader without the connector's own text, which it quotes: the name
 /// of a field the contract does not have, a value of the wrong type.
 pub(super) fn in_our_words(errors: FieldErrors) -> FieldErrors {
+    let ours = |segment: &&str| {
+        let (name, index) = segment.split_once('[').unwrap_or((segment, "0]"));
+        FIELDS.contains(&name)
+            && index
+                .strip_suffix(']')
+                .is_some_and(|index| index.chars().all(|c| c.is_ascii_digit()))
+    };
     let said = |(path, message): (String, String)| {
-        let ours = |segment: &&str| FIELDS.contains(&segment.split('[').next().unwrap_or(""));
-        let known: Vec<&str> = path.split('.').take_while(ours).collect();
+        let mut known: Vec<&str> = path.split('.').take_while(ours).collect();
+        let whole = known.len() == path.split('.').count();
+        let unknown = !whole || message.starts_with("unknown field");
+        // A name the contract has elsewhere: said of the object that does not take it.
+        if whole && unknown {
+            known.pop();
+        }
         let at = if known.is_empty() {
             "body".to_owned()
         } else {
@@ -235,14 +247,14 @@ pub(super) fn in_our_words(errors: FieldErrors) -> FieldErrors {
         };
         // Both name a field of the contract.
         let named = ["missing field", "duplicate field"];
-        let message = if known.len() < path.split('.').count() {
-            "has a field the contract does not"
+        let message = if unknown {
+            "has a field the contract does not have there".to_owned()
         } else if named.iter().any(|start| message.starts_with(start)) {
-            return (at, message);
+            message
         } else {
-            "is not of the expected type"
+            "is not of the expected type".to_owned()
         };
-        (at, message.to_owned())
+        (at, message)
     };
     errors.into_iter().map(said).collect()
 }

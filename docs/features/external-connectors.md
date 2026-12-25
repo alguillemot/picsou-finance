@@ -133,8 +133,8 @@ member's to remove.
   whose session ended waits for its member.
 - The session the connector opens is an opaque string of at most 256 KB, stored encrypted with
   the key every session is, and sent back to that connector only.
-- A session remembers the connector it was opened with: the origin of its URL (scheme, host and
-  port, which hold no credential) and its name. When either is no longer the one declared, the
+- A session remembers the connector it was opened with: its URL (path included, and which
+  holds no credential) and its name. When either is no longer the one declared, the
   session is set aside (`isActive: false`, `SESSION_EXPIRED`) before anything reads it, and is
   never sent to what took the connector's place, not even to sign out.
 - No log quotes an answer of a connector, and no answer of Picsou repeats one: an error is one
@@ -246,7 +246,8 @@ show it, and the member's own connection.
   options, or an id the form does not have, is a 422 whose `errors` key is `fields.<id>`.
 - A `select` has 1 to 30 options and no default: the app starts on an empty choice.
 - A new `POST …/auth` replaces the member's sign-in in progress with this connector: the earlier
-  `processId` then answers `AUTH_ATTEMPT_EXPIRED`. Abandoning one needs no call.
+  `processId` then answers `AUTH_ATTEMPT_EXPIRED`, and an earlier call still waiting for the
+  connector stores nothing when it ends. Abandoning one needs no call.
 - Each `POST …/auth` counts in the sign-in budget (3 in 15 minutes per address and connector),
   whether it replaces an attempt or not; `auth/complete` has a budget of its own (10 in 15
   minutes).
@@ -357,7 +358,7 @@ connector.
 | 422 | `errors` map, no code | a value of `fields` breaks the form (`errors["fields.email"]`), or a required one is missing |
 | 422 | `CONNECTOR_UNAVAILABLE` | the connector is not `READY` |
 | 422 | `INVALID_CREDENTIALS` | the provider refused the login: back to the form |
-| 422 | `INVALID_OTP` | wrong code: the same `processId` can try again |
+| 422 | `INVALID_OTP` | wrong code: the same `processId` can try again, as after `UPSTREAM_UNAVAILABLE` and `INTERNAL_ERROR`; any other refusal ends the attempt |
 | 422 | `AUTH_ATTEMPT_EXPIRED` | the `processId` is unknown or too old, or the connection was removed while the sign-in was on its way: back to the form |
 | 422 | `APP_VALIDATION_TIMEOUT`, `APP_VALIDATION_CANCELLED` | nobody approved in the app, or it was refused |
 | 422 | `MFA_TYPE_UNSUPPORTED` | the provider asked for a second factor the connector cannot drive |
@@ -485,7 +486,7 @@ The app holds no code, type or locale key for one connector: it draws what the l
 | A panel of its own, from the shared bricks | `SidecarSessionPanel` takes a provider of a closed table, a locale prefix per connector and two fixed fields; making it take a manifest would have rewritten the panel a dozen built-in connectors depend on | A descriptor prop on `SidecarSessionPanel` (section 6 of #1264) |
 | The sign-in is not a TanStack mutation | A mutation's variables stay in its cache after the call, and these are a password and a code | `useMutation`, as the built-in panels |
 | A wrong connector is data, not an error | An outage of a third-party container must not take the instance down | Failing startup on an unreachable connector |
-| The origin and the name a session is bound to are stored in clear | The administrator reads what a kept session was opened with, and the app names a connector that is down | A digest of both, which says nothing to read |
+| The URL and the name a session is bound to are stored in clear | The administrator reads what a kept session was opened with, and the app names a connector that is down | A digest of both, which says nothing to read |
 | A sign-in runs to its end once the connector is called | A member who closes the app while approving on their phone is signed in all the same, as the member they were when they asked | Dropping the call with its request, which loses a session the provider opened |
 | The app is shown a projection of the manifest, written field by field | A field added to the manifest later reaches a browser only once it is listed | Serializing the manifest as read |
 

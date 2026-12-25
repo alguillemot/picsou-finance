@@ -69,6 +69,7 @@ pub struct SidecarHttp {
     headers: HeaderMap,
     /// The variable an external connector's key is set in; None for the shared key.
     key_variable: Option<&'static str>,
+    max_response: usize,
 }
 
 impl SidecarHttp {
@@ -91,11 +92,13 @@ impl SidecarHttp {
             native_configured,
             headers: HeaderMap::new(),
             key_variable: None,
+            max_response: MAX_RESPONSE_BYTES,
         }
     }
 
     /// The hop to a connector declared outside the repository: its own URL, the key it alone
-    /// shares with Picsou (set in `key_variable`), and `headers` on every request.
+    /// shares with Picsou (set in `key_variable`), and `headers` on every request. An answer over
+    /// `max_response` bytes is not read to its end.
     pub fn external(
         http: reqwest::Client,
         base: String,
@@ -103,6 +106,7 @@ impl SidecarHttp {
         key_variable: &'static str,
         sidecar_name: &'static str,
         headers: HeaderMap,
+        max_response: usize,
     ) -> Self {
         Self {
             http,
@@ -113,6 +117,7 @@ impl SidecarHttp {
             native_configured: false,
             headers,
             key_variable: Some(key_variable),
+            max_response,
         }
     }
 
@@ -127,6 +132,7 @@ impl SidecarHttp {
             native_configured: true,
             headers: HeaderMap::new(),
             key_variable: None,
+            max_response: MAX_RESPONSE_BYTES,
         }
     }
 
@@ -180,7 +186,14 @@ impl SidecarHttp {
             .headers(self.headers.clone())
             .timeout(timeout);
         if let Some(key) = &self.key {
-            request = request.header(API_KEY_HEADER, key);
+            // Marked so that no Debug of the request prints it.
+            request = match http::HeaderValue::from_str(key) {
+                Ok(mut key) => {
+                    key.set_sensitive(true);
+                    request.header(API_KEY_HEADER, key)
+                }
+                Err(_) => request.header(API_KEY_HEADER, key),
+            };
         }
         if let Some(body) = body {
             request = request.json(body);
@@ -208,9 +221,10 @@ impl SidecarHttp {
         }
         let mut body = BytesMut::new();
         while let Some(chunk) = response.chunk().await.map_err(classify)? {
-            if body.len() + chunk.len() > MAX_RESPONSE_BYTES {
+            if body.len() + chunk.len() > self.max_response {
                 return Err(CallError::Transport(format!(
-                    "response exceeds {MAX_RESPONSE_BYTES} bytes"
+                    "response exceeds {} bytes",
+                    self.max_response
                 )));
             }
             body.extend_from_slice(&chunk);
@@ -244,13 +258,15 @@ pub fn unauthorized(sidecar_name: &str) -> SyncError {
     )
 }
 
-/// The same fault for a connector declared outside the repository, whose key is its own.
+/// The same fault for a connector declared outside the repository, whose key is its own. Its
+/// variable is for the log: the message reaches any member who signs in.
 fn refused_key(connector: &str, variable: &str) -> SyncError {
+    tracing::error!("The {connector} refused the key Picsou reads from {variable}");
     SyncError::with_code(
         SIDECAR_UNAUTHORIZED,
         format!(
-            "Picsou could not authenticate to the {connector}. It must be started with the key Picsou reads \
-             from {variable}."
+            "Picsou could not authenticate to the {connector}. Its administrator must give both \
+             the same key."
         ),
     )
 }

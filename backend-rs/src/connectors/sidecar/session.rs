@@ -74,7 +74,7 @@ struct Row {
     last_sync_error: Option<String>,
     last_sync_life_ambiguous: i32,
     connector_id: String,
-    connector_origin: Option<String>,
+    connector_url: Option<String>,
     connector_name: Option<String>,
     created_at: DateTime<Utc>,
     updated_at: DateTime<Utc>,
@@ -105,9 +105,9 @@ pub struct SidecarSession {
     pub last_sync_life_ambiguous: i32,
     /// Which external connector the session is with; empty for a built-in bank.
     pub connector_id: String,
-    /// Who an external connector's session was opened with: the origin of its URL and the
+    /// Who an external connector's session was opened with: its URL and the
     /// name its manifest gave. It is only ever sent back to the same. None for a built-in bank.
-    pub connector_origin: Option<String>,
+    pub connector_url: Option<String>,
     pub connector_name: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
@@ -158,7 +158,7 @@ impl TryFrom<Row> for SidecarSession {
                 .transpose()?,
             last_sync_life_ambiguous: row.last_sync_life_ambiguous,
             connector_id: row.connector_id,
-            connector_origin: row.connector_origin,
+            connector_url: row.connector_url,
             connector_name: row.connector_name,
             created_at: row.created_at,
             updated_at: row.updated_at,
@@ -312,7 +312,7 @@ pub struct NewSession {
     pub bank: SidecarBank,
     /// Empty for a built-in bank.
     pub connector_id: String,
-    pub connector_origin: Option<String>,
+    pub connector_url: Option<String>,
     pub connector_name: Option<String>,
     pub member_id: i64,
     pub session_state: String,
@@ -324,7 +324,7 @@ pub struct NewSession {
 
 const COLUMNS: &str = "id, bank, member_id, session_state, encrypted_credentials, unsupported_contracts, skipped_accounts, region, \
     last_validated_at, is_active, sync_status, last_sync_started_at, last_sync_completed_at, last_successful_sync_at, last_sync_error, \
-    last_sync_life_ambiguous, connector_id, connector_origin, connector_name, created_at, updated_at";
+    last_sync_life_ambiguous, connector_id, connector_url, connector_name, created_at, updated_at";
 
 fn decode(row: Option<Row>) -> sqlx::Result<Option<SidecarSession>> {
     row.map(SidecarSession::try_from).transpose()
@@ -414,7 +414,7 @@ pub async fn insert<'e>(
     let sql = format!(
         "INSERT INTO sidecar_session (bank, member_id, session_state, encrypted_credentials, unsupported_contracts, \
          region, last_validated_at, is_active, sync_status, last_sync_life_ambiguous, created_at, updated_at, \
-         connector_id, connector_origin, connector_name) \
+         connector_id, connector_url, connector_name) \
          VALUES ($1, $2, $3, $4, $5, $6, $7, true, 'IDLE', 0, $8, $8, $9, $10, $11) RETURNING {COLUMNS}"
     );
     let row: Row = db::query_as(&sql)
@@ -427,7 +427,7 @@ pub async fn insert<'e>(
         .bind(session.validated_at)
         .bind(now)
         .bind(&session.connector_id)
-        .bind(&session.connector_origin)
+        .bind(&session.connector_url)
         .bind(&session.connector_name)
         .fetch_one(db)
         .await?;
@@ -471,8 +471,13 @@ pub async fn external_connections<'e>(
     db: impl DbExec<'e>,
 ) -> sqlx::Result<Vec<(String, Option<String>, i64)>> {
     db::query_as(
-        "SELECT connector_id, max(connector_name), count(*) FROM sidecar_session \
-         WHERE bank = 'EXTERNAL' GROUP BY connector_id ORDER BY connector_id",
+        "SELECT s.connector_id, \
+           (SELECT last.connector_name FROM sidecar_session last \
+            WHERE last.bank = 'EXTERNAL' AND last.connector_id = s.connector_id \
+            ORDER BY last.created_at DESC, last.id DESC LIMIT 1), \
+           count(*) \
+         FROM sidecar_session s WHERE s.bank = 'EXTERNAL' \
+         GROUP BY s.connector_id ORDER BY s.connector_id",
     )
     .fetch_all(db)
     .await

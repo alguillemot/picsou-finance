@@ -2,7 +2,7 @@
 //! stored session and its removal. What a member types goes to the connector and nowhere else:
 //! it is neither stored nor logged, and no answer or log quotes what the connector said.
 //!
-//! A session remembers the connector it was opened with (the origin of its URL, its name): once
+//! A session remembers the connector it was opened with (its URL, its name): once
 //! either changes, the session is set aside and never sent to what took its place.
 
 use std::collections::HashMap;
@@ -50,9 +50,12 @@ const INITIATE_FAILED: &str = "Could not sign in with the connector";
 const COMPLETE_FAILED: &str = "Could not finish the sign-in with the connector";
 const NO_SESSION: &str = "The connector opened no session";
 const ATTEMPT_OVER: &str = "This sign-in is over. Start again.";
+const REPLACED: &str = "Another sign-in took the place of this one";
 const REMOVED_MEANWHILE: &str = "The connection was removed during the sign-in";
 /// An opaque session is a few cookies or tokens: anything larger is not one.
 pub(super) const SESSION_MAX: usize = 256 * 1024;
+/// What a sign-in or a sign-out may answer: a session, escaped as JSON, and little else.
+const SIGN_IN_MAX: usize = 2 * SESSION_MAX + 4096;
 const PROCESS_ID_MAX: usize = 200;
 const CODE_MAX: usize = 64;
 /// A sign-in waits this long for its second factor.
@@ -74,14 +77,17 @@ pub fn register(routes: &mut Routes) {
 }
 
 /// A sign-in waiting for its second factor. Its member is the key it is kept under: nobody else
-/// can finish it.
-#[derive(Debug, Clone)]
+/// can finish it. No Debug: its ids open a sign-in.
+#[derive(Clone)]
 struct Attempt {
     /// The id the app was given: the connector's own never leaves the backend.
     process_id: String,
     connector_process_id: String,
     /// The id of the second factor asked, among the manifest's.
     factor: String,
+    /// The name the connector had: a code is not sent to what took its place.
+    connector_name: String,
+    turn: u64,
     expires_at: DateTime<Utc>,
     /// The sign-in as it started: a connection removed since then stays removed.
     started: SignIn,
@@ -91,11 +97,33 @@ type Waiting = HashMap<(&'static str, i64), Attempt>;
 
 /// The sign-ins in progress, one per connector and member, in memory: a restart ends them.
 #[derive(Default)]
-pub struct Attempts(Mutex<Waiting>);
+pub struct Attempts {
+    waiting: Mutex<Waiting>,
+    /// The number of the member's last sign-in with a connector. One that a newer sign-in took
+    /// the place of runs to its end, and then stores and asks nothing.
+    turns: Mutex<HashMap<(&'static str, i64), u64>>,
+}
 
 impl Attempts {
     fn waiting(&self) -> MutexGuard<'_, Waiting> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.waiting.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn turns(&self) -> MutexGuard<'_, HashMap<(&'static str, i64), u64>> {
+        self.turns.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Takes the place of the member's sign-in in progress with this connector, if any.
+    fn start(&self, connector: &'static str, member_id: i64, now: DateTime<Utc>) -> u64 {
+        self.end_any(connector, member_id, now);
+        let mut turns = self.turns();
+        let turn = turns.entry((connector, member_id)).or_default();
+        *turn += 1;
+        *turn
+    }
+
+    fn is_last(&self, connector: &'static str, member_id: i64, turn: u64) -> bool {
+        self.turns().get(&(connector, member_id)) == Some(&turn)
     }
 
     /// The member's sign-in in progress with this connector, if any, is over: a new one starts,
@@ -106,8 +134,14 @@ impl Attempts {
         waiting.remove(&(connector, member_id));
     }
 
-    fn wait(&self, connector: &'static str, member_id: i64, attempt: Attempt) {
-        self.waiting().insert((connector, member_id), attempt);
+    /// Keeps the attempt for its second factor, unless a newer sign-in took its place.
+    fn wait(&self, connector: &'static str, member_id: i64, attempt: Attempt) -> bool {
+        let mut waiting = self.waiting();
+        let last = self.is_last(connector, member_id, attempt.turn);
+        if last {
+            waiting.insert((connector, member_id), attempt);
+        }
+        last
     }
 
     fn find(
@@ -174,7 +208,7 @@ pub(super) async fn ready(state: &AppState, connector: &Declared) -> AppResult<A
 /// Whether the session was opened with the connector declared today. `name` is its manifest's,
 /// when one is read: an unreachable connector is not asked, and gets no session either.
 pub(super) fn bound(session: &SidecarSession, connector: &Declared, name: Option<&str>) -> bool {
-    session.connector_origin.as_deref() == Some(connector.origin())
+    session.connector_url.as_deref() == Some(connector.address())
         && name.is_none_or(|name| session.connector_name.as_deref() == Some(name))
 }
 
@@ -197,6 +231,16 @@ pub(super) async fn stored(
     let mut tx = state.db.begin().await?;
     members::lock_or_throw(&mut tx, member_id).await?;
     let mut current = session::find_for_update(&mut tx, key, member_id).await?;
+    // The manifest may have been read again since the caller's: a session opened under its new
+    // name must not be judged by the old one.
+    let latest = state
+        .connectors
+        .external
+        .kept(connector.id, state.clock.now());
+    let name = match &latest {
+        Some(ManifestState::Ready(manifest)) => Some(manifest.name.as_str()),
+        _ => name,
+    };
     if let Some(stale) = current
         .as_mut()
         .filter(|stale| stale.active && !bound(stale, connector, name))
@@ -294,9 +338,7 @@ async fn logo(
     let Some(connector) = registry.find(&id) else {
         return Ok(StatusCode::NOT_FOUND.into_response());
     };
-    // Read again when the last read is no longer kept: the logo lives as long as its manifest.
-    registry.manifest(connector, &state.clock).await;
-    let Some(stored) = registry.logo(connector.id, state.clock.now()) else {
+    let Some(stored) = registry.logo(connector, &state.clock).await else {
         return Ok(StatusCode::NOT_FOUND.into_response());
     };
     let bytes = match (&stored.dark, query.variant.as_deref()) {
@@ -438,6 +480,9 @@ async fn sign_in(
     Json(body): Json<FormBody>,
 ) -> AppResult<Response> {
     let connector = declared(&state, &id)?;
+    // Before anything is waited for, the manifest included: a removal from now on wins.
+    let removals = &state.connectors.removals;
+    let started = removals.sign_in(connector.owner().connection(), auth.member_id);
     let manifest = ready(&state, connector).await?;
     let fields = form_values(&manifest, &body.fields)?;
     if let Some(limited) = spend(
@@ -450,9 +495,7 @@ async fn sign_in(
         return Ok(limited);
     }
     let attempts = &state.connectors.external.attempts;
-    attempts.end_any(connector.id, auth.member_id, state.clock.now());
-    let removals = &state.connectors.removals;
-    let started = removals.sign_in(connector.owner().connection(), auth.member_id);
+    let turn = attempts.start(connector.id, auth.member_id, state.clock.now());
     let request = json!({ "fields": fields, "locale": locale(&headers) });
     let opening = open(
         state.clone(),
@@ -461,6 +504,7 @@ async fn sign_in(
         request,
         auth.member_id,
         started,
+        turn,
     );
     Ok(no_store(detached(opening).await?))
 }
@@ -472,9 +516,10 @@ async fn open(
     request: Value,
     member_id: i64,
     started: SignIn,
+    turn: u64,
 ) -> AppResult<AuthInitResponse> {
     let registry = &state.connectors.external;
-    let client = registry.client(&connector, SidecarErrorCode::AuthAttemptExpired);
+    let client = registry.client(&connector, SidecarErrorCode::AuthAttemptExpired, SIGN_IN_MAX);
     let timeout = Duration::from_secs(manifest.initiate_seconds().into()) + GRACE;
     let answer: SidecarInitiate = client
         .post(
@@ -487,7 +532,10 @@ async fn open(
         .await?;
     if !answer.mfa_required {
         let session = answer.session_state;
-        store(&state, &connector, &manifest, member_id, session, started).await?;
+        store(
+            &state, &connector, &manifest, member_id, session, started, turn,
+        )
+        .await?;
         return Ok(AuthInitResponse {
             process_id: None,
             mfa_required: false,
@@ -509,11 +557,15 @@ async fn open(
         process_id: uuid::Uuid::new_v4().to_string(),
         connector_process_id,
         factor: factor.id.clone(),
+        connector_name: manifest.name.clone(),
+        turn,
         expires_at: state.clock.now() + ATTEMPT_KEPT,
         started,
     };
     let process_id = attempt.process_id.clone();
-    registry.attempts.wait(connector.id, member_id, attempt);
+    if !registry.attempts.wait(connector.id, member_id, attempt) {
+        return Err(replaced().into());
+    }
     // A removal that came while the connector answered ended the attempt before it was kept.
     let removals = &state.connectors.removals;
     if removals.removed_since(started, connector.owner().connection(), member_id) {
@@ -527,6 +579,10 @@ async fn open(
     })
 }
 
+fn replaced() -> SyncError {
+    error(SidecarErrorCode::AuthAttemptExpired, REPLACED)
+}
+
 /// Stores the session the connector opened, bound to the connector as it is today, and queues
 /// its first sync. A removal of the connection since the sign-in started wins.
 async fn store(
@@ -536,12 +592,18 @@ async fn store(
     member_id: i64,
     session_state: Option<String>,
     started: SignIn,
+    turn: u64,
 ) -> AppResult<SidecarSession> {
     let plain = session_state
         .filter(|session| !session.trim().is_empty() && session.len() <= SESSION_MAX)
         .ok_or_else(|| error(SidecarErrorCode::InvalidData, NO_SESSION))?;
+    let attempts = &state.connectors.external.attempts;
+    // Runs with the member locked: a newer sign-in stores its session after this one.
     let bind = |draft: &mut NewSession| {
-        draft.connector_origin = Some(connector.origin().to_owned());
+        if !attempts.is_last(connector.id, member_id, turn) {
+            return Err(replaced().into());
+        }
+        draft.connector_url = Some(connector.address().to_owned());
         draft.connector_name = Some(manifest.name.clone());
         Ok(())
     };
@@ -578,6 +640,7 @@ async fn complete(
     let now = state.clock.now();
     let attempt = attempts
         .find(connector.id, auth.member_id, &body.process_id, now)
+        .filter(|attempt| attempt.connector_name == manifest.name)
         .ok_or_else(over)?;
     let factor = manifest.second_factor(&attempt.factor).ok_or_else(over)?;
     let typed = factor.factor_type == "code";
@@ -616,7 +679,7 @@ async fn finish(
     member_id: i64,
 ) -> AppResult<Status> {
     let registry = &state.connectors.external;
-    let client = registry.client(&connector, SidecarErrorCode::AuthAttemptExpired);
+    let client = registry.client(&connector, SidecarErrorCode::AuthAttemptExpired, SIGN_IN_MAX);
     let mut request = json!({ "processId": attempt.connector_process_id });
     if let Some(code) = code {
         request["code"] = json!(code);
@@ -655,20 +718,19 @@ async fn finish(
         member_id,
         session,
         attempt.started,
+        attempt.turn,
     )
     .await?;
     Ok(Status::of(Some(&stored)))
 }
 
+/// Only a code that may be typed again and an outage leave the attempt open: any other refusal
+/// would only be met again.
 fn ends_attempt(refused: &SyncError) -> bool {
-    use SidecarErrorCode::{AppValidationCancelled, AppValidationTimeout, AuthAttemptExpired};
-    [
-        AuthAttemptExpired,
-        AppValidationTimeout,
-        AppValidationCancelled,
-    ]
-    .iter()
-    .any(|code| refused.code() == Some(code.as_str()))
+    use SidecarErrorCode::{InternalError, InvalidOtp, UpstreamUnavailable};
+    ![InvalidOtp, UpstreamUnavailable, InternalError]
+        .iter()
+        .any(|code| refused.code() == Some(code.as_str()))
 }
 
 /// DELETE …/session: forgets the connection, whatever the connector's state. The connector is
@@ -743,7 +805,7 @@ pub async fn sign_out(state: &AppState, id: &str, existing: &SidecarSession, mem
     let Ok(plain) = state.crypto.decrypt(&existing.session_state) else {
         return;
     };
-    let client = registry.client(connector, SidecarErrorCode::SessionExpired);
+    let client = registry.client(connector, SidecarErrorCode::SessionExpired, SIGN_IN_MAX);
     let request = json!({ "sessionState": plain });
     let signed_out = client.post_raw("/logout", &request, LOGOUT_TIMEOUT).await;
     if !signed_out.is_ok_and(|answer| answer.is_success()) {

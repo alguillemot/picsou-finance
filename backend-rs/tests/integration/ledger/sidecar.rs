@@ -439,7 +439,7 @@ async fn an_external_connector_can_store_a_session_and_each_of_its_codes() {
         .unwrap();
     let bank = SidecarBank::External;
     picsou::db::query(
-        "INSERT INTO sidecar_session (bank, member_id, session_state, connector_id, connector_origin, connector_name) \
+        "INSERT INTO sidecar_session (bank, member_id, session_state, connector_id, connector_url, connector_name) \
          VALUES ($1, $2, '{}', 'my-club', 'http://my-club:8001', 'My Club')",
     )
     .bind(bank.as_str())
@@ -461,7 +461,7 @@ async fn an_external_connector_can_store_a_session_and_each_of_its_codes() {
     for refused in [
         "UPDATE sidecar_session SET encrypted_credentials = 'enc' WHERE bank = 'EXTERNAL'",
         "UPDATE sidecar_session SET connector_id = '' WHERE bank = 'EXTERNAL'",
-        "UPDATE sidecar_session SET connector_origin = NULL WHERE bank = 'EXTERNAL'",
+        "UPDATE sidecar_session SET connector_url = NULL WHERE bank = 'EXTERNAL'",
         "UPDATE sidecar_session SET connector_name = NULL WHERE bank = 'EXTERNAL'",
     ] {
         assert!(

@@ -182,7 +182,7 @@ async fn signing_in_stores_a_session_bound_to_the_connector() {
         })]
     );
     let row = stored(&app, "my-club", alice_id).await.expect("a session");
-    assert_eq!(row.connector_origin.as_deref(), Some(server.uri().as_str()));
+    assert_eq!(row.connector_url.as_deref(), Some(server.uri().as_str()));
     assert_eq!(row.connector_name.as_deref(), Some("My Club"));
     // Encrypted at rest, with the key every session is.
     assert_ne!(row.session_state, SESSION);
@@ -691,7 +691,7 @@ async fn two_members_and_two_connectors_never_cross() {
             let row = stored(&app, id, member_id).await.expect("a session");
             let plain = app.state.crypto.decrypt(&row.session_state).unwrap();
             assert_eq!(plain, format!("session:{id}:{email}"));
-            assert_eq!(row.connector_origin.as_deref(), Some(origin.as_str()));
+            assert_eq!(row.connector_url.as_deref(), Some(origin.as_str()));
             assert_eq!(row.connector_name.as_deref(), Some(name));
         }
     }
@@ -761,7 +761,7 @@ async fn a_connector_no_longer_declared_keeps_its_sessions_for_the_administrator
     let left_behind = NewSession {
         bank: SidecarBank::External,
         connector_id: "old-club".to_owned(),
-        connector_origin: Some("http://old-club-auth:8001".to_owned()),
+        connector_url: Some("http://old-club-auth:8001".to_owned()),
         connector_name: Some("Old Club".to_owned()),
         member_id: alice_id,
         session_state: app.state.crypto.encrypt("old-session-0003").unwrap(),
@@ -858,7 +858,7 @@ async fn a_session_is_set_aside_once_its_connector_is_another() {
     drop(first);
     let mut renamed = manifest();
     renamed["name"] = json!("Another Club");
-    let _second = serves(renamed).await;
+    let second = serves(renamed.clone()).await;
     app.clock.advance(Duration::from_secs(11 * 60));
     let listed = alice.get("/api/external-connectors").send().await.json();
     assert_eq!(listed[0]["name"], "Another Club");
@@ -866,6 +866,22 @@ async fn a_session_is_set_aside_once_its_connector_is_another() {
     aside(status(&alice, "my-club").await);
     let row = stored(&app, "my-club", alice_id).await.expect("kept");
     assert!(!row.active);
+    // Bob has not come back since: the administrator reads the name of the last sign-in.
+    drop(second);
+    app.clock.advance(Duration::from_secs(11 * 60));
+    let down = alice.get("/api/external-connectors").send().await.json();
+    assert_eq!(
+        (&down[0]["status"], &down[0]["name"]),
+        (&json!("UNAVAILABLE"), &json!("My Club"))
+    );
+    let seen = admin(&app).await.0.get("/api/admin/external-connectors");
+    let seen = seen.send().await.json();
+    assert_eq!(
+        (&seen[0]["name"], &seen[0]["connections"]),
+        (&json!("My Club"), &json!(2))
+    );
+    let _back = serves(renamed).await;
+    app.clock.advance(Duration::from_secs(31));
     // Kept, it is never sent to what took the connector's place: not even to sign out.
     let removed = alice
         .delete("/api/external-connectors/my-club/session")
@@ -876,7 +892,7 @@ async fn a_session_is_set_aside_once_its_connector_is_another() {
     assert!(stored(&app, "my-club", alice_id).await.is_none());
 
     // The same for a session opened when the id pointed somewhere else.
-    picsou::db::query("UPDATE sidecar_session SET connector_origin = $1, connector_name = $2 WHERE member_id = $3")
+    picsou::db::query("UPDATE sidecar_session SET connector_url = $1, connector_name = $2 WHERE member_id = $3")
         .bind("https://elsewhere.example")
         .bind("Another Club")
         .bind(bob_id)
@@ -978,6 +994,146 @@ async fn removing_a_connection_wins_over_a_sign_in_on_its_way() {
         (signed_in.status.as_u16(), signed_in.json()["code"].clone()),
         (422, json!("AUTH_ATTEMPT_EXPIRED"))
     );
+    assert!(stored(&app, "my-club", alice_id).await.is_none());
+}
+
+/// The code of an answer that refuses, and its status.
+fn code_of(answer: &picsou::testing::Response) -> (u16, Value) {
+    (answer.status.as_u16(), answer.json()["code"].clone())
+}
+
+#[tokio::test]
+async fn a_removal_wins_over_the_second_factor_and_over_a_slow_manifest() {
+    let server = MockServer::start().await;
+    let slow = ok(manifest()).set_delay(Duration::from_millis(1000));
+    Mock::given(method("GET"))
+        .and(path("/manifest"))
+        .respond_with(slow)
+        .mount(&server)
+        .await;
+    let app = app(&[("my-club", &server.uri(), KEY)]).await;
+    let (alice, alice_id) = member(&app, "alice").await;
+    let expired = (422, json!("AUTH_ATTEMPT_EXPIRED"));
+    let complete = "/api/external-connectors/my-club/auth/complete";
+    let removal = async |after: u64| {
+        tokio::time::sleep(Duration::from_millis(after)).await;
+        let route = "/api/external-connectors/my-club/session";
+        assert_eq!(alice.delete(route).send().await.status, 204);
+    };
+
+    // While the manifest is read, before the connector is asked anything.
+    let opened = ok(json!({"sessionState": SESSION}));
+    let first = answers(&server, KEY, "/initiate", opened).await;
+    let (signed_in, ()) =
+        tokio::join!(sign_in(&alice, "my-club", "ada@example.org"), removal(300));
+    assert_eq!(code_of(&signed_in), expired);
+    assert!(stored(&app, "my-club", alice_id).await.is_none());
+    drop(first);
+
+    // Between the password and the code.
+    let challenge = json!({"mfaRequired": true, "processId": "their-process-1", "mfaType": "OTP"});
+    let _initiate = answers(&server, KEY, "/initiate", ok(challenge)).await;
+    let opened = ok(json!({"sessionState": SESSION})).set_delay(Duration::from_millis(800));
+    let _complete = answers(&server, KEY, "/complete", opened).await;
+    let started = sign_in(&alice, "my-club", "ada@example.org").await.json();
+    removal(0).await;
+    let body = json!({"processId": started["processId"], "code": CODE});
+    assert_eq!(
+        code_of(&alice.post(complete).json(&body).send().await),
+        expired
+    );
+    assert!(received(&server, "/complete").await.is_empty());
+
+    // While the code is checked.
+    let started = sign_in(&alice, "my-club", "ada@example.org").await.json();
+    let body = json!({"processId": started["processId"], "code": CODE});
+    let (finished, ()) = tokio::join!(alice.post(complete).json(&body).send(), removal(300));
+    assert_eq!(code_of(&finished), expired);
+    assert!(stored(&app, "my-club", alice_id).await.is_none());
+}
+
+#[tokio::test]
+async fn a_sign_in_the_member_gave_up_never_replaces_the_newer_one() {
+    let (server, app) = my_club().await;
+    let (alice, alice_id) = member(&app, "alice").await;
+    assert_eq!(
+        alice.get("/api/external-connectors").send().await.status,
+        200
+    );
+    // The first login is slow; the second, sent meanwhile, answers at once.
+    let by_login = move |request: &Request| {
+        let body: Value = request.body_json().expect("a JSON body");
+        let email = body["fields"]["email"].as_str().expect("an e-mail");
+        let answer = ok(json!({ "sessionState": format!("session-of-{email}") }));
+        if email == "first@example.org" {
+            answer.set_delay(Duration::from_millis(1200))
+        } else {
+            answer
+        }
+    };
+    let _initiate = answers(&server, KEY, "/initiate", by_login).await;
+
+    let newer = async {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        sign_in(&alice, "my-club", "second@example.org").await
+    };
+    let (given_up, kept) = tokio::join!(sign_in(&alice, "my-club", "first@example.org"), newer);
+
+    assert_eq!(kept.status, 200, "{}", kept.text());
+    assert_eq!(code_of(&given_up), (422, json!("AUTH_ATTEMPT_EXPIRED")));
+    let row = stored(&app, "my-club", alice_id).await.expect("a session");
+    let plain = app.state.crypto.decrypt(&row.session_state).unwrap();
+    assert_eq!(plain, "session-of-second@example.org");
+}
+
+#[tokio::test]
+async fn a_code_is_not_sent_to_what_took_the_connectors_place_nor_after_a_final_refusal() {
+    let server = MockServer::start().await;
+    let serves = |manifest: Value| {
+        let mock = Mock::given(method("GET")).and(path("/manifest"));
+        mock.respond_with(ok(manifest)).mount_as_scoped(&server)
+    };
+    let first = serves(manifest()).await;
+    let app = app(&[("my-club", &server.uri(), KEY)]).await;
+    let (alice, _) = member(&app, "alice").await;
+    let challenge = json!({"mfaRequired": true, "processId": "their-process-1", "mfaType": "OTP"});
+    let _initiate = answers(&server, KEY, "/initiate", ok(challenge)).await;
+    let _complete = answers(&server, KEY, "/complete", refusal(403, "CAPTCHA_BLOCKED")).await;
+    let complete = async |process_id: &Value| {
+        let body = json!({"processId": process_id, "code": CODE});
+        let route = "/api/external-connectors/my-club/auth/complete";
+        code_of(&alice.post(route).json(&body).send().await)
+    };
+    let expired = (422, json!("AUTH_ATTEMPT_EXPIRED"));
+
+    // A refusal a new code would only meet again ends the attempt.
+    let started = sign_in(&alice, "my-club", "ada@example.org").await.json();
+    assert_eq!(
+        complete(&started["processId"]).await,
+        (422, json!("CAPTCHA_BLOCKED"))
+    );
+    assert_eq!(complete(&started["processId"]).await, expired);
+
+    let started = sign_in(&alice, "my-club", "ada@example.org").await.json();
+    drop(first);
+    let mut renamed = manifest();
+    renamed["name"] = json!("Another Club");
+    let _second = serves(renamed).await;
+    app.clock.advance(Duration::from_secs(11 * 60));
+    assert_eq!(complete(&started["processId"]).await, expired);
+    assert_eq!(received(&server, "/complete").await.len(), 1);
+}
+
+#[tokio::test]
+async fn an_answer_too_large_for_a_session_is_refused() {
+    let (server, app) = my_club().await;
+    let (alice, alice_id) = member(&app, "alice").await;
+    for size in [300 * 1024, 600 * 1024] {
+        let huge = ok(json!({"sessionState": "x".repeat(size)}));
+        let _initiate = answers(&server, KEY, "/initiate", huge).await;
+        let refused = sign_in(&alice, "my-club", "ada@example.org").await;
+        assert_eq!(refused.status, 422, "{size}");
+    }
     assert!(stored(&app, "my-club", alice_id).await.is_none());
 }
 

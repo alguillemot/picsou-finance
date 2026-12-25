@@ -458,7 +458,7 @@ async fn a_session_is_only_ever_sent_to_the_connector_it_was_opened_with() {
     assert_eq!(received(&server, "/sync").await.len(), 2);
 
     // The id now points at another address: the session opened at the first one stays here.
-    picsou::db::query("UPDATE sidecar_session SET connector_origin = $1 WHERE member_id = $2")
+    picsou::db::query("UPDATE sidecar_session SET connector_url = $1 WHERE member_id = $2")
         .bind("https://elsewhere.example")
         .bind(alice_id)
         .execute(&app.state.db)

@@ -1,6 +1,6 @@
 -- External connector sessions in sidecar_session (PostgreSQL V185__external_connector_session).
 -- SQLite cannot alter a CHECK or a UNIQUE constraint in place, so the table is rebuilt as V23 left
--- it, with the same columns, constraints and index, plus: connector_id, connector_origin and connector_name,
+-- it, with the same columns, constraints and index, plus: connector_id, connector_url and connector_name,
 -- EXTERNAL in the bank and codes checks, the unique key widened to (bank, connector_id,
 -- member_id), and the check that only an EXTERNAL row names a connector.
 CREATE TABLE sidecar_session_new (
@@ -23,10 +23,10 @@ CREATE TABLE sidecar_session_new (
     skipped_accounts TEXT CONSTRAINT ck_sidecar_session_skipped_accounts CHECK (skipped_accounts IS NULL OR bank = 'BOURSO'),
     last_successful_sync_at TEXT,
     connector_id TEXT NOT NULL DEFAULT '',
-    connector_origin TEXT,
+    connector_url TEXT,
     connector_name TEXT,
     CONSTRAINT uq_sidecar_session_bank_member UNIQUE (bank, connector_id, member_id),
-    CONSTRAINT ck_sidecar_session_connector CHECK (((bank = 'EXTERNAL') = (connector_id <> '')) AND ((bank = 'EXTERNAL') = (connector_origin IS NOT NULL)) AND ((bank = 'EXTERNAL') = (connector_name IS NOT NULL))),
+    CONSTRAINT ck_sidecar_session_connector CHECK (((bank = 'EXTERNAL') = (connector_id <> '')) AND ((bank = 'EXTERNAL') = (connector_url IS NOT NULL)) AND ((bank = 'EXTERNAL') = (connector_name IS NOT NULL))),
     CONSTRAINT ck_sidecar_session_bank CHECK (bank IN ('AMEX', 'AMUNDI', 'BANQUE_POPULAIRE', 'BNP', 'BOURSE_DIRECT', 'BOURSO', 'BRICKS', 'CAISSE_EPARGNE', 'CIC', 'CMES', 'CORUM', 'EXTERNAL', 'FORTUNEO', 'LINXEA', 'NATIXIS', 'PREMIERE_BRIQUE', 'SOFIDY', 'TRADE_REPUBLIC')),
     CONSTRAINT ck_sidecar_session_credentials CHECK ((encrypted_credentials IS NULL) OR (bank IN ('AMEX', 'BANQUE_POPULAIRE', 'BOURSO', 'CAISSE_EPARGNE', 'CIC', 'CMES', 'CORUM', 'LINXEA'))),
     CONSTRAINT ck_sidecar_session_failed_error CHECK (((sync_status = 'FAILED') AND (last_sync_error IS NOT NULL)) OR ((sync_status <> 'FAILED') AND (last_sync_error IS NULL))),

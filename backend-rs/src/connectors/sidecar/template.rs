@@ -113,7 +113,7 @@ impl Owner {
         let mut draft = NewSession {
             bank: self.bank,
             connector_id: self.connector_id.to_owned(),
-            connector_origin: None,
+            connector_url: None,
             connector_name: None,
             member_id,
             session_state: state.crypto.encrypt(plain_state)?,

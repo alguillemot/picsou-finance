@@ -15,7 +15,7 @@ use chrono::{DateTime, Utc};
 use http::StatusCode;
 use serde_json::Value;
 
-use super::connection::{GRACE, Status, bound, declared, ready, spend, stored};
+use super::connection::{GRACE, SESSION_MAX, Status, bound, declared, ready, spend, stored};
 use super::registry::{Declared, ManifestState};
 use crate::AppState;
 use crate::auth::Auth;
@@ -39,6 +39,8 @@ const INCOMPLETE: &str = "The connector's snapshot is incomplete";
 const NOT_READY: &str = "The connector is unavailable";
 const ANOTHER: &str = "The connector is not the one the session was opened with";
 const SYNC_LIMITED: &str = "Too many syncs with this connector. Please wait before trying again.";
+/// What a sync may answer: a snapshot and a session, both escaped as JSON.
+const ANSWER_MAX: usize = 2 * (MAX_BODY_BYTES + SESSION_MAX);
 /// The paths of a refused snapshot a log names: enough to find the fault, never the document.
 const PATHS_LOGGED: usize = 5;
 
@@ -119,7 +121,7 @@ impl SyncStrategy for Strategy {
         if !current.as_ref().is_some_and(opened_here) {
             return Err(error(SidecarErrorCode::SessionExpired, ANOTHER).into());
         }
-        let client = registry.client(connector, SidecarErrorCode::SessionExpired);
+        let client = registry.client(connector, SidecarErrorCode::SessionExpired, ANSWER_MAX);
         let timeout = Duration::from_secs(manifest.sync_seconds().into()) + GRACE;
         let answer: Option<Value> = template(connector)
             .read_rotating_snapshot(state, job, client, "/sync", timeout, SYNC_FAILED)

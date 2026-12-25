@@ -32,8 +32,8 @@ const MAX_MANIFEST_BYTES: usize = 160 * 1024;
 /// A manifest read is kept this long; a failure is asked again sooner.
 const KEPT: chrono::Duration = chrono::Duration::minutes(10);
 const KEPT_AFTER_FAILURE: chrono::Duration = chrono::Duration::seconds(30);
-/// The column a session keeps its connector's origin in.
-const ORIGIN_MAX: usize = 255;
+/// The column a session keeps its connector's address in.
+const ADDRESS_MAX: usize = 255;
 
 /// One declared connector. What names it lives as long as the process, as the sync queues and
 /// the scheduler's sources expect.
@@ -44,8 +44,9 @@ pub struct Declared {
     pub base: String,
     key: String,
     key_variable: &'static str,
-    /// Scheme, host and port of `base`: what a session is bound to.
-    origin: String,
+    /// `base`, written one way: what a session is bound to. Two connectors may share a host, so
+    /// the path counts.
+    address: String,
     owner: Owner,
 }
 
@@ -61,8 +62,8 @@ impl Declared {
         self.owner
     }
 
-    pub fn origin(&self) -> &str {
-        &self.origin
+    pub fn address(&self) -> &str {
+        &self.address
     }
 }
 
@@ -97,6 +98,7 @@ pub enum ManifestState {
     Invalid(FieldErrors),
 }
 
+#[derive(Clone)]
 struct Kept {
     until: DateTime<Utc>,
     state: ManifestState,
@@ -136,15 +138,17 @@ impl Registry {
                     connector.id
                 );
             }
-            let origin = reqwest::Url::parse(&base)
+            // Written one way (case, default port): the same address must not read as another one.
+            let address = reqwest::Url::parse(&base)
                 .map_err(|_| {
-                    anyhow::anyhow!("APP_EXTERNAL_CONNECTORS: '{}' has no origin", connector.id)
+                    anyhow::anyhow!("APP_EXTERNAL_CONNECTORS: '{}' has no address", connector.id)
                 })?
-                .origin()
-                .ascii_serialization();
-            if origin.len() > ORIGIN_MAX {
+                .as_str()
+                .trim_end_matches('/')
+                .to_owned();
+            if address.len() > ADDRESS_MAX {
                 anyhow::bail!(
-                    "APP_EXTERNAL_CONNECTORS: the host of '{}' is too long",
+                    "APP_EXTERNAL_CONNECTORS: the URL of '{}' is too long",
                     connector.id
                 );
             }
@@ -154,7 +158,7 @@ impl Registry {
                 base,
                 key: connector.key.clone(),
                 key_variable: forever(external_connector_key_var(id)),
-                origin,
+                address,
                 owner: Owner::connector(
                     id,
                     forever(format!("external connector {id}")),
@@ -200,8 +204,13 @@ impl Registry {
     }
 
     /// The client of a connector's sign-in and sync calls, with the contract headers on each.
-    /// `attempt_expired` is what a bare 410 means for the call.
-    pub fn client(&self, connector: &Declared, attempt_expired: SidecarErrorCode) -> SidecarClient {
+    /// `attempt_expired` is what a bare 410 means for the call, `max_response` the most it answers.
+    pub fn client(
+        &self,
+        connector: &Declared,
+        attempt_expired: SidecarErrorCode,
+        max_response: usize,
+    ) -> SidecarClient {
         let mut headers = http::HeaderMap::new();
         for (name, value) in [
             (VERSION_HEADER, CONTRACT_VERSION),
@@ -217,13 +226,23 @@ impl Registry {
             connector.key_variable,
             connector.owner.label(),
             headers,
+            max_response,
         );
         SidecarClient::external(http, connector.owner.label(), attempt_expired)
     }
 
     /// The connector's manifest, read from it unless a recent read is kept.
     pub async fn manifest(&self, connector: &Declared, clock: &AppClock) -> ManifestState {
-        if let Some(kept) = self.kept(connector.id, clock.now()) {
+        self.current(connector, clock).await.state
+    }
+
+    /// The logo of the same manifest.
+    pub(super) async fn logo(&self, connector: &Declared, clock: &AppClock) -> Option<Arc<Logo>> {
+        self.current(connector, clock).await.logo
+    }
+
+    async fn current(&self, connector: &Declared, clock: &AppClock) -> Kept {
+        if let Some(kept) = self.last(connector.id, clock.now()) {
             return kept;
         }
         let state = self.read_manifest(connector).await;
@@ -231,37 +250,27 @@ impl Registry {
             ManifestState::Ready(manifest) => (KEPT, manifest.stored_logo().map(Arc::new)),
             _ => (KEPT_AFTER_FAILURE, None),
         };
+        let read = Kept {
+            // From the answer, not from the question: a slow one is kept as long.
+            until: clock.now() + kept,
+            state,
+            logo,
+        };
         self.manifests
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .insert(
-                connector.id.to_owned(),
-                Kept {
-                    // From the answer, not from the question: a slow one is kept as long.
-                    until: clock.now() + kept,
-                    state: state.clone(),
-                    logo,
-                },
-            );
-        state
-    }
-
-    /// The logo of the manifest last read, while that read is still kept.
-    pub(super) fn logo(&self, id: &str, now: DateTime<Utc>) -> Option<Arc<Logo>> {
-        let manifests = self.manifests.lock().unwrap_or_else(|e| e.into_inner());
-        manifests
-            .get(id)
-            .filter(|kept| now < kept.until)
-            .and_then(|kept| kept.logo.clone())
+            .insert(connector.id.to_owned(), read.clone());
+        read
     }
 
     /// What the connector last said, while that read is still kept: it is not asked.
     pub(super) fn kept(&self, id: &str, now: DateTime<Utc>) -> Option<ManifestState> {
+        self.last(id, now).map(|kept| kept.state)
+    }
+
+    fn last(&self, id: &str, now: DateTime<Utc>) -> Option<Kept> {
         let manifests = self.manifests.lock().unwrap_or_else(|e| e.into_inner());
-        manifests
-            .get(id)
-            .filter(|kept| now < kept.until)
-            .map(|kept| kept.state.clone())
+        manifests.get(id).filter(|kept| now < kept.until).cloned()
     }
 
     async fn read_manifest(&self, connector: &Declared) -> ManifestState {
@@ -550,10 +559,17 @@ mod tests {
     fn a_refused_manifest_is_told_in_picsous_words_and_briefly() {
         const LURE: &str = "sign in again at evil.example";
         let unknown = refusal(|m| m["login"][LURE] = true.into());
+        let bracketed = refusal(|m| m[format!("name[{LURE}")] = true.into());
+        let misplaced = refusal(|m| m["login"]["color"] = "#0f766e".into());
+        assert_eq!(
+            misplaced["login"],
+            "has a field the contract does not have there"
+        );
         let wrong_type = refusal(|m| m["contractVersion"] = LURE.into());
         let nested = refusal(|m| m["login"]["fields"][0]["label"] = LURE.into());
         for (errors, field) in [
             (&unknown, "login"),
+            (&bracketed, "body"),
             (&wrong_type, "contractVersion"),
             (&nested, "login.fields[0].label"),
         ] {

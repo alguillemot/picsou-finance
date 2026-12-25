@@ -1727,7 +1727,7 @@ mod tests {
                  INSERT INTO sidecar_session (id, bank, member_id, session_state) VALUES (50, 'SOFIDY', 1, 's');
                  DELETE FROM sidecar_session WHERE id = 50;",
             )?;
-            let external = "INSERT INTO sidecar_session (bank, member_id, session_state, connector_id, connector_origin, connector_name) \
+            let external = "INSERT INTO sidecar_session (bank, member_id, session_state, connector_id, connector_url, connector_name) \
                             VALUES ('EXTERNAL', 1, 'e', ?1, 'http://my-club:8001', 'My Club')";
             let before = read(conn)?;
             assert_eq!(before.len(), 4);
@@ -1737,7 +1737,7 @@ mod tests {
             // Every stored session is the row it was, and belongs to no connector.
             assert_eq!(read(conn)?, before);
             let named: i64 = conn.query_row(
-                "SELECT count(*) FROM sidecar_session WHERE connector_id <> '' OR connector_origin IS NOT NULL OR connector_name IS NOT NULL",
+                "SELECT count(*) FROM sidecar_session WHERE connector_id <> '' OR connector_url IS NOT NULL OR connector_name IS NOT NULL",
                 [],
                 |r| r.get(0),
             )?;
