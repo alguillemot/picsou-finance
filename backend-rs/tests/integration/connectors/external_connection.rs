@@ -869,6 +869,9 @@ async fn a_session_is_set_aside_once_its_connector_is_another() {
     // Bob has not come back since: the administrator reads the name of the last sign-in.
     drop(second);
     app.clock.advance(Duration::from_secs(11 * 60));
+    // Their access has expired meanwhile.
+    let alice = app.login("alice", "password-1234").await;
+    let bob = app.login("bob", "password-1234").await;
     let down = alice.get("/api/external-connectors").send().await.json();
     assert_eq!(
         (&down[0]["status"], &down[0]["name"]),
