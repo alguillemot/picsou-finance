@@ -161,7 +161,11 @@ async fn a_manifest_outside_the_contract_names_its_fields() {
         connector(
             KEY,
             // A manifest inside the contract, but for its size.
-            ResponseTemplate::new(200).set_body_string(format!("{}{}", manifest(), " ".repeat(170_000))),
+            ResponseTemplate::new(200).set_body_string(format!(
+                "{}{}",
+                manifest(),
+                " ".repeat(170_000)
+            )),
         )
         .await,
     ];
