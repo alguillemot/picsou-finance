@@ -55,12 +55,26 @@ repayments read them like any other loan. No migration: `provider` carries no CH
   value or its history**: the account's value stays the one the member types.
 - A manual loan has no line in the account (`ticker` absent).
 
+### Interface
+
+- The account page offers **Add** beside the running loans, or a card to record the first loan,
+  only where the backend accepts one: a manual `CROWDFUNDING` account (its platform name is no connector), never
+  synced, whose loans are all `MANUAL` (`canRecordLoans` in `AccountDetailPage`). The account's
+  lines, if the member typed any, stay in the holdings table.
+- The loan's sheet shows the accrued interest under the interest, says it is not in the account's
+  value, shows what fell due as paid, offers **Paid early** on the first instalment owed and
+  **Undo early payment** on the last one paid before its due date, and has **Edit** and
+  **Delete** at its foot. It sends no payment date: the server dates it.
+- The edit form fills the bonus from the instalments (the loan's `bonusEur` counts paid ones only).
+
 ### Key files
 
 - `backend-rs/src/ledger/crowdfunding_schedule.rs` — schedule generation (pure, unit tested)
 - `backend-rs/src/ledger/crowdfunding_loans.rs` — `save_manual`, `delete_manual`, `has_imported`
 - `backend-rs/src/accounts/crowdfunding_manual.rs` — the write routes, account checks, validation
 - `backend-rs/src/accounts/crowdfunding_loans.rs` — the read side, `accrued_interest`
+- `frontend/src/components/crowdfunding/ManualLoanDialog.tsx` — the terms form
+- `frontend/src/components/crowdfunding/LoanSheet.tsx` — accrued interest, mark paid, edit, delete
 
 ### API
 
@@ -90,13 +104,24 @@ Another member's account answers 404, as every account route does.
   due is paid by `settle_manual` on every read (list, detail, upcoming, repayments) and before
   every write, never by a background job.
 - The repayment type is not stored: one instalment reads as bullet; several with capital only in
-  the last one as monthly interest; any other as monthly.
-
+  the last one as monthly interest; any other as monthly. This is a guess, not always right: a
+  tiny monthly loan whose capital parts round to 0.00 reads as monthly interest, and an edit that
+  keeps a paid annuity instalment before interest-only ones reads as monthly. An editor shows the
+  guess as the member's choice and sends back the one the member confirms. Storing the type (a
+  migration) would end the guess.
 - Undoing an early payment after an edit leaves that instalment at the terms it was paid under
   until the next edit regenerates it: the repayment type is not stored, and reading it back from
   a schedule an edit has mixed would guess wrong. Storing it (a migration) would lift this.
 - Every write locks the account first (`accounts::lock_or_throw`) and reads the loan inside the
   same transaction, so an edit and a payment never overwrite each other with a stale copy.
+- A read takes the loans and their instalments in two queries, not one snapshot: a write by the
+  same member in between can show a loan beside its next schedule for that one response. The
+  interface refetches after its own writes; a snapshot (`Db::begin_read`) is kept for long reads
+  such as the export, since on SQLite each one opens a reader of its own from four slots.
+- A bonus still owed is never dropped by an edit. With no capital left but instalments still to
+  come (the amount invested brought down to what was repaid, or capital parts rounded away) they
+  stay at no capital and the last carries the bonus; with every instalment paid (a bonus raised on
+  a repaid loan) the edit is refused, since no instalment is left to pay it.
 
 ## Tests
 
@@ -105,6 +130,8 @@ Another member's account answers 404, as every account route does.
 - `tests/integration/accounts/crowdfunding_manual.rs` — create, accrued interest, mark paid in
   order, edit keeping the paid instalments, finished loan, delete, refused accounts, another
   member, validation; both engines
+- `LoanSheet.test.tsx`, `CrowdfundingLoansSection.test.tsx` — the manual loan's actions, and none on
+  an imported loan or in an imported account
 
 ## Links
 
