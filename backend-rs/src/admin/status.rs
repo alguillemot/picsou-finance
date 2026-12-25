@@ -381,13 +381,13 @@ async fn connectors_in_use(state: &AppState) -> Vec<SidecarIssue> {
         tracing::warn!("instance-status.connectors.count-failed");
         return Vec::new();
     };
-    let now = state.clock.now();
+    let in_use = registry.declared().iter().filter_map(|connector| {
+        let (_, name, _) = connected.iter().find(|(id, ..)| id == connector.id)?;
+        Some(async move { (connector, name, registry.manifest(connector, &state.clock).await) })
+    });
     let mut issues = Vec::new();
-    for connector in registry.declared() {
-        let Some((_, name, _)) = connected.iter().find(|(id, ..)| id == connector.id) else {
-            continue;
-        };
-        let code = match registry.manifest(connector, now).await {
+    for (connector, name, manifest) in futures::future::join_all(in_use).await {
+        let code = match manifest {
             ManifestState::Ready(_) => continue,
             ManifestState::Unreachable => IssueCode::ConnectorUnreachable,
             ManifestState::Unauthorized => IssueCode::ConnectorUnauthorized,

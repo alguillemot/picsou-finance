@@ -134,6 +134,7 @@ async fn a_manifest_outside_the_contract_names_its_fields() {
     unknown["logo"] = json!("https://example.invalid/logo.png");
     let mut newer = manifest();
     newer["contractVersion"] = json!(2);
+    newer["newField"] = json!(true);
     let challenge = ResponseTemplate::new(401)
         .insert_header("WWW-Authenticate", "Picsou-Sidecar-Key")
         .set_body_json(json!({"detail": "UNAUTHORIZED"}));

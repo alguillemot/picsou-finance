@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
-use super::manifest::Manifest;
+use super::manifest::{Manifest, VALUE_MAX};
 use super::registry::{Declared, ManifestState};
 use super::sync;
 use crate::AppState;
@@ -55,8 +55,6 @@ const REMOVED_MEANWHILE: &str = "The connection was removed during the sign-in";
 pub(super) const SESSION_MAX: usize = 256 * 1024;
 const PROCESS_ID_MAX: usize = 200;
 const CODE_MAX: usize = 64;
-/// The longest value of a field whose manifest sets no `maxLength`.
-const VALUE_MAX: u32 = 1000;
 /// A sign-in waits this long for its second factor.
 const ATTEMPT_KEPT: chrono::Duration = chrono::Duration::minutes(15);
 /// Left to an answer on its way once the connector's own limit has passed.
@@ -163,7 +161,7 @@ pub(super) fn declared<'a>(state: &'a AppState, id: &str) -> AppResult<&'a Decla
 
 pub(super) async fn ready(state: &AppState, connector: &Declared) -> AppResult<Arc<Manifest>> {
     let registry = &state.connectors.external;
-    match registry.manifest(connector, state.clock.now()).await {
+    match registry.manifest(connector, &state.clock).await {
         ManifestState::Ready(manifest) => Ok(manifest),
         _ => Err(AppError::coded(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -240,12 +238,11 @@ pub(super) fn spend(
 /// member's own connection.
 async fn list(State(state): State<AppState>, auth: Auth) -> AppResult<axum::Json<Vec<Value>>> {
     let registry = &state.connectors.external;
-    let now = state.clock.now();
     let manifests = futures::future::join_all(
         registry
             .declared()
             .iter()
-            .map(|connector| registry.manifest(connector, now)),
+            .map(|connector| registry.manifest(connector, &state.clock)),
     )
     .await;
     let mut listed = Vec::with_capacity(manifests.len());
@@ -297,10 +294,9 @@ async fn logo(
     let Some(connector) = registry.find(&id) else {
         return Ok(StatusCode::NOT_FOUND.into_response());
     };
-    let now = state.clock.now();
     // Read again when the last read is no longer kept: the logo lives as long as its manifest.
-    registry.manifest(connector, now).await;
-    let Some(stored) = registry.logo(connector.id, now) else {
+    registry.manifest(connector, &state.clock).await;
+    let Some(stored) = registry.logo(connector.id, state.clock.now()) else {
         return Ok(StatusCode::NOT_FOUND.into_response());
     };
     let bytes = match (&stored.dark, query.variant.as_deref()) {
@@ -401,7 +397,7 @@ fn form_values(
         let length = u32::try_from(value.chars().count()).unwrap_or(u32::MAX);
         let (min, max) = (
             field.min_length.unwrap_or(1),
-            field.max_length.map_or(VALUE_MAX, |max| max.min(VALUE_MAX)),
+            field.max_length.unwrap_or(VALUE_MAX),
         );
         let choices = field.options.as_deref().unwrap_or_default();
         if length < min || length > max {
@@ -736,7 +732,7 @@ pub async fn sign_out(state: &AppState, id: &str, existing: &SidecarSession, mem
     let Some(connector) = registry.find(id) else {
         return;
     };
-    let ManifestState::Ready(manifest) = registry.manifest(connector, state.clock.now()).await
+    let ManifestState::Ready(manifest) = registry.manifest(connector, &state.clock).await
     else {
         return;
     };

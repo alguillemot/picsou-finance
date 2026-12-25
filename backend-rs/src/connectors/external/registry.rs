@@ -14,6 +14,7 @@ use serde::Serialize;
 use super::connection::{Attempts, SESSION_MAX};
 use super::manifest::{self, Logo, Manifest};
 use crate::AppState;
+use crate::clock::AppClock;
 use crate::config::{ExternalConnectorConfig, external_connector_key_var};
 use crate::connectors::sidecar::client::{API_KEY_HEADER, AUTH_CHALLENGE};
 use crate::connectors::sidecar::{Owner, SidecarClient, SidecarHttp, base_url, session};
@@ -121,17 +122,14 @@ impl Registry {
         let mut declared = Vec::with_capacity(connectors.len());
         for connector in connectors {
             let label = format!("external connector '{}'", connector.id);
-            // Refused here and not below, where the message repeats the URL.
-            let with_login = reqwest::Url::parse(connector.url.trim()).is_ok_and(|url| {
-                !url.username().is_empty() || url.password().is_some() || url.query().is_some()
-            });
-            if with_login {
-                anyhow::bail!(
-                    "APP_EXTERNAL_CONNECTORS: the URL of '{}' must hold no login and no query",
+            // The refusal of a sidecar's URL repeats it: this one may hold a login.
+            let base = base_url::validate(&label, &connector.url).map_err(|_| {
+                anyhow::anyhow!(
+                    "APP_EXTERNAL_CONNECTORS: the URL of '{}' must be https://, or http:// to this \
+                     machine or a Compose service name, with no login, query or fragment",
                     connector.id
-                );
-            }
-            let base = base_url::validate(&label, &connector.url).map_err(anyhow::Error::msg)?;
+                )
+            })?;
             if crate::native_sidecars::is_native_url(&base) {
                 anyhow::bail!(
                     "APP_EXTERNAL_CONNECTORS: '{}' must be an http(s) URL, not a native target",
@@ -191,9 +189,12 @@ impl Registry {
         method: http::Method,
         path: &str,
     ) -> reqwest::RequestBuilder {
+        // Marked so that no Debug of the request prints it. Startup checked it is plain ASCII.
+        let mut key = http::HeaderValue::from_str(&connector.key).expect("an ASCII key");
+        key.set_sensitive(true);
         self.http
             .request(method, format!("{}{path}", connector.base))
-            .header(API_KEY_HEADER, &connector.key)
+            .header(API_KEY_HEADER, key)
             .header(VERSION_HEADER, CONTRACT_VERSION)
             .header(REVISION_HEADER, REVISION)
     }
@@ -221,8 +222,8 @@ impl Registry {
     }
 
     /// The connector's manifest, read from it unless a recent read is kept.
-    pub async fn manifest(&self, connector: &Declared, now: DateTime<Utc>) -> ManifestState {
-        if let Some(kept) = self.kept(connector.id, now) {
+    pub async fn manifest(&self, connector: &Declared, clock: &AppClock) -> ManifestState {
+        if let Some(kept) = self.kept(connector.id, clock.now()) {
             return kept;
         }
         let state = self.read_manifest(connector).await;
@@ -236,7 +237,8 @@ impl Registry {
             .insert(
                 connector.id.to_owned(),
                 Kept {
-                    until: now + kept,
+                    // From the answer, not from the question: a slow one is kept as long.
+                    until: clock.now() + kept,
                     state: state.clone(),
                     logo,
                 },
@@ -311,26 +313,46 @@ impl Registry {
                     )]));
                 }
                 Ok(None) => break,
-                Err(_) => return ManifestState::Unreachable,
+                Err(error) => {
+                    tracing::info!(
+                        "external connector {} did not finish its manifest: {}",
+                        connector.id,
+                        error.without_url()
+                    );
+                    return ManifestState::Unreachable;
+                }
             }
         }
         read(connector.id, &body)
     }
 }
 
+/// The one field every version of the contract has.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Spoken {
+    contract_version: Option<u32>,
+}
+
 /// A manifest's bytes, checked.
 pub fn read(id: &str, body: &[u8]) -> ManifestState {
+    // The version alone first: another one may have other fields, which the strict read refuses.
+    let spoken = serde_json::from_slice::<Spoken>(body)
+        .ok()
+        .and_then(|spoken| spoken.contract_version);
+    if let Some(version) = spoken.filter(|version| *version != CONTRACT_VERSION) {
+        return ManifestState::Incompatible(version);
+    }
     let manifest: Manifest = match parse_strict(body) {
         Ok(manifest) => manifest,
-        Err(AppError::Validation(errors)) => return ManifestState::Invalid(errors),
+        Err(AppError::Validation(errors)) => {
+            return ManifestState::Invalid(manifest::in_our_words(errors));
+        }
         Err(_) => {
             let not_json = ("body".to_owned(), "is not JSON".to_owned());
             return ManifestState::Invalid(FieldErrors::from([not_json]));
         }
     };
-    if manifest.contract_version != CONTRACT_VERSION {
-        return ManifestState::Incompatible(manifest.contract_version);
-    }
     match manifest::validate(id, &manifest) {
         Ok(()) => ManifestState::Ready(Arc::new(manifest)),
         Err(errors) => ManifestState::Invalid(errors),
@@ -371,10 +393,17 @@ pub async fn admin_list(
     State(state): State<AppState>,
 ) -> AppResult<axum::Json<Vec<AdminConnector>>> {
     let registry = &state.connectors.external;
-    let now = state.clock.now();
     let connected = session::external_connections(&state.db).await?;
+    // Together: connectors that are down must not add up their timeouts.
+    let manifests = futures::future::join_all(
+        registry
+            .declared()
+            .iter()
+            .map(|connector| registry.manifest(connector, &state.clock)),
+    )
+    .await;
     let mut listed = Vec::with_capacity(registry.declared().len());
-    for connector in registry.declared() {
+    for (connector, manifest) in registry.declared().iter().zip(manifests) {
         let held = connected.iter().find(|(id, ..)| id == connector.id);
         let mut entry = AdminConnector {
             id: connector.id.to_owned(),
@@ -387,7 +416,7 @@ pub async fn admin_list(
             errors: None,
             connections: held.map_or(0, |(.., count)| *count),
         };
-        match registry.manifest(connector, now).await {
+        match manifest {
             ManifestState::Ready(manifest) => {
                 entry.name = Some(manifest.name.clone());
                 entry.version.clone_from(&manifest.version);
@@ -489,10 +518,69 @@ mod tests {
             "https://ada:hunter2@connector.example",
             "https://hunter2@connector.example",
             "https://connector.example/?token=hunter2",
+            "https://connector.example/#token=hunter2",
+            "https://ada:hunter2@connector.example:99999",
+            "hunter2:ada@connector.example",
         ] {
             let refusal = registry(url).err().expect("refused");
             assert!(refusal.contains("'my-club'"), "{refusal}");
             assert!(!refusal.contains("hunter2"), "{refusal}");
         }
+    }
+
+    /// The refusal of a manifest that differs from an accepted one by `change`.
+    fn refusal(change: impl FnOnce(&mut serde_json::Value)) -> FieldErrors {
+        let mut manifest = serde_json::json!({
+            "contractVersion": 1, "name": "My Club", "category": "investing",
+            "accountTypes": ["CHECKING"],
+            "login": {"type": "form", "fields": [
+                {"id": "email", "type": "email", "label": {"en": "E-mail"}}
+            ]}
+        });
+        let accepted = read("my-club", manifest.to_string().as_bytes());
+        assert!(matches!(accepted, ManifestState::Ready(_)), "{accepted:?}");
+        change(&mut manifest);
+        match read("my-club", manifest.to_string().as_bytes()) {
+            ManifestState::Invalid(errors) => errors,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_refused_manifest_is_told_in_picsous_words_and_briefly() {
+        const LURE: &str = "sign in again at evil.example";
+        let unknown = refusal(|m| m["login"][LURE] = true.into());
+        let wrong_type = refusal(|m| m["contractVersion"] = LURE.into());
+        let nested = refusal(|m| m["login"]["fields"][0]["label"] = LURE.into());
+        for (errors, field) in [
+            (&unknown, "login"),
+            (&wrong_type, "contractVersion"),
+            (&nested, "login.fields[0].label"),
+        ] {
+            assert!(errors.contains_key(field), "{errors:?}");
+            assert!(!format!("{errors:?}").contains("evil"), "{errors:?}");
+        }
+        // Thousands of wrong entries are not thousands of errors.
+        let many = refusal(|m| m["accountTypes"] = vec![""; 10_000].into());
+        assert!(many.len() < 20, "{}", many.len());
+    }
+
+    #[test]
+    fn a_form_nobody_could_fill_in_and_a_disguised_name_are_refused() {
+        let empty = refusal(|m| m["login"]["fields"][0]["maxLength"] = 0.into());
+        assert!(empty.contains_key("login.fields[0].maxLength"), "{empty:?}");
+        let endless = refusal(|m| m["login"]["fields"][0]["minLength"] = 5000.into());
+        assert!(
+            endless.contains_key("login.fields[0].minLength"),
+            "{endless:?}"
+        );
+        let twice = refusal(|m| {
+            let choice = serde_json::json!({"value": "a", "label": {"en": "A"}});
+            m["login"]["fields"][0]["type"] = "select".into();
+            m["login"]["fields"][0]["options"] = vec![choice.clone(), choice].into();
+        });
+        assert!(twice.contains_key("login.fields[0].options"), "{twice:?}");
+        let disguised = refusal(|m| m["name"] = "Trade\u{200b} Republic".into());
+        assert!(disguised.contains_key("name"), "{disguised:?}");
     }
 }

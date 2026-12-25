@@ -29,6 +29,14 @@ pub fn source_of(external_account_id: &str) -> Option<&str> {
     is_source_id(source).then_some(source)
 }
 
+/// Whether a character is seen: neither a control nor one that hides or turns the text around it
+/// (zero width, direction), with which a name could look like a built-in connector's.
+pub fn is_shown(c: char) -> bool {
+    !c.is_control()
+        && !matches!(c, '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
+            | '\u{2060}'..='\u{2069}' | '\u{feff}')
+}
+
 /// Whose accounts a snapshot writes. A sender outside Picsou gets it from [`ExternalSource`];
 /// a built-in connector names its own prefix and provider.
 #[derive(Debug, Clone, Copy)]
@@ -75,7 +83,7 @@ impl ExternalSource {
         let name = provider.trim();
         if name.is_empty()
             || name.encode_utf16().count() > PROVIDER_MAX
-            || name.chars().any(char::is_control)
+            || !name.chars().all(is_shown)
         {
             found.add(
                 "provider".to_owned(),
@@ -142,6 +150,8 @@ mod tests {
             ("my-club", "  ", "provider"),
             ("my-club", " trade REPUBLIC ", "provider"),
             ("my-club", "Revolut", "provider"),
+            ("my-club", "Trade\u{200b} Republic", "provider"),
+            ("my-club", "\u{202e}My Club", "provider"),
         ] {
             let Err(Refusal::Invalid(errors)) = ExternalSource::new(id, provider) else {
                 panic!("accepted: {id} / {provider}");

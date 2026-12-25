@@ -39,7 +39,7 @@ APP_EXTERNAL_CONNECTOR_KEY_OTHER=<another key>
   a Compose service name, `https://` for anything else, no credentials, query or fragment.
 
 Picsou does not start when the declaration is badly written, and says which variable is wrong,
-never its value: an entry that is not `<id>=<url>`, a malformed or repeated id, a missing key, a
+never its value (neither an URL, which may hold a login, nor what stands in the place of an id): an entry that is not `<id>=<url>`, a malformed or repeated id, a missing key, a
 key under 32 characters or with anything but ASCII letters, digits and punctuation, a key equal to `APP_SIDECAR_API_KEY` or to another connector's, a URL
 the rule above refuses. That is the only case where a connector stops Picsou.
 When at least one connector is declared, startup logs that they are experimental, with their ids.
@@ -61,10 +61,10 @@ its own components.
 | `keywords` | optional | at most 10 |
 | `color` | optional | `#rrggbb`, the colour of a new account |
 | `logo`, `logoDark` | optional | the connector's mark and the same mark drawn for a dark background: a PNG in base64, 32 to 256 pixels a side, 48 KB at most, never a URL (see [The connector's logo](#the-connectors-logo)); `logoDark` only with `logo` |
-| `accountTypes` | required | the types its snapshots may hold, among those of the snapshot contract |
+| `accountTypes` | required | the types its snapshots may hold, among those of the snapshot contract, each once |
 | `login.type` | required | `form`, the only way to sign in this version drives |
 | `login.notice` | optional | a text above the form, 500 characters |
-| `login.fields[]` | required | 1 to 6: `id`, `type` (`text`, `email`, `password`, `tel`, `numeric`, `select`), `label`, and optionally `hint`, `required`, `minLength`, `maxLength`, `options[]` for a `select` |
+| `login.fields[]` | required | 1 to 6: `id`, `type` (`text`, `email`, `password`, `tel`, `numeric`, `select`), `label`, and optionally `hint`, `required`, `minLength`, `maxLength` (1000 at most), `options[]` for a `select`, each value once |
 | `login.secondFactors[]` | optional | at most 4: `id`, `type` (`code` or `app`), `label`, and optionally `hint`, `length`, `numeric` |
 | `capabilities` | optional | `transactions`, `logout`, `unattendedSync` |
 | `timeouts` | optional | `initiateSeconds` (at most 180), `completeSeconds` (300), `syncSeconds` (600) |
@@ -493,7 +493,10 @@ The app holds no code, type or locale key for one connector: it draws what the l
 
 - Redirects are never followed: a connector behind one is `UNREACHABLE`.
 - A manifest over 160 KB is `MANIFEST_INVALID`: its fields, and two logos.
-- Nothing of a manifest is shown before it is accepted, its name included.
+- Nothing of a manifest is shown before it is accepted, its name included: a refusal names the
+  contract's fields, and neither quotes a value nor names a field the contract does not have.
+- A text of a manifest holds no control, zero-width or direction character: a name must not look
+  like a built-in connector's without being it.
 - `GET …/status` never calls the connector: a change of name is seen at the next read of the
   manifest (the list, a sign-in), a change of URL at once.
 - The sign-in budgets are kept by address and connector, so one connector's refusals do not

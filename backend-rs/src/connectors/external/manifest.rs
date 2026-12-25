@@ -6,6 +6,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
+use crate::connectors::snapshot::source::is_shown;
 use crate::connectors::snapshot::validate::ACCOUNT_TYPES;
 use crate::connectors::snapshot::{CONTRACT_VERSION, ExternalSource, Refusal, logo};
 use crate::error::FieldErrors;
@@ -21,6 +22,8 @@ const DESCRIPTION_MAX: usize = 200;
 const NOTICE_MAX: usize = 500;
 const LABEL_MAX: usize = 60;
 const KEYWORD_MAX: usize = 30;
+/// The longest value a field of the form may take.
+pub(super) const VALUE_MAX: u32 = 1000;
 /// The longest each call may be allowed to last, in seconds.
 const INITIATE_CAP: u32 = 180;
 /// How long a call lasts when the manifest does not say.
@@ -210,6 +213,40 @@ impl Manifest {
     }
 }
 
+/// The names of the document: what a refusal may say of where it stopped.
+const FIELDS: [&str; 38] = [
+    "contractVersion", "name", "version", "description", "category", "keywords", "color", "logo",
+    "logoDark", "accountTypes", "login", "capabilities", "timeouts", "en", "fr", "de", "es",
+    "type", "notice", "fields", "secondFactors", "id", "label", "hint", "required", "minLength",
+    "maxLength", "options", "value", "length", "numeric", "transactions", "logout",
+    "unattendedSync", "initiateSeconds", "completeSeconds", "syncSeconds", "body",
+];
+
+/// The refusal of the strict reader without the connector's own text, which it quotes: the name
+/// of a field the contract does not have, a value of the wrong type.
+pub(super) fn in_our_words(errors: FieldErrors) -> FieldErrors {
+    let said = |(path, message): (String, String)| {
+        let ours = |segment: &&str| FIELDS.contains(&segment.split('[').next().unwrap_or(""));
+        let known: Vec<&str> = path.split('.').take_while(ours).collect();
+        let at = if known.is_empty() {
+            "body".to_owned()
+        } else {
+            known.join(".")
+        };
+        // Both name a field of the contract.
+        let named = ["missing field", "duplicate field"];
+        let message = if known.len() < path.split('.').count() {
+            "has a field the contract does not"
+        } else if named.iter().any(|start| message.starts_with(start)) {
+            return (at, message);
+        } else {
+            "is not of the expected type"
+        };
+        (at, message.to_owned())
+    };
+    errors.into_iter().map(said).collect()
+}
+
 #[derive(Default)]
 struct Found(FieldErrors);
 
@@ -221,7 +258,7 @@ impl Found {
     fn text(&mut self, path: &str, value: &str, max: usize) {
         if value.trim().is_empty()
             || value.chars().count() > max
-            || value.chars().any(char::is_control)
+            || !value.chars().all(is_shown)
         {
             self.add(path, format!("must be 1 to {max} printable characters"));
         }
@@ -277,7 +314,7 @@ pub fn validate(id: &str, manifest: &Manifest) -> Result<(), FieldErrors> {
             format!("must hold at most {MAX_KEYWORDS} keywords"),
         );
     }
-    for (index, keyword) in keywords.iter().enumerate() {
+    for (index, keyword) in keywords.iter().take(MAX_KEYWORDS).enumerate() {
         found.text(&format!("keywords[{index}]"), keyword, KEYWORD_MAX);
     }
     if manifest
@@ -298,7 +335,15 @@ pub fn validate(id: &str, manifest: &Manifest) -> Result<(), FieldErrors> {
     if manifest.account_types.is_empty() {
         found.add("accountTypes", "must name at least one account type");
     }
-    for (index, name) in manifest.account_types.iter().enumerate() {
+    let mut kinds = std::collections::HashSet::new();
+    if manifest.account_types.len() > ACCOUNT_TYPES.len()
+        || !manifest.account_types.iter().all(|name| kinds.insert(name))
+    {
+        found.add("accountTypes", "must name each account type once");
+    }
+    // Past the limit of a list, nothing is checked: a refusal must not outgrow the document.
+    let named = manifest.account_types.iter().take(ACCOUNT_TYPES.len());
+    for (index, name) in named.enumerate() {
         let known = name
             .parse::<AccountType>()
             .is_ok_and(|kind| ACCOUNT_TYPES.contains(&kind));
@@ -343,7 +388,7 @@ fn check_login(found: &mut Found, login: &Login) {
         );
     }
     let mut ids = std::collections::HashSet::new();
-    for (index, field) in login.fields.iter().enumerate() {
+    for (index, field) in login.fields.iter().take(MAX_FIELDS).enumerate() {
         let path = format!("login.fields[{index}]");
         if !FIELD_ID.is_match(&field.id) {
             found.add(
@@ -358,6 +403,13 @@ fn check_login(found: &mut Found, login: &Login) {
         if let Some(hint) = &field.hint {
             found.localized(&format!("{path}.hint"), hint, DESCRIPTION_MAX);
         }
+        found.at_most(&format!("{path}.maxLength"), field.max_length, VALUE_MAX);
+        if field.min_length.is_some_and(|min| min > VALUE_MAX) {
+            found.add(
+                format!("{path}.minLength"),
+                format!("must be at most {VALUE_MAX}"),
+            );
+        }
         if let (Some(min), Some(max)) = (field.min_length, field.max_length)
             && min > max
         {
@@ -370,7 +422,11 @@ fn check_login(found: &mut Found, login: &Login) {
                 format!("must hold 1 to {MAX_OPTIONS} choices for a select, and none otherwise"),
             );
         }
-        for (choice, option) in options.iter().enumerate() {
+        let mut values = std::collections::HashSet::new();
+        if !options.iter().all(|option| values.insert(&option.value)) {
+            found.add(format!("{path}.options"), "must not repeat a value");
+        }
+        for (choice, option) in options.iter().take(MAX_OPTIONS).enumerate() {
             found.text(
                 &format!("{path}.options[{choice}].value"),
                 &option.value,
@@ -391,7 +447,7 @@ fn check_login(found: &mut Found, login: &Login) {
         );
     }
     let mut ids = std::collections::HashSet::new();
-    for (index, factor) in factors.iter().enumerate() {
+    for (index, factor) in factors.iter().take(MAX_SECOND_FACTORS).enumerate() {
         let path = format!("login.secondFactors[{index}]");
         if !FACTOR_ID.is_match(&factor.id) {
             found.add(

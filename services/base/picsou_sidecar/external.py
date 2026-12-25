@@ -96,12 +96,17 @@ def _matching(pattern: str, says: str):
     return Annotated[str, AfterValidator(check)]
 
 
+# What hides or turns the text around it (zero width, direction): a name must not look like another.
+_UNSEEN = {0xAD, 0xFEFF, *range(0x200B, 0x2010), *range(0x2028, 0x202F), *range(0x2060, 0x206A)}
+_UNSEEN = {chr(code) for code in _UNSEEN}
+
+
 def _text(limit: int, *, utf16: bool = False):
     """1 to `limit` printable characters. The snapshot counts in UTF-16 units, as its columns do."""
 
     def check(value: str) -> str:
         length = len(value.encode("utf-16-le")) // 2 if utf16 else len(value)
-        if not value.strip() or length > limit or any(unicodedata.category(c) == "Cc" for c in value):
+        if not value.strip() or length > limit or any(unicodedata.category(c) == "Cc" or c in _UNSEEN for c in value):
             raise ValueError(f"must be 1 to {limit} printable characters")
         return value
 
@@ -522,7 +527,6 @@ def _localized(limit: int) -> type[Strict]:
 
 
 Label, Description, Notice = _localized(60), _localized(200), _localized(500)
-_U32 = Annotated[int, Field(ge=0, le=2**32 - 1)]
 
 
 class FieldOption(Strict):
@@ -538,8 +542,8 @@ class LoginField(Strict):
     label: Label
     hint: Description | None = None
     required: bool | None = None
-    min_length: _U32 | None = None
-    max_length: _U32 | None = None
+    min_length: Annotated[int, Field(ge=0, le=1000)] | None = None
+    max_length: Annotated[int, Field(ge=1, le=1000)] | None = None
     options: list[FieldOption] | None = Field(default=None, max_length=30)
 
     @model_validator(mode="after")
@@ -548,6 +552,7 @@ class LoginField(Strict):
             raise ValueError("minLength must not exceed maxLength")
         if (self.type == "select") == (not self.options):
             raise ValueError("options must hold 1 to 30 choices for a select, and none otherwise")
+        _unique([option.value for option in self.options or []], "options must not repeat a value")
         return self
 
 
@@ -608,7 +613,8 @@ class Manifest(Strict):
     timeouts: Timeouts | None = None
 
     @model_validator(mode="after")
-    def _draws_its_dark_logo_beside_the_light_one(self):
+    def _is_consistent(self):
+        _unique(self.account_types, "accountTypes must name each account type once")
         if self.logo_dark is not None and self.logo is None:
             raise ValueError("logoDark is only read with logo")
         return self

@@ -80,9 +80,9 @@ pub struct ExternalConnectorConfig {
 }
 
 impl std::fmt::Debug for ExternalConnectorConfig {
-    /// Without the key: a configuration is logged and compared in tests.
+    /// The id alone: the key is a secret, and the URL is not checked yet (it may hold a login).
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}={}", self.id, self.url)
+        f.write_str(&self.id)
     }
 }
 
@@ -106,15 +106,18 @@ fn external_connectors(env: &Env) -> Result<Vec<ExternalConnectorConfig>, Config
     };
     let sidecar_key = env.non_blank("APP_SIDECAR_API_KEY");
     let mut connectors: Vec<ExternalConnectorConfig> = Vec::new();
-    for entry in declared.split(',').map(str::trim).filter(|e| !e.is_empty()) {
+    let entries = declared.split(',').map(str::trim).filter(|e| !e.is_empty());
+    for (index, entry) in entries.enumerate() {
         let (id, url) = entry.split_once('=').ok_or_else(|| {
             invalid("APP_EXTERNAL_CONNECTORS must be a list of <id>=<url> separated by commas")
         })?;
         let (id, url) = (id.trim(), url.trim());
         if !crate::connectors::snapshot::source::is_source_id(id) {
+            // Not repeated: when the `<id>=` was forgotten, it is a URL, which may hold a login.
             return Err(invalid(format!(
-                "APP_EXTERNAL_CONNECTORS: '{id}' is not a connector id (2 to 24 lowercase letters, \
-                 digits or dashes, starting with a letter)"
+                "APP_EXTERNAL_CONNECTORS: what entry {} starts with is not a connector id (2 to 24 \
+                 lowercase letters, digits or dashes, starting with a letter)",
+                index + 1
             )));
         }
         if connectors.iter().any(|c| c.id == id) {
@@ -1675,8 +1678,8 @@ mod tests {
                 ("other", "https://other.example")
             ]
         );
-        // A configuration is printed without its keys.
-        assert_eq!(format!("{:?}", declared[0]), "my-club=http://my-club:8000");
+        // A configuration is printed without its keys nor its URLs.
+        assert_eq!(format!("{:?}", declared[0]), "my-club");
     }
 
     #[test]
@@ -1686,11 +1689,19 @@ mod tests {
             "APP_EXTERNAL_CONNECTORS",
             "my-club=http://a:1,other=http://b:1",
         );
-        let cases: [(Vec<(&str, &str)>, &str); 8] = [
+        let cases: [(Vec<(&str, &str)>, &str); 9] = [
             (vec![("APP_EXTERNAL_CONNECTORS", "my-club")], "<id>=<url>"),
             (
                 vec![("APP_EXTERNAL_CONNECTORS", "My_Club=http://a:1")],
                 "not a connector id",
+            ),
+            // The id forgotten: what stands before the first `=` is a URL.
+            (
+                vec![(
+                    "APP_EXTERNAL_CONNECTORS",
+                    "https://ada:hunter2@club.example/?v=1",
+                )],
+                "entry 1",
             ),
             (
                 vec![
@@ -1733,7 +1744,8 @@ mod tests {
             assert!(
                 !error.contains(CLUB_KEY.1)
                     && !error.contains("tiny-key")
-                    && !error.contains("kéy"),
+                    && !error.contains("kéy")
+                    && !error.contains("hunter2"),
                 "{error}"
             );
         }

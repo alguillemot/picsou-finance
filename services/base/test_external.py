@@ -415,13 +415,15 @@ class ManifestTest(ContractCase):
             ("version", "x" * 21), ("description", {"fr": "Sans anglais"}), ("description", {"en": "x" * 201}),
             ("description", {"en": "ok", "it": "no"}), ("category", "insurance"), ("keywords", ["k"] * 11),
             ("keywords", ["x" * 31]), ("color", "teal"), ("color", "#0f766"), ("accountTypes", []),
-            ("accountTypes", ["REAL_ESTATE"]), ("login.type", "browser"), ("login.fields", []),
+            ("accountTypes", ["REAL_ESTATE"]), ("accountTypes", ["PEA", "PEA"]), ("name", "Trade\u200b Republic"), ("login.type", "browser"), ("login.fields", []),
             ("login.fields", [MANIFEST["login"]["fields"][0]] * 2), ("login.fields.0.id", "Email"),
             ("login.fields.0.id", "e-mail"), ("login.fields.0.type", "checkbox"),
             ("login.fields.0.label", {"en": "x" * 61}), ("login.fields.0.required", "yes"),
             ("login.fields.0.minLength", -1), ("login.fields.0.options", [{"value": "a", "label": {"en": "A"}}]),
             ("login.fields.0", select), ("login.fields.0", {**select, "options": []}),
             ("login.fields.0", {**MANIFEST["login"]["fields"][0], "minLength": 9, "maxLength": 8}),
+            ("login.fields.0.maxLength", 0), ("login.fields.0.maxLength", 1001), ("login.fields.0.minLength", 1001),
+            ("login.fields.0", {**select, "options": [{"value": "a", "label": {"en": "A"}}] * 2}),
             ("login.notice", {"en": "x" * 501}), ("login.secondFactors", [factor] * 5),
             ("login.secondFactors", [factor, factor]), ("login.secondFactors", [{**factor, "id": "otp"}]),
             ("login.secondFactors", [{**factor, "type": "sms"}]), ("login.secondFactors", [{**factor, "length": 13}]),
@@ -489,7 +491,10 @@ class SidecarSideTest(unittest.TestCase):
             self._app(changed_since)
         # Inside every bound of a field, and larger than Picsou reads.
         with self.assertRaisesRegex(ValueError, "at most 163840 bytes"):
-            self._app({**MANIFEST, "accountTypes": ["PEA"] * 30_000})
+            label = {lang: "é" * 60 for lang in ("en", "fr", "de", "es")}
+            options = [{"value": str(i), "label": label} for i in range(30)]
+            fields = [{"id": f"f{i}", "type": "select", "label": label, "options": options} for i in range(6)]
+            self._app(changed(MANIFEST, "login.fields", fields))
 
     def test_a_malformed_body_and_an_unforeseen_failure_answer_a_code(self):
         class Call(BaseModel):
