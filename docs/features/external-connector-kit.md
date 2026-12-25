@@ -30,7 +30,7 @@ The contract itself is HTTP and JSON; another language works, without the kit.
    | `snapshot.py` | from your provider's answers to the snapshot: most of your code goes here |
    | `provider.json` | a made-up answer of the provider, for the tests: replace it with yours, invented too |
    | `test_main.py` | what this connector answers, figure by figure: rewrite it for your provider, or delete it |
-   | `test_contract.py` | binds the contract test to your app: keep it, change `login` and `code`, and once `main.py` calls your provider, replace those calls with your fixtures in `setUp`: no test may reach a real provider |
+   | `test_contract.py` | binds the contract test to your app: keep it, change `login` and `code`, and once `main.py` calls your provider, replace those calls with your fixtures in `setUp` (call `super().setUp()` first): no test may reach a real provider |
    | `Dockerfile` | builds on the shared base image, which holds Python, the pinned libraries and the kit |
 
 2. **Answer the calls.** Each carries `X-Picsou-Sidecar-Key` (checked for you by the kit),

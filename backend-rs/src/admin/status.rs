@@ -361,9 +361,12 @@ async fn probe_in_use(state: &AppState) -> Vec<SidecarIssue> {
     let probes = in_use
         .into_iter()
         .map(|(name, base)| probe(state, name, base));
-    let probed = futures::future::join_all(probes).await;
+    // Side by side, each within `PROBE_TIMEOUT`: what is wrong with one hides nothing of the other.
+    let (probed, connectors) =
+        tokio::join!(futures::future::join_all(probes), connectors_in_use(state));
     let mut issues: Vec<SidecarIssue> = probed.into_iter().flatten().collect();
     issues.sort_by(|a, b| a.sidecar.cmp(b.sidecar));
+    issues.extend(connectors);
     issues
 }
 
@@ -428,18 +431,14 @@ pub async fn instance_status(
             issues: Vec::new(),
         }));
     }
-    // Each has the deadline to itself: a slow one hides nothing of what the others found.
-    let (update, issues, connectors) = tokio::join!(
+    let (update, issues) = tokio::join!(
         tokio::time::timeout(OVERALL_DEADLINE, release_update(&state, &current)),
         tokio::time::timeout(OVERALL_DEADLINE, probe_in_use(&state)),
-        tokio::time::timeout(OVERALL_DEADLINE, connectors_in_use(&state)),
     );
-    let mut issues = issues.unwrap_or_default();
-    issues.extend(connectors.unwrap_or_default());
     Ok(axum::Json(InstanceStatusResponse {
         current_version: current,
         update: update.ok().flatten(),
-        issues,
+        issues: issues.unwrap_or_default(),
     }))
 }
 
