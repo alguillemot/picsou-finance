@@ -34,9 +34,11 @@ APP_EXTERNAL_CONNECTOR_KEY_OTHER=<another key>
 - Each connector has a key of its own, in `APP_EXTERNAL_CONNECTOR_KEY_<ID>` (the id in capitals,
   dashes as underscores). A third-party container never learns the key of the built-in sidecars
   (`APP_SIDECAR_API_KEY`), nor another connector's. The connector compares it
-  with the `X-Picsou-Sidecar-Key` header of every call and answers 401 to any other.
+  with the `X-Picsou-Sidecar-Key` header of every call and answers 401 with
+  `{"detail": "UNAUTHORIZED"}` to any other.
 - The URL follows the rule of the built-in sidecars: plain `http://` only to the same machine or
-  a Compose service name, `https://` for anything else, no credentials, query or fragment.
+  a Compose service name, `https://` for anything else, no credentials, query or fragment. Put no
+  secret in its path either: it is stored in clear with each session.
 
 Picsou does not start when the declaration is badly written, and says which variable is wrong,
 never its value (neither an URL, which may hold a login, nor what stands in the place of an id):

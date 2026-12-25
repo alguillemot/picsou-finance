@@ -363,6 +363,20 @@ async fn a_snapshot_that_cannot_be_trusted_writes_nothing_and_keeps_the_renewed_
 }
 
 #[tokio::test]
+async fn a_renewed_session_too_large_is_refused_and_the_stored_one_stays() {
+    let (server, app) = my_club().await;
+    let (alice, alice_id) = member(&app, "alice").await;
+    let _initiate = opens(&server, KEY).await;
+    let huge = "x".repeat(300 * 1024);
+    let _sync = answers(&server, KEY, "/sync", synced(&huge, club())).await;
+    connect(&app, &alice, "my-club").await;
+    settle(&app).await;
+    assert_eq!(status(&alice, "my-club").await["syncStatus"], "FAILED");
+    assert_eq!(session_of(&app, "my-club", alice_id).await, SESSION);
+    assert!(accounts_of(&app, alice_id).await.is_empty());
+}
+
+#[tokio::test]
 async fn a_position_no_market_quotes_keeps_the_value_the_connector_gave() {
     let (server, app) = my_club().await;
     let (alice, alice_id) = member(&app, "alice").await;

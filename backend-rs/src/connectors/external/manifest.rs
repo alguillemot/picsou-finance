@@ -6,7 +6,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use crate::connectors::snapshot::source::is_printable;
+use crate::connectors::snapshot::source::{is_blank, is_printable};
 use crate::connectors::snapshot::validate::ACCOUNT_TYPES;
 use crate::connectors::snapshot::{CONTRACT_VERSION, ExternalSource, Refusal, logo};
 use crate::error::FieldErrors;
@@ -301,7 +301,7 @@ impl Found {
     }
 
     fn text(&mut self, path: &str, value: &str, max: usize) {
-        if value.trim().is_empty()
+        if is_blank(value)
             || value.chars().count() > max
             || !value.chars().all(is_printable)
         {

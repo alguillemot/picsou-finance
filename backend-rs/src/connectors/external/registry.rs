@@ -98,12 +98,6 @@ pub enum ManifestState {
     Invalid(FieldErrors),
 }
 
-impl ManifestState {
-    fn is_ready(&self) -> bool {
-        matches!(self, Self::Ready(_))
-    }
-}
-
 #[derive(Clone)]
 struct Kept {
     until: DateTime<Utc>,
@@ -116,6 +110,8 @@ pub struct Registry {
     declared: Vec<Declared>,
     http: reqwest::Client,
     manifests: Mutex<HashMap<String, Kept>>,
+    /// Held while a connector's manifest is read: whoever comes meanwhile waits for that read.
+    reading: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// The sign-ins waiting for their second factor.
     pub(super) attempts: Attempts,
 }
@@ -180,6 +176,7 @@ impl Registry {
             declared,
             http,
             manifests: Mutex::default(),
+            reading: Mutex::default(),
             attempts: Attempts::default(),
         })
     }
@@ -237,6 +234,11 @@ impl Registry {
         SidecarClient::external(http, connector.owner.label(), attempt_expired)
     }
 
+    fn reading(&self, id: &str) -> Arc<tokio::sync::Mutex<()>> {
+        let mut reading = self.reading.lock().unwrap_or_else(|e| e.into_inner());
+        reading.entry(id.to_owned()).or_default().clone()
+    }
+
     /// The connector's manifest, read from it unless a recent read is kept.
     pub async fn manifest(&self, connector: &Declared, clock: &AppClock) -> ManifestState {
         self.current(connector, clock).await.state
@@ -251,6 +253,11 @@ impl Registry {
         if let Some(kept) = self.last(connector.id, clock.now()) {
             return kept;
         }
+        let reading = self.reading(connector.id);
+        let _reading = reading.lock().await;
+        if let Some(kept) = self.last(connector.id, clock.now()) {
+            return kept;
+        }
         let state = self.read_manifest(connector).await;
         let (kept, logo) = match &state {
             ManifestState::Ready(manifest) => (KEPT, manifest.stored_logo().map(Arc::new)),
@@ -262,14 +269,10 @@ impl Registry {
             state,
             logo,
         };
-        let mut manifests = self.manifests.lock().unwrap_or_else(|e| e.into_inner());
-        // Two reads may overlap: one that failed never takes the place of one that did not.
-        let kept = manifests.get(connector.id);
-        let valid = kept.filter(|kept| clock.now() < kept.until && kept.state.is_ready());
-        if let Some(valid) = valid.filter(|_| !read.state.is_ready()) {
-            return valid.clone();
-        }
-        manifests.insert(connector.id.to_owned(), read.clone());
+        self.manifests
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(connector.id.to_owned(), read.clone());
         read
     }
 
@@ -283,10 +286,10 @@ impl Registry {
         manifests.get(id).filter(|kept| now < kept.until).cloned()
     }
 
-    /// What the last read said, however old: for an alert that does not wait for the next one.
-    pub fn latest(&self, id: &str) -> Option<ManifestState> {
-        let manifests = self.manifests.lock().unwrap_or_else(|e| e.into_inner());
-        manifests.get(id).map(|kept| kept.state.clone())
+    /// What the last read said, unless it ran out too long ago: for an alert that does not wait
+    /// for the next one.
+    pub fn latest(&self, id: &str, now: DateTime<Utc>) -> Option<ManifestState> {
+        self.last(id, now - KEPT).map(|kept| kept.state)
     }
 
     async fn read_manifest(&self, connector: &Declared) -> ManifestState {

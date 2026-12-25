@@ -165,7 +165,7 @@ class SnapshotTest(ContractCase):
         # What the provider writes in a label is its own: only a manifest refuses what is not seen.
         for label in ("Soft\u00adhyphen", "zero\u200bwidth", "\U0001f469\u200d\U0001f4bb"):
             Snapshot.read(snapshot({**CASH, "name": label, "transactions": [{**OPERATION, "description": label}]}))
-        for label in ("Soft\u00adhyphen", "zero\u200bwidth", "\u202eturned"):
+        for label in ("Soft\u00adhyphen", "zero\u200bwidth", "\u202eturned", "\u200d"):
             self.assert_refused(Manifest, {**MANIFEST, "name": label}, "printable characters")
         Manifest.read({**MANIFEST, "name": "Club \U0001f469\u200d\U0001f4bb"})
         # A day that is over in Picsou's time zone may not be over here.

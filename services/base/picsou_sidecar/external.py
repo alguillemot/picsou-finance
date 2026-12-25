@@ -117,7 +117,8 @@ def _text(limit: int, *, utf16: bool = False):
 
     def check(value: str) -> str:
         length = len(value.encode("utf-16-le")) // 2 if utf16 else len(value)
-        if not value.strip() or length > limit or any(unicodedata.category(c) == "Cc" or c in refused for c in value):
+        seen = value if utf16 else re.sub("[\u200c\u200d\ufe0f]", "", value)
+        if not seen.strip() or length > limit or any(unicodedata.category(c) == "Cc" or c in refused for c in value):
             raise ValueError(f"must be 1 to {limit} printable characters")
         return value
 

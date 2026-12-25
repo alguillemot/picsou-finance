@@ -54,6 +54,11 @@ fn as_read(name: &str) -> String {
     seen.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// Whether nothing of a text is seen.
+pub fn is_blank(text: &str) -> bool {
+    as_read(text).is_empty()
+}
+
 /// The colour of a new account whose source gives none.
 const COLOR: &str = "#6b7280";
 
@@ -105,7 +110,7 @@ impl ExternalSource {
         }
         let name = provider.trim();
         let read = as_read(name);
-        if read.is_empty()
+        if is_blank(name)
             || name.encode_utf16().count() > PROVIDER_MAX
             || !name.chars().all(is_printable)
         {

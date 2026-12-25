@@ -1082,6 +1082,7 @@ async fn a_sign_in_the_member_gave_up_never_replaces_the_newer_one() {
         }
     };
     let _initiate = answers(&server, KEY, "/initiate", by_login).await;
+    let _logout = answers(&server, KEY, "/logout", ResponseTemplate::new(204)).await;
 
     let newer = async {
         tokio::time::sleep(Duration::from_millis(300)).await;
@@ -1094,6 +1095,22 @@ async fn a_sign_in_the_member_gave_up_never_replaces_the_newer_one() {
     let row = stored(&app, "my-club", alice_id).await.expect("a session");
     let plain = app.state.crypto.decrypt(&row.session_state).unwrap();
     assert_eq!(plain, "session-of-second@example.org");
+    // The one given up is closed at the connector, and not the one in use.
+    assert_eq!(
+        received(&server, "/logout").await,
+        [json!({"sessionState": "session-of-first@example.org"})]
+    );
+}
+
+#[tokio::test]
+async fn a_key_refused_with_the_code_alone_is_not_a_wrong_password() {
+    let (server, app) = my_club().await;
+    let (alice, _) = member(&app, "alice").await;
+    let refused = ResponseTemplate::new(401).set_body_json(json!({"detail": "UNAUTHORIZED"}));
+    let _initiate = answers(&server, KEY, "/initiate", refused).await;
+    let answer = sign_in(&alice, "my-club", "ada@example.org").await;
+    assert_ne!(answer.json()["code"], "INVALID_CREDENTIALS", "{}", answer.text());
+    assert!(!answer.status.is_success());
 }
 
 #[tokio::test]

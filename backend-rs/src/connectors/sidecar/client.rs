@@ -229,6 +229,15 @@ impl SidecarHttp {
             }
             body.extend_from_slice(&chunk);
         }
+        // A connector written outside Picsou may say it with the code alone.
+        if let Some(variable) = self.key_variable
+            && status == StatusCode::UNAUTHORIZED
+            && serde_json::from_slice::<serde_json::Value>(&body)
+                .is_ok_and(|answer| answer["detail"] == "UNAUTHORIZED")
+        {
+            let refused = refused_key(self.sidecar_name, variable);
+            return Err(CallError::Unauthorized(refused));
+        }
         Ok(RawResponse {
             status,
             headers,

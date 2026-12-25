@@ -639,7 +639,17 @@ async fn store(
         .is_last(connector.id, member_id, turn);
     let removals = &state.connectors.removals;
     let removed = removals.removed_since(started, connector.owner().connection(), member_id);
-    if kept.is_err() && (!last || removed) && manifest.can_logout() {
+    // Another sign-in may hold the same session: one that is stored is in use.
+    let in_use = async || {
+        let stored = session::find(&state.db, connector.owner().key(), member_id).await;
+        stored.map_or(true, |stored| {
+            stored.is_some_and(|stored| {
+                let held = state.crypto.decrypt(&stored.session_state);
+                held.map_or(true, |held| held == plain)
+            })
+        })
+    };
+    if kept.is_err() && (!last || removed) && manifest.can_logout() && !in_use().await {
         ask_to_sign_out(state, connector, &plain, member_id).await;
     }
     kept
@@ -714,13 +724,14 @@ async fn complete(
         let refused = FieldErrors::from([("code".to_owned(), message)]);
         return Err(AppError::Validation(refused));
     }
-    let policy = &policies::EXTERNAL_COMPLETE;
-    if let Some(limited) = spend(&state, policy, connector, &ip, COMPLETE_LIMITED) {
-        return Ok(limited);
-    }
     // The app may ask again after a request it lost: the first one still runs to its end.
     if !attempts.ask(connector.id, auth.member_id, &attempt.process_id, true) {
         return Err(error(SidecarErrorCode::RateLimited, ALREADY_ASKED).into());
+    }
+    let policy = &policies::EXTERNAL_COMPLETE;
+    if let Some(limited) = spend(&state, policy, connector, &ip, COMPLETE_LIMITED) {
+        attempts.ask(connector.id, auth.member_id, &attempt.process_id, false);
+        return Ok(limited);
     }
     let finishing = finish(
         state.clone(),
