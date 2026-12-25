@@ -163,7 +163,8 @@ with any 4xx or 5xx status; text beside it is never shown.
   the same URL gives it another key, which it then has to accept.
 - A session opened while its connection was being removed is signed out at the connector, when it
   says it can. One that a newer sign-in took the place of is only forgotten: a connector may
-  answer the same session to both.
+  answer the same session to both. For the same reason no sign-out is sent once the member
+  signed in again, and a sign-in waits for a sign-out on its way (10 seconds at most).
 - No log quotes an answer of a connector, and no answer of Picsou repeats one: an error is one
   of the contract's codes, worded by Picsou. A connector that repeats a password in an error
   reaches neither a log nor the app.

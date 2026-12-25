@@ -20,7 +20,7 @@ from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from pydantic import BaseModel, ValidationError
 
-from picsou_sidecar import external
+from picsou_sidecar import contract, external
 from picsou_sidecar.app import KEY_ENV, KEY_HEADER
 from picsou_sidecar.external import Account, Manifest, Snapshot, SyncAnswer
 
@@ -560,6 +560,61 @@ class SidecarSideTest(unittest.TestCase):
         self.assertEqual(len(logged.output), 1)
         self.assertIn("error_type=RuntimeError", logged.output[0])
         self.assertNotIn("marker-secret", logged.output[0])
+
+    def test_the_contract_test_types_a_wrong_code_only_where_this_login_asks_one(self):
+        """Three connectors inside the contract: an approval in an app, a login that opens the
+        session at once, and the second of two codes of different lengths."""
+        class Start(BaseModel):
+            fields: dict[str, str]
+
+        class Finish(BaseModel):
+            processId: str
+            code: str | None = None
+
+        class Stored(BaseModel):
+            sessionState: str
+
+        label = {"en": "Factor"}
+        app_factor = {"id": "APP", "type": "app", "label": label}
+        codes = [{"id": f"CODE{n}", "type": "code", "label": label, "length": n} for n in (6, 8)]
+        session = {"sessionState": external.encode_session({"id": "s-1"})}
+
+        def connector(factors, asked, code):
+            app = self._app(changed(MANIFEST, "login.secondFactors", factors))
+
+            @app.post("/initiate")
+            async def initiate(start: Start) -> dict:
+                if asked is None:
+                    return {"mfaRequired": False, **session}
+                return {"mfaRequired": True, "processId": "p-1", "mfaType": asked}
+
+            @app.post("/complete")
+            async def complete(finish: Finish) -> dict:
+                if finish.processId != "p-1":
+                    raise external.error(external.AUTH_ATTEMPT_EXPIRED)
+                if len(finish.code or "") != len(code or ""):
+                    raise external.error(external.INVALID_DATA)
+                if finish.code != code:
+                    raise external.error(external.INVALID_OTP)
+                return session
+
+            @app.post("/sync")
+            @app.post("/logout")
+            async def nothing(stored: Stored) -> dict:
+                return {}
+
+            return app
+
+        for factors, asked, typed in (([app_factor], "APP", None), ([codes[0]], None, "242424"), (codes, "CODE8", "24242424")):
+            with self.subTest(asked=asked):
+                class Bound(contract.ExternalConnectorContract):
+                    app = connector(factors, asked, typed)
+                    login = {field["id"]: f"typed-{field['id']}-0001" for field in MANIFEST["login"]["fields"]}
+                    code = typed
+
+                result = unittest.TestResult()
+                Bound("test_no_credential_is_echoed_in_an_answer_or_a_log").run(result)
+                self.assertEqual((result.testsRun, result.errors + result.failures), (1, []))
 
 
 if __name__ == "__main__":

@@ -4,7 +4,7 @@
 
 use std::io::{self, Write};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use picsou::connectors::sidecar::session::{self, NewSession};
 use picsou::connectors::sidecar::{SessionKey, SidecarSession};
@@ -1097,6 +1097,45 @@ async fn a_sign_in_the_member_gave_up_never_replaces_the_newer_one() {
     assert_eq!(plain, "session-of-second@example.org");
     // The one given up is not signed out: for some connectors it is the one in use.
     assert!(received(&server, "/logout").await.is_empty());
+}
+
+#[tokio::test]
+async fn a_new_sign_in_waits_for_the_sign_out_on_its_way() {
+    let (server, app) = my_club().await;
+    let (alice, alice_id) = member(&app, "alice").await;
+    // When the connector was asked: it answers the same session to every sign-in.
+    let asked: Arc<Mutex<Vec<(&str, Instant)>>> = Arc::default();
+    let noting = |route: &'static str, answer: ResponseTemplate| {
+        let asked = asked.clone();
+        move |_: &Request| {
+            asked.lock().unwrap().push((route, Instant::now()));
+            answer.clone()
+        }
+    };
+    let opened = noting("/initiate", ok(json!({"sessionState": SESSION})));
+    let _initiate = answers(&server, KEY, "/initiate", opened).await;
+    let delay = Duration::from_millis(1200);
+    let slow = noting("/logout", ResponseTemplate::new(204).set_delay(delay));
+    let _logout = answers(&server, KEY, "/logout", slow).await;
+    let first = sign_in(&alice, "my-club", "ada@example.org").await;
+    assert_eq!(first.status, 200, "{}", first.text());
+
+    let again = async {
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        sign_in(&alice, "my-club", "ada@example.org").await
+    };
+    let removal = alice
+        .delete("/api/external-connectors/my-club/session")
+        .send();
+    let (removed, again) = tokio::join!(removal, again);
+
+    assert_eq!(removed.status, 204);
+    assert_eq!(again.status, 200, "{}", again.text());
+    assert!(stored(&app, "my-club", alice_id).await.is_some());
+    let asked = asked.lock().unwrap();
+    let routes: Vec<&str> = asked.iter().map(|(route, _)| *route).collect();
+    assert_eq!(routes, ["/initiate", "/logout", "/initiate"]);
+    assert!(asked[2].1 - asked[1].1 >= delay);
 }
 
 #[tokio::test]

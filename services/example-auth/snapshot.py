@@ -69,7 +69,7 @@ def _mark(badge: str | None) -> str | None:
     """A badge Picsou reads, or none: an image that changed must not stop the member's figures."""
     try:
         return None if badge is None else png_logo(base64.b64decode(badge, validate=True))
-    except ValueError:
+    except (TypeError, ValueError):
         return None
 
 

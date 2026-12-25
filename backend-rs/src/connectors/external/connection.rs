@@ -98,13 +98,23 @@ struct Attempt {
 
 type Waiting = HashMap<(&'static str, i64), Attempt>;
 
+/// The member's sign-ins with a connector, counted.
+#[derive(Clone, Default)]
+struct Turns {
+    /// The number of the last one started. One that a newer sign-in took the place of runs to
+    /// its end, and then stores and asks nothing.
+    last: u64,
+    /// The last one when the connection was last removed.
+    removed_at: u64,
+    /// Held while the connector is asked to sign out: a new sign-in waits for its end.
+    signing_out: Arc<tokio::sync::Mutex<()>>,
+}
+
 /// The sign-ins in progress, one per connector and member, in memory: a restart ends them.
 #[derive(Default)]
 pub struct Attempts {
     waiting: Mutex<Waiting>,
-    /// The number of the member's last sign-in with a connector. One that a newer sign-in took
-    /// the place of runs to its end, and then stores and asks nothing.
-    turns: Mutex<HashMap<(&'static str, i64), u64>>,
+    turns: Mutex<HashMap<(&'static str, i64), Turns>>,
 }
 
 impl Attempts {
@@ -112,7 +122,7 @@ impl Attempts {
         self.waiting.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn turns(&self) -> MutexGuard<'_, HashMap<(&'static str, i64), u64>> {
+    fn turns(&self) -> MutexGuard<'_, HashMap<(&'static str, i64), Turns>> {
         self.turns.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -122,19 +132,36 @@ impl Attempts {
         let turn = {
             let mut turns = self.turns();
             let turn = turns.entry((connector, member_id)).or_default();
-            *turn += 1;
-            *turn
+            turn.last += 1;
+            turn.last
         };
         self.end_any(connector, member_id, now);
         turn
     }
 
     fn is_last(&self, connector: &'static str, member_id: i64, turn: u64) -> bool {
-        self.turns().get(&(connector, member_id)) == Some(&turn)
+        self.of(connector, member_id).last == turn
     }
 
-    /// The member's sign-in in progress with this connector, if any, is over: a new one starts,
-    /// or the connection is removed.
+    fn of(&self, connector: &'static str, member_id: i64) -> Turns {
+        let turns = self.turns();
+        turns
+            .get(&(connector, member_id))
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// The connection is removed: the sign-in in progress, if any, is over with it.
+    fn remove(&self, connector: &'static str, member_id: i64, now: DateTime<Utc>) {
+        {
+            let mut turns = self.turns();
+            let turn = turns.entry((connector, member_id)).or_default();
+            turn.removed_at = turn.last;
+        }
+        self.end_any(connector, member_id, now);
+    }
+
+    /// The member's sign-in in progress with this connector, if any, is over.
     fn end_any(&self, connector: &'static str, member_id: i64, now: DateTime<Utc>) {
         let mut waiting = self.waiting();
         waiting.retain(|_, attempt| attempt.expires_at > now);
@@ -539,6 +566,9 @@ async fn open(
     turn: u64,
 ) -> AppResult<AuthInitResponse> {
     let registry = &state.connectors.external;
+    // A sign-out on its way could close the very session the connector is about to answer.
+    let signing_out = registry.attempts.of(connector.id, member_id).signing_out;
+    drop(signing_out.lock().await);
     let client = registry.client(
         &connector,
         SidecarErrorCode::AuthAttemptExpired,
@@ -632,16 +662,10 @@ async fn store(
         turn,
     )
     .await;
-    let last = state
-        .connectors
-        .external
-        .attempts
-        .is_last(connector.id, member_id, turn);
     let removals = &state.connectors.removals;
     let removed = removals.removed_since(started, connector.owner().connection(), member_id);
-    // Not when a newer sign-in took its place: a connector may answer both the same session.
-    if kept.is_err() && last && removed && manifest.can_logout() {
-        ask_to_sign_out(state, connector, &plain, member_id).await;
+    if kept.is_err() && removed && manifest.can_logout() {
+        ask_to_sign_out(state, connector, &plain, member_id, turn).await;
     }
     kept
 }
@@ -781,7 +805,6 @@ async fn finish(
             return Err(refused.into());
         }
     };
-    end();
     let session = answer.session_state;
     let stored = store(
         &state,
@@ -792,8 +815,10 @@ async fn finish(
         attempt.started,
         attempt.turn,
     )
-    .await?;
-    Ok(Status::of(Some(&stored)))
+    .await;
+    // Only now: until it is stored, a second call is told that the first is being finished.
+    end();
+    Ok(Status::of(Some(&stored?)))
 }
 
 /// Only a code that may be typed again, a wait to observe and an outage leave the attempt open:
@@ -846,7 +871,7 @@ pub async fn take_stored(
             .await;
         registry
             .attempts
-            .end_any(connector.id, member_id, state.clock.now());
+            .remove(connector.id, member_id, state.clock.now());
     }
     let key = SessionKey {
         bank: SidecarBank::External,
@@ -866,6 +891,7 @@ pub async fn sign_out(state: &AppState, id: &str, existing: &SidecarSession, mem
     let Some(connector) = registry.find(id) else {
         return;
     };
+    let turn = registry.attempts.of(connector.id, member_id).removed_at;
     let ManifestState::Ready(manifest) = registry.manifest(connector, &state.clock).await else {
         return;
     };
@@ -876,11 +902,27 @@ pub async fn sign_out(state: &AppState, id: &str, existing: &SidecarSession, mem
     let Ok(plain) = state.crypto.decrypt(&existing.session_state) else {
         return;
     };
-    ask_to_sign_out(state, connector, &plain, member_id).await;
+    ask_to_sign_out(state, connector, &plain, member_id, turn).await;
 }
 
-async fn ask_to_sign_out(state: &AppState, connector: &Declared, plain: &str, member_id: i64) {
+/// Not once the member signed in again since `turn`, nor while a session is stored (a removal
+/// that was rolled back): a connector may answer the same session to two sign-ins, and this
+/// would close the one in use.
+async fn ask_to_sign_out(
+    state: &AppState,
+    connector: &Declared,
+    plain: &str,
+    member_id: i64,
+    turn: u64,
+) {
     let registry = &state.connectors.external;
+    // Taken before the check: a sign-in that starts after it waits for the answer.
+    let signing_out = registry.attempts.of(connector.id, member_id).signing_out;
+    let _held = signing_out.lock().await;
+    let stored = session::find(&state.db, connector.owner().key(), member_id).await;
+    if !matches!(stored, Ok(None)) || !registry.attempts.is_last(connector.id, member_id, turn) {
+        return;
+    }
     let client = registry.client(connector, SidecarErrorCode::SessionExpired, SIGN_IN_MAX);
     let request = json!({ "sessionState": plain });
     let signed_out = client.post_raw("/logout", &request, LOGOUT_TIMEOUT).await;

@@ -262,6 +262,13 @@ class SnapshotTest(unittest.TestCase):
         for zero in ("or-3001", "st-4004", "mv-1007"):
             self.assertNotIn(zero, sent)
 
+    def test_a_badge_of_another_type_leaves_the_position_without_a_logo(self):
+        for badge in ({"url": "https://club.example/a.png"}, 12):
+            with self.subTest(badge=badge):
+                provider = copy.deepcopy(PROVIDER)
+                provider["deals"][0].update(isin=None, badge_png=badge)
+                self.assertNotIn("logo", snapshot.read(provider).accounts[0].holdings[0].document())
+
     def test_heavy_logos_leave_room_for_the_figures(self):
         heavy = "A" * 60_000
         with patch.object(snapshot, "_mark", return_value=heavy), patch("picsou_sidecar.external.png_logo"):

@@ -5,15 +5,17 @@
 
 use std::time::Duration;
 
+use picsou::connectors::external::connection::sign_out;
 use picsou::testing::{Client, TestApp};
 use serde_json::{Value, json};
+use wiremock::ResponseTemplate;
 
 use super::external::KEY;
 use super::external_connection::{
-    SESSION, answers, my_club, ok, received, refusal, status, stored,
+    SESSION, answers, my_club, ok, received, refusal, sign_in, status, stored,
 };
 use super::external_sync::{accounts_of, club, connect, opens, sync, synced};
-use super::support::{seed_account, settle};
+use super::support::{member, seed_account, settle};
 
 /// A member with a key that may push snapshots: the client, the member id and the key.
 async fn member_with_key(app: &TestApp, username: &str) -> (Client, i64, String) {
@@ -204,6 +206,25 @@ async fn deleting_the_last_account_of_a_connector_removes_its_connection() {
     assert!(stored(&app, "my-club", bob_id).await.is_some());
     assert_eq!(accounts_of(&app, bob_id).await.len(), 2);
     assert_eq!(status(&bob, "my-club").await["isActive"], true);
+}
+
+#[tokio::test]
+async fn a_late_sign_out_spares_the_connection_in_use() {
+    let (server, app) = my_club().await;
+    let (alice, alice_id) = member(&app, "alice").await;
+    let opened = ok(json!({"sessionState": SESSION}));
+    let _initiate = answers(&server, KEY, "/initiate", opened).await;
+    let _logout = answers(&server, KEY, "/logout", ResponseTemplate::new(204)).await;
+    assert_eq!(
+        sign_in(&alice, "my-club", "ada@example.org").await.status,
+        200
+    );
+    let session = stored(&app, "my-club", alice_id).await.expect("a session");
+
+    // Asked for a session that is stored again, or whose removal was rolled back.
+    sign_out(&app.state, "my-club", &session, alice_id).await;
+
+    assert!(received(&server, "/logout").await.is_empty());
 }
 
 #[tokio::test]

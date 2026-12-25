@@ -37,6 +37,7 @@ from .external import (
     REVISION_HEADER,
     VERSION_HEADER,
     Manifest,
+    SecondFactor,
     SyncAnswer,
     encode_session,
 )
@@ -191,10 +192,9 @@ class ExternalConnectorContract(SidecarAuthContract):
         self.assert_bounded(answer.get("sessionState"), MAX_SESSION_BYTES)
         return answer["sessionState"]
 
-    def wrong_code(self, manifest: Manifest) -> str:
-        """A code of the form the second factor asks, and not the right one."""
-        asked = [factor for factor in manifest.login.second_factors or [] if factor.type == "code"]
-        length = asked[0].length if asked and asked[0].length else 8
+    def wrong_code(self, factor: SecondFactor) -> str:
+        """A code of the form this second factor asks, and not the right one."""
+        length = factor.length or 8
         code = ("7391" * 3)[:length]
         return code if code != self.code else ("8642" * 3)[:length]
 
@@ -270,6 +270,7 @@ class ExternalConnectorContract(SidecarAuthContract):
         self.addCleanup(logging.root.setLevel, logging.root.level)
         logging.root.setLevel(logging.INFO)  # what a sidecar logs once started
         wrong = {field: f"wrong-{field}-marker" for field in self.login}
+        typed = [self.code]
         with self._client() as client:
             manifest = self.manifest(client)
             session = self.sign_in(client, manifest)
@@ -282,18 +283,22 @@ class ExternalConnectorContract(SidecarAuthContract):
             self.post(client, "/initiate", {"fields": list(self.login.values())})
             self.post(client, "/initiate", {"fields": {**self.login, "notAField": "x"}})
             if "/complete" in self._calls(manifest):
-                attempt = self.post(client, "/initiate", {"fields": self.login}).json().get("processId")
-                # Refused by its value and not by its form, where a connector would log it.
-                refused = self.post(client, "/complete", {"processId": attempt, "code": self.wrong_code(manifest)})
-                self.assert_coded(refused)
-                self.assertNotEqual(refused.json()["detail"], INVALID_DATA, "the wrong code was refused by its form")
+                started = self.post(client, "/initiate", {"fields": self.login}).json()
+                # A code is only typed when this login asks for one: not for an approval in an app.
+                for factor in manifest.login.second_factors or []:
+                    if started["mfaRequired"] and factor.id == started.get("mfaType") and factor.type == "code":
+                        # Refused by its value and not by its form, where a connector would log it.
+                        typed.append(self.wrong_code(factor))
+                        refused = self.post(client, "/complete", {"processId": started["processId"], "code": typed[-1]})
+                        self.assert_coded(refused)
+                        self.assertNotEqual(refused.json()["detail"], INVALID_DATA, "the wrong code was refused by its form")
                 self.post(client, "/complete", {"processId": "no-such-attempt", "code": self.code})
                 self.post(client, "/complete", {"processId": [self.code]})
         # The value of a select is one of a few public choices, not a credential.
         chosen = {field.id for field in manifest.login.fields if field.type == "select"}
         secrets = [value for sent in (self.login, wrong) for field, value in sent.items() if field not in chosen]
         said = self.said + [logging.Formatter().format(record) for record in records]
-        for secret in (*secrets, self.code, self.wrong_code(manifest), TEST_KEY):
+        for secret in (*secrets, *typed, TEST_KEY):
             # A session may hold it as JSON writes it: an accent or a quote escaped.
             forms = {secret, json.dumps(secret)[1:-1]} if secret else set()
             for text in said:
