@@ -379,10 +379,7 @@ async fn probe_in_use(state: &AppState) -> Vec<SidecarIssue> {
 /// The declared connectors a member is connected to and that are not ready, in the order of
 /// the declaration. One nobody uses raises nothing, and a failed count raises nothing either.
 /// Answers by `until`.
-async fn connectors_in_use(
-    state: &AppState,
-    until: tokio::time::Instant,
-) -> Vec<SidecarIssue> {
+async fn connectors_in_use(state: &AppState, until: tokio::time::Instant) -> Vec<SidecarIssue> {
     let registry = &state.connectors.external;
     if registry.declared().is_empty() {
         return Vec::new();
