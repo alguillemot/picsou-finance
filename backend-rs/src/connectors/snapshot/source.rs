@@ -33,7 +33,7 @@ pub fn source_of(external_account_id: &str) -> Option<&str> {
 /// text around it (zero width, direction, fillers), with which a name could look like another.
 fn is_shown(c: char) -> bool {
     !c.is_control()
-        && !matches!(c, '\u{ad}' | '\u{34f}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}'
+        && !matches!(c, '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}'
             | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
             | '\u{2060}'..='\u{206f}' | '\u{2800}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}'
             | '\u{feff}' | '\u{ffa0}' | '\u{e0000}'..='\u{e0fff}')
@@ -198,6 +198,7 @@ mod tests {
             ("my-club", "Revolut", "provider"),
             ("my-club", "Trade\u{200b} Republic", "provider"),
             ("my-club", "\u{202e}My Club", "provider"),
+            ("my-club", "Trade Republic\u{61c}", "provider"),
             ("my-club", "Trade\u{200d} Republic", "provider"),
             ("my-club", "\u{200d}", "provider"),
             ("my-club", "Trade\u{a0}Republic", "provider"),

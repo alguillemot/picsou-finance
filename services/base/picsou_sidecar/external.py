@@ -104,7 +104,7 @@ def _matching(pattern: str, says: str):
 
 
 # What hides, turns or leaves blank the text around it (what joins an emoji or some scripts is let through): a connector's name must not look like another's.
-_UNSEEN = {0xAD, 0x34F, 0x115F, 0x1160, 0x17B4, 0x17B5, *range(0x180B, 0x1810), 0x200B, 0x200E, 0x200F,
+_UNSEEN = {0xAD, 0x34F, 0x61C, 0x115F, 0x1160, 0x17B4, 0x17B5, *range(0x180B, 0x1810), 0x200B, 0x200E, 0x200F,
            *range(0x2028, 0x202F), *range(0x2060, 0x2070), 0x2800, 0x3164, *range(0xFE00, 0xFE0F), 0xFEFF, 0xFFA0,
            *range(0xE0000, 0xE1000)}
 _UNSEEN = {chr(code) for code in _UNSEEN}
@@ -662,6 +662,9 @@ class LoginField(Strict):
         if (self.type == "select") == (not self.options):
             raise ValueError("options must hold 1 to 30 choices for a select, and none otherwise")
         _unique([option.value for option in self.options or []], "options must not repeat a value")
+        least, most = 1 if self.min_length is None else self.min_length, self.max_length or 1000
+        if not all(least <= len(option.value) <= most for option in self.options or []):
+            raise ValueError("options must respect minLength and maxLength: the form would refuse the choice")
         return self
 
 

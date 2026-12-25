@@ -67,7 +67,7 @@ its own components.
 | `accountTypes` | required | the types its snapshots may hold, among those of the snapshot contract, each once |
 | `login.type` | required | `form`, the only way to sign in this version drives |
 | `login.notice` | optional | a text above the form, 500 characters |
-| `login.fields[]` | required | 1 to 6: `id`, `type` (`text`, `email`, `password`, `tel`, `numeric`, `select`), `label`, and optionally `hint`, `required`, `minLength`, `maxLength` (1000 at most), `options[]` for a `select`, each value once |
+| `login.fields[]` | required | 1 to 6: `id`, `type` (`text`, `email`, `password`, `tel`, `numeric`, `select`), `label`, and optionally `hint`, `required`, `minLength`, `maxLength` (1000 at most), `options[]` for a `select`, each value once and within the two lengths |
 | `login.secondFactors[]` | optional | at most 4: `id`, `type` (`code` or `app`), `label`, and optionally `hint`, `length`, `numeric` |
 | `capabilities` | optional | `transactions`, `logout`, `unattendedSync` |
 | `timeouts` | optional | `initiateSeconds` (at most 180), `completeSeconds` (300), `syncSeconds` (600) |

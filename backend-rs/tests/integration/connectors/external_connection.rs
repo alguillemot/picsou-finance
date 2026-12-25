@@ -1202,6 +1202,40 @@ async fn a_code_is_not_sent_to_what_took_the_connectors_place_nor_after_a_final_
 }
 
 #[tokio::test]
+async fn a_session_opened_during_a_removal_is_not_sent_to_what_took_the_connectors_place() {
+    let server = MockServer::start().await;
+    let serves = |manifest: Value| {
+        let mock = Mock::given(method("GET")).and(path("/manifest"));
+        mock.respond_with(ok(manifest)).mount_as_scoped(&server)
+    };
+    let first = serves(manifest()).await;
+    let app = app(&[("my-club", &server.uri(), KEY)]).await;
+    let (alice, alice_id) = member(&app, "alice").await;
+    let slow = ok(json!({"sessionState": SESSION})).set_delay(Duration::from_millis(1500));
+    let _initiate = answers(&server, KEY, "/initiate", slow).await;
+    let _logout = answers(&server, KEY, "/logout", ResponseTemplate::new(204)).await;
+
+    let replaced = async {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let route = "/api/external-connectors/my-club/session";
+        assert_eq!(alice.delete(route).send().await.status, 204);
+        drop(first);
+        let mut renamed = manifest();
+        renamed["name"] = json!("Another Club");
+        let second = serves(renamed).await;
+        app.clock.advance(Duration::from_secs(11 * 60));
+        second
+    };
+    let (signed_in, _second) =
+        tokio::join!(sign_in(&alice, "my-club", "ada@example.org"), replaced);
+
+    assert_eq!(code_of(&signed_in), (422, json!("AUTH_ATTEMPT_EXPIRED")));
+    assert_eq!(received(&server, "/initiate").await.len(), 1);
+    assert!(stored(&app, "my-club", alice_id).await.is_none());
+    assert!(received(&server, "/logout").await.is_empty());
+}
+
+#[tokio::test]
 async fn a_second_factor_is_sent_once_however_many_times_the_app_asks() {
     let (server, app) = my_club().await;
     let (alice, alice_id) = member(&app, "alice").await;

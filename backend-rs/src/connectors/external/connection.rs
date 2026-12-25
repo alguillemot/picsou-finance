@@ -135,7 +135,7 @@ impl Attempts {
             turn.last += 1;
             turn.last
         };
-        self.end_any(connector, member_id, now);
+        self.end_up_to(connector, member_id, turn, now);
         turn
     }
 
@@ -153,19 +153,22 @@ impl Attempts {
 
     /// The connection is removed: the sign-in in progress, if any, is over with it.
     fn remove(&self, connector: &'static str, member_id: i64, now: DateTime<Utc>) {
-        {
+        let removed_at = {
             let mut turns = self.turns();
             let turn = turns.entry((connector, member_id)).or_default();
             turn.removed_at = turn.last;
-        }
-        self.end_any(connector, member_id, now);
+            turn.removed_at
+        };
+        self.end_up_to(connector, member_id, removed_at, now);
     }
 
-    /// The member's sign-in in progress with this connector, if any, is over.
-    fn end_any(&self, connector: &'static str, member_id: i64, now: DateTime<Utc>) {
-        let mut waiting = self.waiting();
-        waiting.retain(|_, attempt| attempt.expires_at > now);
-        waiting.remove(&(connector, member_id));
+    /// The member's sign-in in progress with this connector, if any, is over, unless it started
+    /// after `turn`: a newer one may come to wait while an older call gets here.
+    fn end_up_to(&self, connector: &'static str, member_id: i64, turn: u64, now: DateTime<Utc>) {
+        let this = (connector, member_id);
+        self.waiting().retain(|key, attempt| {
+            attempt.expires_at > now && (*key != this || attempt.turn > turn)
+        });
     }
 
     /// Keeps the attempt for its second factor, unless a newer sign-in took its place.
@@ -671,8 +674,8 @@ async fn store(
     .await;
     let removals = &state.connectors.removals;
     let removed = removals.removed_since(started, connector.owner().connection(), member_id);
-    if kept.is_err() && removed && manifest.can_logout() {
-        ask_to_sign_out(state, connector, &plain, member_id, turn).await;
+    if kept.is_err() && removed {
+        ask_to_sign_out(state, connector, &manifest.name, &plain, member_id, turn).await;
     }
     kept
 }
@@ -899,30 +902,37 @@ pub async fn sign_out(state: &AppState, id: &str, existing: &SidecarSession, mem
         return;
     };
     let turn = registry.attempts.of(connector.id, member_id).removed_at;
-    let ManifestState::Ready(manifest) = registry.manifest(connector, &state.clock).await else {
+    let Some(name) = existing.connector_name.as_deref() else {
         return;
     };
-    // A session is only ever sent to the connector it was opened with.
-    if !manifest.can_logout() || !bound(existing, connector, Some(&manifest.name)) {
+    if !bound(existing, connector, Some(name)) {
         return;
     }
     let Ok(plain) = state.crypto.decrypt(&existing.session_state) else {
         return;
     };
-    ask_to_sign_out(state, connector, &plain, member_id, turn).await;
+    ask_to_sign_out(state, connector, name, &plain, member_id, turn).await;
 }
 
-/// Not once the member signed in again since `turn`, nor while a session is stored (a removal
+/// `name` is the connector's when the session was opened: one that took its place since, at the
+/// same URL, is not sent it. Not once the member signed in again since `turn`, nor while a session is stored (a removal
 /// that was rolled back): a connector may answer the same session to two sign-ins, and this
 /// would close the one in use.
 async fn ask_to_sign_out(
     state: &AppState,
     connector: &Declared,
+    name: &str,
     plain: &str,
     member_id: i64,
     turn: u64,
 ) {
     let registry = &state.connectors.external;
+    let ManifestState::Ready(manifest) = registry.manifest(connector, &state.clock).await else {
+        return;
+    };
+    if !manifest.can_logout() || manifest.name != name {
+        return;
+    }
     // Taken before the check: a sign-in that starts after it waits for the answer.
     let signing_out = registry.attempts.of(connector.id, member_id).signing_out;
     let _held = signing_out.lock().await;
@@ -947,5 +957,37 @@ async fn ask_to_sign_out(
             "The {} did not sign out (member={member_id}): the connection is forgotten all the same",
             connector.owner().label()
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::connectors::sidecar::removals::Removals;
+
+    #[test]
+    fn a_late_end_of_an_older_sign_in_spares_the_newer_one() {
+        let attempts = Attempts::default();
+        let now = DateTime::UNIX_EPOCH;
+        let waiting = |turn: u64| Attempt {
+            process_id: format!("process-{turn}"),
+            connector_process_id: "theirs".to_owned(),
+            factor: "OTP".to_owned(),
+            connector_name: "My Club".to_owned(),
+            turn,
+            expires_at: now + ATTEMPT_KEPT,
+            started: Removals::default().sign_in("my-club", 1),
+            asked: false,
+        };
+        let older = attempts.start("my-club", 1, now);
+        let newer = attempts.start("my-club", 1, now);
+        assert!(!attempts.wait("my-club", 1, waiting(older)));
+        assert!(attempts.wait("my-club", 1, waiting(newer)));
+
+        attempts.end_up_to("my-club", 1, older, now);
+        assert!(attempts.find("my-club", 1, "process-2", now).is_some());
+
+        attempts.remove("my-club", 1, now);
+        assert!(attempts.find("my-club", 1, "process-2", now).is_none());
     }
 }

@@ -143,6 +143,10 @@ async fn a_manifest_outside_the_contract_names_its_fields() {
     broken["login"]["fields"][0]["type"] = json!("html");
     broken["accountTypes"] = json!(["LOAN"]);
     broken["timeouts"]["syncSeconds"] = json!(3600);
+    // No value of this field could be sent: its only choice is shorter than what it accepts.
+    let choices = json!([{"value": "a", "label": {"en": "A"}}]);
+    broken["login"]["fields"][1] = json!({"id": "region", "type": "select", "label": {"en": "Region"},
+        "minLength": 2, "options": choices});
     let mut unknown = manifest();
     unknown["logo"] = json!("https://example.invalid/logo.png");
     let mut newer = manifest();
@@ -156,7 +160,8 @@ async fn a_manifest_outside_the_contract_names_its_fields() {
         connector(KEY, challenge).await,
         connector(
             KEY,
-            ResponseTemplate::new(200).set_body_string("x".repeat(170_000)),
+            // A manifest inside the contract, but for its size.
+            ResponseTemplate::new(200).set_body_string(format!("{}{}", manifest(), " ".repeat(170_000))),
         )
         .await,
     ];
@@ -172,6 +177,7 @@ async fn a_manifest_outside_the_contract_names_its_fields() {
     for field in [
         "name",
         "login.fields[0].type",
+        "login.fields[1].options[0].value",
         "accountTypes[0]",
         "timeouts.syncSeconds",
     ] {

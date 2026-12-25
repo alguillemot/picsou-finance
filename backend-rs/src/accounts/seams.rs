@@ -162,6 +162,7 @@ pub enum ConnectionKind {
     Bnp,
     Bricks,
     PremiereBrique,
+    SocieteGenerale,
     EnableBanking,
     /// An external connector, or a script pushing snapshots: the discriminator is the source of
     /// the accounts' keys (`ext_<source>_`). Only a connector has a connection to remove.

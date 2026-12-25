@@ -468,7 +468,16 @@ fn check_login(found: &mut Found, login: &Login) {
         if !options.iter().all(|option| values.insert(&option.value)) {
             found.add(format!("{path}.options"), "must not repeat a value");
         }
+        // A choice the form then refuses could never be sent.
+        let lengths = field.min_length.unwrap_or(1)..=field.max_length.unwrap_or(VALUE_MAX);
         for (choice, option) in options.iter().take(MAX_OPTIONS).enumerate() {
+            let length = u32::try_from(option.value.chars().count()).unwrap_or(u32::MAX);
+            if !lengths.contains(&length) {
+                found.add(
+                    format!("{path}.options[{choice}].value"),
+                    "must respect the field's minLength and maxLength",
+                );
+            }
             found.text(
                 &format!("{path}.options[{choice}].value"),
                 &option.value,
