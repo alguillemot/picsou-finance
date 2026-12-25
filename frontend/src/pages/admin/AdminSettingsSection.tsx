@@ -10,6 +10,7 @@ import { EnableBankingSection } from './sections/EnableBankingSection'
 import { MembersSection } from './sections/MembersSection'
 import { SecuritySection } from './sections/SecuritySection'
 import { TelemetrySection } from './sections/TelemetrySection'
+import { ExternalConnectorsSection } from './sections/ExternalConnectorsSection'
 
 export type AdminSettingsSectionId = 'members' | 'integrations' | 'ai' | 'diagnostics'
 
@@ -37,7 +38,12 @@ export function AdminSettingsSection({ section }: { section: AdminSettingsSectio
         </>
       )}
       {/* The sync times live in Synchronisation only, beside the sync they set. */}
-      {section === 'integrations' && <EnableBankingSection settings={data.enableBanking} />}
+      {section === 'integrations' && (
+        <>
+          <EnableBankingSection settings={data.enableBanking} />
+          <ExternalConnectorsSection />
+        </>
+      )}
       {section === 'ai' && (
         <>
           <AiCategorizationSection settings={data.ai} />

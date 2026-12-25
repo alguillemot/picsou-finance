@@ -63,6 +63,7 @@ import type { DropdownMenuOption } from '@astryxdesign/core/DropdownMenu'
 import { CalendarBlank, FileArrowUp, PencilSimple, Plus, Trash } from '@phosphor-icons/react'
 import { useMoney } from '@/hooks/use-money'
 import { getCachedDateTimeFormat, localeFromLanguage, toDate, toLocalIsoDate } from '@/lib/utils'
+import { ExternalConnectionAlertNotice } from '@/components/sync/ExternalConnectionAlert'
 import { accountTypeLabelKey, CASH_ACCOUNT_TYPES, HOLDING_ACCOUNT_TYPES, INVESTMENT_ACCOUNT_TYPES, isEuroTransaction } from '@/lib/constants'
 import type { AccountRequest, HoldingResponse, Transaction } from '@/types/api'
 import { AccountsSummaryCard, type SummaryFact } from './AccountsSummaryCard'
@@ -550,6 +551,9 @@ export function AccountDetailPage() {
           </>
         )}
       />
+
+      {/* The connector that feeds the account no longer does: said here, with the way to its page. */}
+      {account?.externalSource && <ExternalConnectionAlertNotice account={account} />}
 
       {/* A loan waits for its schedule: its balance alone is the whole loan's, and would jump to
           the member's share once the schedule answers. A loan to a relative waits for its terms,

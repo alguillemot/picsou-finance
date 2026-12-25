@@ -11,6 +11,8 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::AppState;
+use crate::connectors::external::ManifestState;
+use crate::connectors::sidecar::session;
 use crate::error::AppResult;
 use crate::setup_auth::settings;
 use crate::single_flight::SingleFlight;
@@ -103,6 +105,13 @@ pub struct ReleaseUpdate {
 enum IssueCode {
     SidecarUnreachable,
     SidecarOutdated,
+    /// The four states of a declared connector that is not ready (`connectors::external`):
+    /// `sidecar` is then its id. Codes of their own, since what fixes them is not Picsou's
+    /// images but a container of the operator's.
+    ConnectorUnreachable,
+    ConnectorUnauthorized,
+    ConnectorIncompatible,
+    ConnectorManifestInvalid,
 }
 
 #[derive(Serialize)]
@@ -112,6 +121,10 @@ struct SidecarIssue {
     sidecar: &'static str,
     /// Always present, null when no base is declared.
     expected_base: Option<&'static str>,
+    /// A declared connector's name, as its members' connections kept it: what they know it by.
+    /// Absent for a built-in service, whose `sidecar` already names it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -274,6 +287,7 @@ fn health_issue(
         code: IssueCode::SidecarOutdated,
         sidecar: name,
         expected_base: Some(expected),
+        name: None,
     })
 }
 
@@ -287,6 +301,7 @@ async fn probe(
         code,
         sidecar: name,
         expected_base: Some(expected),
+        name: None,
     };
     let url = sidecar_url(state, name).await;
     if url.trim().is_empty() {
@@ -345,12 +360,58 @@ async fn probe_in_use(state: &AppState) -> Vec<SidecarIssue> {
     let probes = in_use
         .into_iter()
         .map(|(name, base)| probe(state, name, base));
-    let mut issues: Vec<SidecarIssue> = futures::future::join_all(probes)
-        .await
-        .into_iter()
-        .flatten()
-        .collect();
+    // Side by side, each within `PROBE_TIMEOUT`: what is wrong with one hides nothing of the other.
+    let (probed, connectors) =
+        tokio::join!(futures::future::join_all(probes), connectors_in_use(state));
+    let mut issues: Vec<SidecarIssue> = probed.into_iter().flatten().collect();
     issues.sort_by(|a, b| a.sidecar.cmp(b.sidecar));
+    issues.extend(connectors);
+    issues
+}
+
+/// The declared connectors a member is connected to and that are not ready, in the order of
+/// the declaration. One nobody uses raises nothing, and a failed count raises nothing either.
+async fn connectors_in_use(state: &AppState) -> Vec<SidecarIssue> {
+    let registry = &state.connectors.external;
+    if registry.declared().is_empty() {
+        return Vec::new();
+    }
+    let Ok(connected) = session::external_connections(&state.db).await else {
+        tracing::warn!("instance-status.connectors.count-failed");
+        return Vec::new();
+    };
+    let in_use = registry.declared().iter().filter_map(|connector| {
+        let (_, name, _) = connected.iter().find(|(id, ..)| id == connector.id)?;
+        Some(async move {
+            // A slow one is read to its end beside this answer, which the next one then knows.
+            let (own, asked) = (state.clone(), connector.clone());
+            let read = tokio::spawn(async move {
+                let registry = &own.connectors.external;
+                registry.manifest(&asked, &own.clock).await
+            });
+            let read = tokio::time::timeout(PROBE_TIMEOUT, read).await;
+            // Not done in time says nothing by itself: what the last read said still holds.
+            let read = read.ok().and_then(Result::ok);
+            let read = read.or_else(|| registry.latest(connector.id));
+            (connector, name, read)
+        })
+    });
+    let mut issues = Vec::new();
+    for (connector, name, manifest) in futures::future::join_all(in_use).await {
+        let code = match manifest {
+            Some(ManifestState::Ready(_)) | None => continue,
+            Some(ManifestState::Unreachable) => IssueCode::ConnectorUnreachable,
+            Some(ManifestState::Unauthorized) => IssueCode::ConnectorUnauthorized,
+            Some(ManifestState::Incompatible(_)) => IssueCode::ConnectorIncompatible,
+            Some(ManifestState::Invalid(_)) => IssueCode::ConnectorManifestInvalid,
+        };
+        issues.push(SidecarIssue {
+            code,
+            sidecar: connector.id,
+            expected_base: None,
+            name: name.clone(),
+        });
+    }
     issues
 }
 

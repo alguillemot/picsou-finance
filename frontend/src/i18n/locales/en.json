@@ -2898,6 +2898,54 @@
         "originNotSecure": "Louve Invest needs Picsou to be reached over HTTPS. Open Picsou through its HTTPS address and connect again."
       }
     },
+    "external": {
+      "badge": "External",
+      "groupTitle": "External connectors",
+      "openOne": "Open the page of {{name}}",
+      "connect": "Connect",
+      "reconnect": "Reconnect",
+      "connecting": "Connecting…",
+      "validate": "Confirm code",
+      "validating": "Confirming…",
+      "active": "Connection active",
+      "needsReconnect": "Reconnection needed",
+      "unavailableLabel": "Connector unavailable",
+      "unavailable": "This connector is unavailable for now.",
+      "askAdmin": "Tell the administrator of your instance.",
+      "adminCheck": "Check its declaration and its container.",
+      "adminLink": "See the state of the external connectors",
+      "sync": "Sync",
+      "queued": "Sync queued…",
+      "syncing": "Syncing…",
+      "onDemandOnly": "This connector does not sync by itself: start the sync yourself.",
+      "accountsLink": "See the accounts",
+      "clearSession": "Disconnect",
+      "remove": "Remove the connection",
+      "removeConfirm": "Remove this connection? The accounts already imported are kept, but will no longer be updated.",
+      "appHint": "This page updates as soon as you have approved.",
+      "abandoned": "Sign-in abandoned here. The request may still be active on your phone: if you approve it, the connection will be made all the same.",
+      "errors": {
+        "unavailable": "{{name}} is unavailable for now.",
+        "invalidCredentials": "{{name}} refused these credentials. Check them and try again.",
+        "invalidCode": "{{name}} refused this code. Enter it again.",
+        "attemptExpired": "The sign-in to {{name}} expired. Start again.",
+        "appTimeout": "The approval in the {{name}} app did not arrive in time. Start the sign-in again.",
+        "appCancelled": "The sign-in was refused in the {{name}} app.",
+        "mfaUnsupported": "{{name}} asks for a verification this connector cannot handle.",
+        "actionRequired": "{{name}} is waiting for you. Sign in on its website, follow its instructions, then try again.",
+        "captcha": "{{name}} asks for a verification Picsou cannot pass. Try again later.",
+        "rateLimited": "Too many attempts with {{name}}. Wait before trying again.",
+        "rateLimitedRetryAfter": "Too many attempts with {{name}}. Try again in {{minutes}} min.",
+        "sessionExpired": "The connection to {{name}} is no longer valid. Reconnect.",
+        "incomplete": "{{name}} returned incomplete data. Nothing was changed.",
+        "formatChanged": "The {{name}} website changed and the connector can no longer read it. Nothing was changed.",
+        "invalidData": "{{name}} returned inconsistent data. Nothing was changed.",
+        "upstreamUnavailable": "{{name}} is not responding. Try again later.",
+        "internal": "The {{name}} connector ran into an error. Try again later.",
+        "unauthorized": "Picsou is not allowed to reach {{name}}.",
+        "unknown": "The connection to {{name}} failed. Try again."
+      }
+    },
     "remoteView": {
       "screen": "Remote browser",
       "input": "Keyboard input",
@@ -3744,7 +3792,14 @@
       "fixBuildIntro": "When building from source, with Compose v2.33 or newer (it builds sidecar-python, sidecar-chromium and sidecar-camoufox first):",
       "updateTitle": "Update available",
       "releaseNotes": "Release notes",
-      "later": "Later"
+      "later": "Later",
+      "connectorUnauthorized": "This external connector refused its key.",
+      "connectorIncompatible": "This external connector speaks another version of the contract.",
+      "connectorManifestInvalid": "The manifest of this external connector breaks the contract.",
+      "connectorsLink": "See the external connectors in the settings",
+      "connectorUnreachable": "This external connector does not answer as expected. Check that its container is running and that its URL is right.",
+      "connectorsDescription": "An external connector a member uses is not working.",
+      "connectorsIssuesTitle": "External connectors"
     },
     "tabs": {
       "members": "Members & Access",
@@ -3780,6 +3835,34 @@
       "address": "Address",
       "requestBody": "Request sent",
       "responseBody": "Response received"
+    },
+    "externalConnectors": {
+      "title": "External connectors",
+      "help": "The connectors declared in the instance's configuration. They are declared and removed there, not here.",
+      "version": "version {{version}}",
+      "connections_one": "{{count}} member connected",
+      "connections_other": "{{count}} members connected",
+      "forget": "Forget the connections",
+      "forgetTitle": "Forget the connections to {{name}}?",
+      "forgetConfirm": "The sessions kept for this connector are deleted. The accounts and their history stay. To use it again, each member will have to connect again.",
+      "status": {
+        "READY": "Ready",
+        "UNREACHABLE": "Unreachable",
+        "UNAUTHORIZED": "Key refused",
+        "INCOMPATIBLE": "Incompatible",
+        "MANIFEST_INVALID": "Invalid manifest",
+        "REMOVED": "No longer declared",
+        "UNKNOWN": "Unknown state"
+      },
+      "fix": {
+        "UNREACHABLE": "No answer. Check that the container is running and that the address is right.",
+        "UNAUTHORIZED": "The connector refused its key. Give both sides the same key.",
+        "INCOMPATIBLE": "It speaks version {{version}} of the contract. Update the connector or Picsou.",
+        "INCOMPATIBLE_UNSAID": "It speaks another version of the contract. Update the connector or Picsou.",
+        "MANIFEST_INVALID": "Its manifest breaks the contract. Fix these fields in the connector.",
+        "REMOVED": "It is no longer in the configuration. The connections opened with it are kept, unused: declare it again to use them, or forget them.",
+        "UNKNOWN": "This version of Picsou does not know this state. Update Picsou."
+      }
     }
   },
   "error": {

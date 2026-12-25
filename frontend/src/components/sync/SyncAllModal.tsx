@@ -32,6 +32,7 @@ import {
   ChartLineUp,
   CreditCard,
   PiggyBank,
+  Plugs,
 } from '@phosphor-icons/react'
 import {
   useBankSyncStatus,
@@ -68,8 +69,14 @@ import {
   useSyncLouve,
 } from '@/features/sync/hooks'
 import { useAccounts } from '@/features/accounts/hooks'
+import {
+  connectorName, externalConnectorPath, externalErrorKey, refusalSentence, type ExternalConnector,
+} from '@/features/sync/external-connectors'
+import { useAuthStore } from '@/stores/auth-store'
+import { useExternalSyncRows, type ExternalSyncRow } from '@/features/sync/external-hooks'
+import { ExternalConnectorDisc } from './ExternalConnectorDisc'
 import { formatDateTime, formatSince, isHttpUrl } from '@/lib/utils'
-import type { Account, SidecarSessionStatus } from '@/types/api'
+import type { Account } from '@/types/api'
 import { ConnectorDiagnostic } from './ConnectorDiagnostic'
 import type { SidecarProviderId } from '@/features/sync/providers'
 import { extractTypedErrorCode, sanitizeConnectorErrorCode, SIDECAR_PROVIDER_TO_CONNECTOR_ID } from '@/lib/connector-report'
@@ -106,8 +113,13 @@ type SyncConnection = {
   running?: boolean
   id: string
   providerType: 'bank' | 'exchange' | 'wallet' | 'tr' | 'finary' | 'revolut' | 'degiro'
-    | 'ibkr' | 'simplefin' | 'wise' | 'yomoni' | 'louve' | (typeof SIDECAR_PROVIDER_TO_CONNECTOR_ID)[SidecarProviderId]
-  syncSidecar?: ReturnType<typeof useProviderSync>['mutate']
+    | 'ibkr' | 'simplefin' | 'wise' | 'yomoni' | 'louve' | 'external'
+    | (typeof SIDECAR_PROVIDER_TO_CONNECTOR_ID)[SidecarProviderId]
+  /** The connector of a row that lives outside the repository: it has a page of its own, not a tab. */
+  external?: ExternalConnector
+  /** What its last refused sync said, in its own sentence. */
+  failureMessage?: string
+  syncSidecar?: ReturnType<typeof useProviderSync>['mutate'] | ExternalSyncRow['sync']
   retryStatus?: () => void
   failureCode?: string
   lastFailedAt?: string | null
@@ -123,6 +135,7 @@ type SyncConnection = {
 
 type SessionProvider = Pick<SyncConnection,
   'name' | 'lastSyncedAt' | 'lastFailedAt' | 'syncSidecar' | 'retryStatus' | 'failureCode' | 'running' | 'canReconnect'
+  | 'external'
 > & {
   type: SyncConnection['providerType']
   provider: string | null
@@ -162,6 +175,7 @@ const ProviderIcon: Record<SyncConnection['providerType'], React.ComponentType<{
   cmes: PiggyBank,
   natixis: PiggyBank,
   cic: PiggyBank,
+  external: Plugs,
 }
 
 /**
@@ -173,6 +187,9 @@ const ProviderIcon: Record<SyncConnection['providerType'], React.ComponentType<{
  * - Revolut when not ready (`!isRevolutReady`) needs its own tab to log in.
  */
 function ownTab(c: SyncConnection, revolutReady: boolean): string | undefined {
+  // An external connector signs in on its own page, and one that is unavailable only has a
+  // connection left to remove there.
+  if (c.external) return c.needsReauth || c.external.status === 'UNAVAILABLE' ? 'external' : undefined
   if (c.providerType === 'finary') return 'finary'
   // Session connector ids are their tab slugs. Enable Banking reconnects inline.
   if (c.needsReauth && c.providerType !== 'bank') return c.providerType
@@ -195,6 +212,10 @@ function statusBadge(
     case 'CONNECTED':
     case 'active':
       return null
+    case 'UNAVAILABLE':
+      return { variant: 'neutral', label: t('sync.external.unavailableLabel') }
+    case 'RECONNECT':
+      return { variant: 'warning', label: t('sync.external.needsReconnect') }
     case 'SESSION_EXPIRED':
       // Trade Republic and Revolut sign in on demand: no session is their resting state.
       if (isTr) return { variant: 'neutral', label: t('sync.tr.noSession') }
@@ -220,7 +241,9 @@ function isJobRunning(syncStatus: string | undefined): boolean {
   return syncStatus === 'QUEUED' || syncStatus === 'RUNNING'
 }
 
-function sessionDates(status: SidecarSessionStatus | undefined) {
+function sessionDates(
+  status: { syncStatus: string, lastSuccessfulSyncAt?: string | null, lastSyncCompletedAt?: string | null } | undefined,
+) {
   // Older backends only expose the completion time. It proves a successful
   // import only when the corresponding job actually succeeded.
   return {
@@ -272,6 +295,21 @@ function useSidecarRow(
   }
 }
 
+/** A connector that lives outside the repository, as a row: it has no account provider to match. */
+function externalRow({ connector, session, sync }: ExternalSyncRow): SessionProvider {
+  const failed = session.syncStatus === 'FAILED'
+  return {
+    type: 'external', external: connector, name: connectorName(connector), provider: null,
+    active: session.isActive,
+    hasSession: session.connected,
+    ...sessionDates(session),
+    failed,
+    failureCode: failed ? sanitizeConnectorErrorCode(session.lastSyncError) : undefined,
+    running: isJobRunning(session.syncStatus),
+    syncSidecar: sync,
+  }
+}
+
 interface SyncAllModalProps {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -306,6 +344,7 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
   const { data: wiseStatus } = useWiseStatus()
   const { data: louveStatus } = useLouveStatus()
   const { data: accounts } = useAccounts()
+  const isAdmin = useAuthStore((s) => s.user?.role === 'ADMIN')
 
   // Show TR in modal if: there are active TR accounts, the session is active, or the session
   // is deactivated but a sync once ran on it. This keeps TR visible even when accounts were
@@ -385,6 +424,8 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
     useSidecarRow('natixis', 'Natixis Interépargne'),
     // Crédit Mutuel also names Enable Banking accounts. Only match CIC by name.
     useSidecarRow('cic', 'CIC / Crédit Mutuel (livrets)', 'CIC'),
+    // Declared by the operator: one row per connector the member is connected to.
+    ...useExternalSyncRows().map(externalRow),
   ]
 
   const retryBankMutation     = useRetryBankSync()
@@ -425,6 +466,7 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
   // Per-connection sync/retry errors, keyed by connection id
   const [rowErrors, setRowErrors] = useState<Record<string, string | {
     code: string
+    message?: string
     completedAt: string | null
   }>>({})
 
@@ -518,10 +560,13 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
     if (!provider.active && !provider.hasSession && !hasAccount) continue
     // A rejected request has no job of its own. Stop showing it once a later
     // background run takes over, even if the member never clicked Retry.
-    const request = rowErrors[provider.type]
+    // Every built-in connector has a type of its own; the external ones share theirs.
+    const id = provider.external ? `external:${provider.external.id}` : provider.type
+    const request = rowErrors[id]
     const completedAt = provider.lastFailedAt ?? provider.lastSyncedAt
-    const requestCode = !provider.running && typeof request === 'object' && request.completedAt === completedAt
-      ? request.code : undefined
+    const current = !provider.running && typeof request === 'object' && request.completedAt === completedAt
+      ? request : undefined
+    const requestCode = current?.code
     const failureCode = requestCode ?? provider.failureCode
     const { retryStatus } = provider
     // A live session can have a failed job. Only a rejected session or an
@@ -531,8 +576,13 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
     let status = provider.active ? 'active' : 'SESSION_EXPIRED'
     if (provider.failed || requestCode) status = 'FAILED'
     if (retryStatus) status = 'ERROR'
+    // Stored and no longer usable, whatever ended it: its last sync is not what the row says.
+    if (provider.external && !provider.active) status = 'RECONNECT'
+    if (provider.external?.status === 'UNAVAILABLE') status = 'UNAVAILABLE'
     connections.push({
-      id: provider.type,
+      id,
+      external: provider.external,
+      failureMessage: current?.message,
       providerType: provider.type,
       name: provider.name,
       status,
@@ -603,7 +653,10 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
         onSuccess: clearRowError,
         onError: err => {
           const code = extractTypedErrorCode(err)
-          setRowErrors(prev => ({ ...prev, [connection.id]: { code, completedAt: connection.lastFailedAt ?? connection.lastSyncedAt } }))
+          // An external connector's refusal is said as its own page says it: its name, the wait a
+          // rate limit asks for, whom to ask. It expires with its code, as the others do.
+          const message = connection.external ? refusalSentence(t, err, connection.name, isAdmin) : undefined
+          setRowErrors(prev => ({ ...prev, [connection.id]: { code, message, completedAt: connection.lastFailedAt ?? connection.lastSyncedAt } }))
         },
       })
       return
@@ -708,6 +761,7 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
     startRevolutMutation,
     syncLouveMutation,
     clearRowErrorById,
+    isAdmin,
     queryClient,
     t,
   ])
@@ -774,7 +828,7 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
       // A lapsed session with stored credentials only needs the phone confirmation: the tab
       // starts that reconnect on arrival instead of showing the login form.
       const reconnect = connection.needsReauth && connection.canReconnect ? '&reconnect=1' : ''
-      navigate(`/sync?tab=${tab}${reconnect}`)
+      navigate(connection.external ? externalConnectorPath(connection.external.id) : `/sync?tab=${tab}${reconnect}`)
       onOpenChange(false)
       return
     }
@@ -969,6 +1023,8 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
                   ? { name: t('sync.all.openFinary'), text: t('sync.all.actions.open') }
                   : tab === 'revolut'
                     ? { name: t('sync.all.openRevolut'), text: t('sync.all.actions.connect') }
+                    : connection.status === 'UNAVAILABLE'
+                      ? { name: t('sync.external.openOne', { name: connection.name }), text: t('sync.all.actions.open') }
                     : tab
                       ? { name: t('sync.all.reconnect'), text: t('sync.all.actions.reconnect') }
                       : trSignIn
@@ -986,10 +1042,13 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
                   {/* Centred: a row with one line of text sits level with its disc and button. On a
                       phone the button goes under the text, which keeps the width to wrap in. */}
                   <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-2 sm:grid-cols-[auto_minmax(0,1fr)_auto]">
-                    <SourceDisc><ProviderGlyph className="size-5" /></SourceDisc>
+                    {connection.external
+                      ? <ExternalConnectorDisc connector={connection.external} />
+                      : <SourceDisc><ProviderGlyph className="size-5" /></SourceDisc>}
                     <div className="flex min-w-0 flex-1 flex-col gap-1">
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                         <Text weight="semibold">{connection.name}</Text>
+                        {connection.external && <Badge label={t('sync.external.badge')} />}
                         {badge && <Badge variant={badge.variant} label={badge.label} />}
                         {manualInfo && <InfoTip label={t('sync.all.whyManual')} content={manualInfo} />}
                       </div>
@@ -1078,6 +1137,13 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
                     )}
                     {typeof rowError === 'string' ? (
                       <Banner status="error" title={rowError} role="alert" />
+                    ) : failureCode && !isSyncing && connection.external ? (
+                      // Its own sentence, with its name: the built-in ones speak of "the bank".
+                      connection.status !== 'UNAVAILABLE' && !connection.needsReauth && (
+                        <Text role="status" type="supporting">
+                          {connection.failureMessage ?? t(externalErrorKey(failureCode), { name: connection.name })}
+                        </Text>
+                      )
                     ) : failureCode && !isSyncing && !(isTr && trAuthStep !== 'idle') && (
                       <ConnectorDiagnostic
                         key={failureCode}

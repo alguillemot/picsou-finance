@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type ComponentType } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { Step, Stepper } from '@astryxdesign/core/Stepper'
+import { Text } from '@astryxdesign/core/Text'
 import { TextInput } from '@astryxdesign/core/TextInput'
 import { MagnifyingGlass } from '@phosphor-icons/react'
 import { Dialog } from '@astryxdesign/core/Dialog'
@@ -40,6 +41,9 @@ import { IbkrPanel } from '@/components/sync/IbkrPanel'
 import { SimplefinPanel } from '@/components/sync/SimplefinPanel'
 import { WisePanel } from '@/components/sync/WisePanel'
 import { YomoniPanel } from '@/components/sync/YomoniPanel'
+import { ExternalConnectorPanel } from '@/components/sync/ExternalConnectorPanel'
+import { connectorName } from '@/features/sync/external-connectors'
+import { useExternalConnectors } from '@/features/sync/external-hooks'
 import { useAllAccounts, useCreateAccount, useUpdateDebtMetadata } from '@/features/accounts/hooks'
 import { ADD_ACCOUNT_SOURCES, type AddAccountSourceKey } from '@/features/sync/connector-catalog'
 import type { Account, AccountRequest, AccountType } from '@/types/api'
@@ -53,8 +57,12 @@ interface AddAccountModalProps {
   onCreated?: (account: Account) => void
 }
 
-/** Where the dialog is: the source list, one source's connection, then the accounts it added. */
-type ModalStep = 'source' | AddAccountSourceKey | 'accounts'
+/**
+ * Where the dialog is: the source list, one source's connection (a built-in source by its key, a
+ * connector the operator declared by its id), then the accounts it added.
+ */
+type ModalStep = 'source' | AddAccountSourceKey | 'accounts' | `external:${string}`
+const EXTERNAL = 'external:'
 
 // Steps that are nothing but a sync Panel behind a Back button.
 const PANEL_STEPS: Partial<Record<AddAccountSourceKey, ComponentType<{ onConnected?: () => void }>>> = {
@@ -281,8 +289,14 @@ function AddAccountSteps({ step, onStep, query, onQuery, onClose, onManual, onPr
   // The bank search opens with the member's query only from the row that offers it.
   const [bankQuery, setBankQuery] = useState('')
   const [institution, setInstitution] = useState<PickedInstitution | null>(null)
+  const { connectors } = useExternalConnectors()
+  // By its id alone: one that stops being usable while its step is open keeps its panel, which
+  // says so itself, and with it a sign-in under way. Only one that left the list has none.
+  const external = step.startsWith(EXTERNAL)
+    ? connectors.find((connector) => connector.id === step.slice(EXTERNAL.length))
+    : undefined
 
-  function open(next: AddAccountSourceKey, searchFor = '') {
+  function open(next: AddAccountSourceKey | `external:${string}`, searchFor = '') {
     if (next === 'manual') return onManual()
     if (next === 'property') return onProperty()
     setKnown(accounts ? new Set(accounts.map((account) => account.id)) : null)
@@ -293,13 +307,15 @@ function AddAccountSteps({ step, onStep, query, onQuery, onClose, onManual, onPr
 
   const back = () => onStep('source')
   const connected = () => onStep('accounts')
-  const Panel = step !== 'source' && step !== 'accounts' ? PANEL_STEPS[step] : undefined
+  const Panel = step in PANEL_STEPS ? PANEL_STEPS[step as AddAccountSourceKey] : undefined
   const title =
     step === 'source'
       ? t('addAccount.title')
       : step === 'accounts'
         ? t('addAccount.chooseAccounts.title')
-        : t(SOURCE_LABEL.get(step) ?? 'addAccount.title')
+        : external
+          ? connectorName(external)
+          : t(SOURCE_LABEL.get(step as AddAccountSourceKey) ?? 'addAccount.title')
 
   // The search takes the focus where a keyboard is at hand. On a touch screen that focus would
   // open the on-screen keyboard over half the list before the member has read it, so there the
@@ -339,6 +355,8 @@ function AddAccountSteps({ step, onStep, query, onQuery, onClose, onManual, onPr
               query={query}
               onPick={(key) => open(key)}
               onSearchBanks={() => open('banks', query.trim())}
+              externals={connectors}
+              onPickExternal={(id) => open(`${EXTERNAL}${id}`)}
             />
           </div>
         </div>
@@ -364,6 +382,14 @@ function AddAccountSteps({ step, onStep, query, onQuery, onClose, onManual, onPr
             <>
               <BackButton onClick={back} />
               <Panel onConnected={connected} />
+            </>
+          )}
+          {step.startsWith(EXTERNAL) && (
+            <>
+              <BackButton onClick={back} />
+              {external
+                ? <ExternalConnectorPanel connector={external} onConnected={connected} />
+                : <Text type="supporting" color="secondary">{t('sync.external.unavailable')}</Text>}
             </>
           )}
         </div>

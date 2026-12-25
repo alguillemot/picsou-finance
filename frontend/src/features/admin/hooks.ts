@@ -135,6 +135,25 @@ export function useEbCallLog(enabled: boolean) {
   })
 }
 
+/** The declared connectors. A backend from before them gives none: the card then stays away. */
+export function useAdminExternalConnectors(enabled = true) {
+  return useQuery({
+    queryKey: [...adminKeys.all, 'external-connectors'],
+    queryFn: adminApi.getExternalConnectors,
+    enabled,
+    staleTime: 30_000,
+  })
+}
+
+/** Forgets the connections kept for a connector that is no longer declared: its line then goes. */
+export function useForgetExternalConnector() {
+  return useInvalidatingMutation({
+    mutationFn: (id: string) => adminApi.forgetExternalConnector(id),
+    invalidates: [[...adminKeys.all, 'external-connectors']],
+    awaitRefresh: true,
+  })
+}
+
 export function useInstanceStatus(enabled = true) {
   return useQuery({
     queryKey: [...adminKeys.all, 'instance-status'],

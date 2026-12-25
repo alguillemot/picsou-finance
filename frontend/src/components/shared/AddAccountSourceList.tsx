@@ -5,15 +5,20 @@ import { Heading } from '@astryxdesign/core/Heading'
 import { List, ListItem } from '@astryxdesign/core/List'
 import { Text } from '@astryxdesign/core/Text'
 import { CaretRight, MagnifyingGlass } from '@phosphor-icons/react'
+import { ExternalConnectorDisc } from '@/components/sync/ExternalConnectorDisc'
 import { useDesktopUnavailable } from '@/features/desktop/hooks'
 import {
   ADD_ACCOUNT_GROUPS,
   ADD_ACCOUNT_SOURCES,
   matchesConnectorSearch,
+  normalizeSearchQuery,
   type AddAccountGroup,
   type AddAccountSourceEntry,
   type AddAccountSourceKey,
 } from '@/features/sync/connector-catalog'
+import {
+  connectorCategory, connectorName, connectorSearchWords, type ExternalConnector,
+} from '@/features/sync/external-connectors'
 
 const GROUP_LABEL: Record<AddAccountGroup, string> = {
   banks: 'sync.categories.banks',
@@ -30,7 +35,12 @@ interface AddAccountSourceListProps {
   onPick: (key: AddAccountSourceKey) => void
   /** Opens the European bank search with what the member typed. */
   onSearchBanks: () => void
+  /** The connectors the operator declared: those that can be used join their category. */
+  externals?: ExternalConnector[]
+  onPickExternal?: (id: string) => void
 }
+
+const NO_EXTERNALS: ExternalConnector[] = []
 
 /**
  * The first step of "Add account": where the money is. Sources are grouped as on the
@@ -45,15 +55,22 @@ interface AddAccountSourceListProps {
  * member has typed a name, a last row offers that search with it, so a bank missing from the
  * list is one tap away instead of a dead end.
  */
-export function AddAccountSourceList({ query, onPick, onSearchBanks }: AddAccountSourceListProps) {
-  const { t } = useTranslation()
+export function AddAccountSourceList({
+  query, onPick, onSearchBanks, externals = NO_EXTERNALS, onPickExternal,
+}: AddAccountSourceListProps) {
+  const { t, i18n } = useTranslation()
+  const language = i18n.resolvedLanguage ?? i18n.language ?? 'en'
   const desktopUnavailable = useDesktopUnavailable()
   const trimmed = query.trim()
   const offersBankSearch = trimmed.length >= BANK_SEARCH_MIN_LENGTH && !desktopUnavailable('banks')
 
   const groups = useMemo(
-    () =>
-      ADD_ACCOUNT_GROUPS.map((group) => ({
+    () => {
+      const wanted = normalizeSearchQuery(query)
+      // Only a connector that can be used adds an account: an unavailable one is left out.
+      const usable = externals.filter((connector) =>
+        connector.status === 'READY' && normalizeSearchQuery(connectorSearchWords(connector, language)).includes(wanted))
+      return ADD_ACCOUNT_GROUPS.map((group) => ({
         group,
         sources: ADD_ACCOUNT_SOURCES.filter(
           (source) =>
@@ -62,8 +79,11 @@ export function AddAccountSourceList({ query, onPick, onSearchBanks }: AddAccoun
             !(offersBankSearch && source.key === 'banks') &&
             matchesConnectorSearch(source, query, t),
         ),
-      })).filter(({ group, sources }) => sources.length > 0 || (group === 'banks' && offersBankSearch)),
-    [offersBankSearch, query, t],
+        connectors: usable.filter((connector) => connectorCategory(connector) === group),
+      })).filter(({ group, sources, connectors }) =>
+        sources.length + connectors.length > 0 || (group === 'banks' && offersBankSearch))
+    },
+    [externals, language, offersBankSearch, query, t],
   )
 
   if (groups.length === 0) {
@@ -76,7 +96,7 @@ export function AddAccountSourceList({ query, onPick, onSearchBanks }: AddAccoun
 
   return (
     <div className="flex flex-col gap-6">
-      {groups.map(({ group, sources }) => (
+      {groups.map(({ group, sources, connectors }) => (
         <List
           key={group}
           density="compact"
@@ -90,6 +110,22 @@ export function AddAccountSourceList({ query, onPick, onSearchBanks }: AddAccoun
               source={source}
               unavailable={desktopUnavailable(source.key)}
               onPick={onPick}
+            />
+          ))}
+          {connectors.map((connector) => (
+            <ListItem
+              key={`external:${connector.id}`}
+              onClick={() => onPickExternal?.(connector.id)}
+              // The operator's own, not one the project maintains: said on the row, as on the
+              // Connections page, and in the row's name for a screen reader.
+              label={<span>{connectorName(connector)}<span className="sr-only">, {t('sync.external.badge')}</span></span>}
+              startContent={<ExternalConnectorDisc connector={connector} />}
+              endContent={
+                <span className="flex items-center gap-2">
+                  <span aria-hidden="true" className="flex"><Badge label={t('sync.external.badge')} /></span>
+                  <CaretRight data-slot="source-arrow" className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                </span>
+              }
             />
           ))}
           {group === 'banks' && offersBankSearch && (

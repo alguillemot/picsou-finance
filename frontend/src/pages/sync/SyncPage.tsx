@@ -10,6 +10,7 @@ import { Text } from '@astryxdesign/core/Text'
 import { TextInput } from '@astryxdesign/core/TextInput'
 import { CaretRight, MagnifyingGlass } from '@phosphor-icons/react'
 import { PageHeader } from '@/components/shared/PageHeader'
+import { ExternalConnectorDisc } from '@/components/sync/ExternalConnectorDisc'
 import { lazyWithRetry } from '@/lib/chunk-reload'
 import { useDesktopUnavailable } from '@/features/desktop/hooks'
 import {
@@ -19,12 +20,21 @@ import {
   connectorPath,
   type SyncConnectorEntry,
   type SyncConnectorId,
+  normalizeSearchQuery,
+  type SyncCategory,
 } from '@/features/sync/connector-catalog'
+import {
+  connectorCategory, connectorName, connectorSearchWords, externalConnectorPath, isListed,
+  type ExternalConnector,
+} from '@/features/sync/external-connectors'
+import { useExternalConnectors } from '@/features/sync/external-hooks'
 
 // Both are OAuth redirect URIs registered with the providers: they must stay under /sync.
 const BANK_CALLBACK_PATH = '/sync/callback'
 const LOUVE_CALLBACK_PATH = '/sync/louve/callback'
 
+const ExternalConnectorPanel = lazyWithRetry(() =>
+  import('@/components/sync/ExternalConnectorPanel').then((m) => ({ default: m.ExternalConnectorPanel })))
 const BankSyncTab = lazyWithRetry(() => import('./BankSyncTab').then((m) => ({ default: m.BankSyncTab })))
 
 /** Every connector's panel but the banks one, which takes a prop. A new id fails to type-check until it has one. */
@@ -84,6 +94,7 @@ export function SyncPage() {
   const [searchParams] = useSearchParams()
   const { pathname } = useLocation()
   const rawTab = searchParams.get('tab')
+  const externalId = searchParams.get('external')
   // The URL alone decides, so Back and Forward, deep links and the OAuth callbacks all land right.
   const entry = rawTab
     ? BY_ID.get(rawTab)
@@ -93,24 +104,41 @@ export function SyncPage() {
         ? BY_ID.get('banks')
         : undefined
   // An unknown `?tab=` (a connector since removed) falls back to the list rather than a blank page.
-  return entry ? <ConnectorPage entry={entry} /> : <ConnectionList />
+  if (entry) return <ConnectorPage entry={entry} />
+  return externalId ? <ExternalConnectorPage id={externalId} /> : <ConnectionList />
+}
+
+/** A group of the list: a category's built-in connectors, then the external ones declared in it. */
+interface ConnectionGroup {
+  key: string
+  titleKey: string
+  entries: SyncConnectorEntry[]
+  externals: ExternalConnector[]
 }
 
 function ConnectionList() {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const [query, setQuery] = useState('')
   const desktopUnavailable = useDesktopUnavailable()
+  const { connectors } = useExternalConnectors()
+  const language = i18n.resolvedLanguage ?? i18n.language ?? 'en'
 
-  const groups = useMemo(
-    () =>
-      SYNC_CATEGORIES.map((category) => ({
-        category,
-        entries: CONNECTOR_CATALOG.filter(
-          (c) => c.syncCategory === category && matchesConnectorSearch(c, query, t),
-        ),
-      })).filter((group) => group.entries.length > 0),
-    [query, t],
-  )
+  const groups = useMemo(() => {
+    const wanted = normalizeSearchQuery(query)
+    const externals = connectors.filter(
+      (c) => isListed(c) && normalizeSearchQuery(connectorSearchWords(c, language)).includes(wanted),
+    )
+    const of = (category: SyncCategory | undefined) => externals.filter((c) => connectorCategory(c) === category)
+    const listed: ConnectionGroup[] = SYNC_CATEGORIES.map((category) => ({
+      key: category,
+      titleKey: `sync.categories.${category}`,
+      entries: CONNECTOR_CATALOG.filter((c) => c.syncCategory === category && matchesConnectorSearch(c, query, t)),
+      externals: of(category),
+    }))
+    // An unavailable connector gives no category: what is left of it to remove comes last.
+    listed.push({ key: 'external', titleKey: 'sync.external.groupTitle', entries: [], externals: of(undefined) })
+    return listed.filter((group) => group.entries.length + group.externals.length > 0)
+  }, [connectors, language, query, t])
 
   return (
     <div className="space-y-6">
@@ -133,14 +161,14 @@ function ConnectionList() {
         // 1280px one column put the caret 900px from the name.
         <div className="@container">
           <div className="-mb-4 [&>*]:mb-4 [&>*]:break-inside-avoid @min-[42rem]:columns-2 @min-[42rem]:gap-4">
-            {groups.map(({ category, entries }) => (
-              <Card key={category} padding={5}>
+            {groups.map(({ key, titleKey, entries, externals }) => (
+              <Card key={key} padding={5}>
                 <List
                   className="picsou-list-ends-card"
                   density="compact"
                   edge="outset"
                   hasDividers
-                  header={<Heading level={2}>{t(`sync.categories.${category}`)}</Heading>}
+                  header={<Heading level={2}>{t(titleKey)}</Heading>}
                 >
                   {entries.map((connector) => (
                     <ConnectorRow
@@ -148,6 +176,9 @@ function ConnectionList() {
                       connector={connector}
                       unavailable={desktopUnavailable(connector.id)}
                     />
+                  ))}
+                  {externals.map((connector) => (
+                    <ExternalConnectorRow key={`external:${connector.id}`} connector={connector} />
                   ))}
                 </List>
               </Card>
@@ -186,6 +217,43 @@ function ConnectorRow({ connector, unavailable }: { connector: SyncConnectorEntr
         </span>
       }
     />
+  )
+}
+
+function ExternalConnectorRow({ connector }: { connector: ExternalConnector }) {
+  const { t } = useTranslation()
+  // Said on every row: a connector of the operator's is not one the project maintains. One that
+  // is unavailable says that instead: its group already says it is external.
+  const mark = t(connector.status === 'UNAVAILABLE' ? 'sync.external.unavailableLabel' : 'sync.external.badge')
+  return (
+    <ListItem
+      href={externalConnectorPath(connector.id)}
+      // The badge sits outside the link: its words join the link's name for a screen reader.
+      label={<span>{connectorName(connector)}<span className="sr-only">, {mark}</span></span>}
+      startContent={<ExternalConnectorDisc connector={connector} />}
+      endContent={
+        <span className="flex items-center gap-2">
+          <span aria-hidden="true" className="flex"><Badge label={mark} /></span>
+          <CaretRight className="size-4 text-muted-foreground" aria-hidden="true" />
+        </span>
+      }
+    />
+  )
+}
+
+/** One external connector's page. An id that is not listed (or no longer) falls back to the list. */
+function ExternalConnectorPage({ id }: { id: string }) {
+  const { connectors, isLoading } = useExternalConnectors()
+  const connector = connectors.find((c) => c.id === id)
+  if (isLoading) return <PanelFallback />
+  if (!connector || !isListed(connector)) return <ConnectionList />
+  return (
+    <div className="space-y-6">
+      <PageHeader title={connectorName(connector)} back={{ to: '/sync' }} />
+      <Suspense fallback={<PanelFallback />}>
+        <Card padding={5} className="max-w-2xl"><ExternalConnectorPanel connector={connector} /></Card>
+      </Suspense>
+    </div>
   )
 }
 

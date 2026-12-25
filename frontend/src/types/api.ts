@@ -406,6 +406,8 @@ export interface Account {
   listCollapsed: boolean
   /** Pinned to the viewer's dashboard as a favourite. Display-only; absent when not pinned. */
   dashboardPinned?: boolean
+  /** The id of the external connector (or of the script) that feeds the account; absent on any other. */
+  externalSource?: string
   /** Set only when the member owns less than all of it — the co-ownership badge signal. */
   sharePercent?: number | null
   /** Whether the viewer administers the account. Holding a share does not grant write access. */

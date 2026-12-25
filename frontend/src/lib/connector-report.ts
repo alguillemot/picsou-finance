@@ -88,6 +88,9 @@ export const KNOWN_CONNECTOR_ERROR_CODES: ReadonlySet<string> = new Set([
   'UPSTREAM_UNAVAILABLE',
   'INVALID_DATA',
   'INTERNAL_ERROR',
+  // The two an external connector adds: faults of its deployment, not of a provider.
+  'CONNECTOR_UNAVAILABLE',
+  'SIDECAR_UNAUTHORIZED',
   'HUMAN_VERIFICATION_REQUIRED',
   'ENABLE_BANKING_NOT_CONFIGURED',
   'ENABLE_BANKING_NO_ACCOUNTS',

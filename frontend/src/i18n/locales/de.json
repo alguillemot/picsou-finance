@@ -2577,6 +2577,54 @@
         "originNotSecure": "Louve Invest setzt voraus, dass Picsou über HTTPS erreichbar ist. Öffnen Sie Picsou über seine HTTPS-Adresse und verbinden Sie sich erneut."
       }
     },
+    "external": {
+      "badge": "Extern",
+      "groupTitle": "Externe Konnektoren",
+      "openOne": "Seite von {{name}} öffnen",
+      "connect": "Verbinden",
+      "reconnect": "Erneut verbinden",
+      "connecting": "Verbindung wird hergestellt…",
+      "validate": "Code bestätigen",
+      "validating": "Wird bestätigt…",
+      "active": "Verbindung aktiv",
+      "needsReconnect": "Erneute Verbindung erforderlich",
+      "unavailableLabel": "Konnektor nicht verfügbar",
+      "unavailable": "Dieser Konnektor ist derzeit nicht verfügbar.",
+      "askAdmin": "Informieren Sie den Administrator Ihrer Instanz.",
+      "adminCheck": "Seine Deklaration und seinen Container prüfen.",
+      "adminLink": "Zustand der externen Konnektoren anzeigen",
+      "sync": "Synchronisieren",
+      "queued": "Synchronisierung in der Warteschlange…",
+      "syncing": "Synchronisierung läuft…",
+      "onDemandOnly": "Dieser Konnektor synchronisiert nicht von selbst: Starten Sie die Synchronisierung selbst.",
+      "accountsLink": "Konten ansehen",
+      "clearSession": "Trennen",
+      "remove": "Verbindung entfernen",
+      "removeConfirm": "Diese Verbindung entfernen? Die bereits importierten Konten bleiben erhalten, werden aber nicht mehr aktualisiert.",
+      "appHint": "Diese Seite aktualisiert sich, sobald Sie bestätigt haben.",
+      "abandoned": "Anmeldung hier abgebrochen. Die Anfrage ist möglicherweise noch auf Ihrem Telefon aktiv: Wenn Sie sie bestätigen, wird die Verbindung trotzdem hergestellt.",
+      "errors": {
+        "unavailable": "{{name}} ist derzeit nicht verfügbar.",
+        "invalidCredentials": "{{name}} hat diese Zugangsdaten abgelehnt. Prüfen Sie sie und versuchen Sie es erneut.",
+        "invalidCode": "{{name}} hat diesen Code abgelehnt. Geben Sie ihn erneut ein.",
+        "attemptExpired": "Die Anmeldung bei {{name}} ist abgelaufen. Beginnen Sie erneut.",
+        "appTimeout": "Die Bestätigung in der App von {{name}} kam nicht rechtzeitig an. Beginnen Sie die Anmeldung erneut.",
+        "appCancelled": "Die Anmeldung wurde in der App von {{name}} abgelehnt.",
+        "mfaUnsupported": "{{name}} verlangt eine Überprüfung, die dieser Konnektor nicht durchführen kann.",
+        "actionRequired": "{{name}} wartet auf eine Aktion von Ihnen. Melden Sie sich auf der Website an, folgen Sie den Anweisungen und versuchen Sie es erneut.",
+        "captcha": "{{name}} verlangt eine Überprüfung, die Picsou nicht bestehen kann. Versuchen Sie es später erneut.",
+        "rateLimited": "Zu viele Versuche bei {{name}}. Warten Sie, bevor Sie es erneut versuchen.",
+        "rateLimitedRetryAfter": "Zu viele Versuche bei {{name}}. Versuchen Sie es in {{minutes}} Min. erneut.",
+        "sessionExpired": "Die Verbindung zu {{name}} ist nicht mehr gültig. Verbinden Sie sich erneut.",
+        "incomplete": "{{name}} hat unvollständige Daten geliefert. Nichts wurde geändert.",
+        "formatChanged": "Die Website von {{name}} hat sich geändert und der Konnektor kann sie nicht mehr lesen. Nichts wurde geändert.",
+        "invalidData": "{{name}} hat widersprüchliche Daten geliefert. Nichts wurde geändert.",
+        "upstreamUnavailable": "{{name}} antwortet nicht. Versuchen Sie es später erneut.",
+        "internal": "Im Konnektor {{name}} ist ein Fehler aufgetreten. Versuchen Sie es später erneut.",
+        "unauthorized": "Picsou darf {{name}} nicht erreichen.",
+        "unknown": "Die Verbindung zu {{name}} ist fehlgeschlagen. Versuchen Sie es erneut."
+      }
+    },
     "fortuneo": {
       "title": "Fortuneo",
       "login": "Login",
@@ -3325,7 +3373,14 @@
       "fixBuildIntro": "Beim Bau aus dem Quellcode, mit Compose v2.33 oder neuer (baut zuerst sidecar-python, sidecar-chromium und sidecar-camoufox):",
       "updateTitle": "Update verfügbar",
       "releaseNotes": "Versionshinweise",
-      "later": "Später"
+      "later": "Später",
+      "connectorUnauthorized": "Dieser externe Konnektor hat seinen Schlüssel abgelehnt.",
+      "connectorIncompatible": "Dieser externe Konnektor spricht eine andere Version des Vertrags.",
+      "connectorManifestInvalid": "Das Manifest dieses externen Konnektors verletzt den Vertrag.",
+      "connectorsLink": "Externe Konnektoren in den Einstellungen anzeigen",
+      "connectorUnreachable": "Dieser externe Konnektor antwortet nicht wie erwartet. Prüfen Sie, ob sein Container läuft und ob seine URL stimmt.",
+      "connectorsDescription": "Ein externer Konnektor, den ein Mitglied nutzt, funktioniert nicht.",
+      "connectorsIssuesTitle": "Externe Konnektoren"
     },
     "tabs": {
       "members": "Mitglieder & Zugriff",
@@ -3361,6 +3416,34 @@
       "address": "Adresse",
       "requestBody": "Gesendete Anfrage",
       "responseBody": "Erhaltene Antwort"
+    },
+    "externalConnectors": {
+      "title": "Externe Konnektoren",
+      "help": "Die in der Konfiguration der Instanz deklarierten Konnektoren. Sie werden dort deklariert und entfernt, nicht hier.",
+      "version": "Version {{version}}",
+      "connections_one": "{{count}} Mitglied verbunden",
+      "connections_other": "{{count}} Mitglieder verbunden",
+      "forget": "Verbindungen vergessen",
+      "forgetTitle": "Verbindungen zu {{name}} vergessen?",
+      "forgetConfirm": "Die für diesen Konnektor aufbewahrten Sitzungen werden gelöscht. Die Konten und ihr Verlauf bleiben. Um ihn wieder zu nutzen, muss sich jedes Mitglied erneut verbinden.",
+      "status": {
+        "READY": "Bereit",
+        "UNREACHABLE": "Nicht erreichbar",
+        "UNAUTHORIZED": "Schlüssel abgelehnt",
+        "INCOMPATIBLE": "Inkompatibel",
+        "MANIFEST_INVALID": "Ungültiges Manifest",
+        "REMOVED": "Nicht mehr deklariert",
+        "UNKNOWN": "Unbekannter Zustand"
+      },
+      "fix": {
+        "UNREACHABLE": "Keine Antwort. Prüfen, ob der Container läuft und die Adresse stimmt.",
+        "UNAUTHORIZED": "Der Konnektor hat seinen Schlüssel abgelehnt. Beiden Seiten denselben Schlüssel geben.",
+        "INCOMPATIBLE": "Er spricht Version {{version}} des Vertrags. Den Konnektor oder Picsou aktualisieren.",
+        "INCOMPATIBLE_UNSAID": "Er spricht eine andere Version des Vertrags. Den Konnektor oder Picsou aktualisieren.",
+        "MANIFEST_INVALID": "Sein Manifest verletzt den Vertrag. Diese Felder im Konnektor korrigieren.",
+        "REMOVED": "Er steht nicht mehr in der Konfiguration. Die mit ihm geöffneten Verbindungen bleiben ungenutzt erhalten: erneut deklarieren, um sie zu nutzen, oder sie vergessen.",
+        "UNKNOWN": "Diese Version von Picsou kennt diesen Zustand nicht. Picsou aktualisieren."
+      }
     }
   },
   "error": {

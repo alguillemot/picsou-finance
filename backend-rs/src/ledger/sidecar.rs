@@ -233,10 +233,16 @@ pub enum SidecarBank {
     /// holds only the refresh cookie, the device cookie and the subject. `INVALID_SESSION_STATE`
     /// ends the session, as a refresh cookie the sidecar cannot read can never be renewed.
     TradeRepublic,
+    /// A connector that lives outside the repository (#1264): one value whatever their number,
+    /// the session's `connector_id` saying which. Its codes are the contract's; its login is
+    /// never stored, so a session that ended waits for the member. It is no built-in bank, and
+    /// so is not in [`SidecarBank::ALL`]: what names a connector (its label, its source, its
+    /// account prefix) comes from the declaration, not from here.
+    External,
 }
 
 impl SidecarBank {
-    /// Every bank, in declaration order.
+    /// Every built-in bank, in declaration order. [`SidecarBank::External`] is not one.
     pub const ALL: &'static [SidecarBank] = &[
         SidecarBank::Amex,
         SidecarBank::Amundi,
@@ -279,6 +285,8 @@ impl SidecarBank {
             Self::PremiereBrique => "premiere-brique",
             Self::Sofidy => "sofidy",
             Self::TradeRepublic => "trade-republic",
+            // Each connector has a source of its own; this one names none of them.
+            Self::External => "external",
         }
     }
 
@@ -301,7 +309,8 @@ impl SidecarBank {
             | SidecarBank::Bricks
             | SidecarBank::Lbp
             | SidecarBank::PremiereBrique
-            | SidecarBank::TradeRepublic => matches!(error, SessionExpired | InvalidSessionState),
+            | SidecarBank::TradeRepublic
+            | SidecarBank::External => matches!(error, SessionExpired | InvalidSessionState),
             SidecarBank::Natixis | SidecarBank::Corum | SidecarBank::Linxea => {
                 matches!(error, SessionExpired | InvalidCredentials)
             }
@@ -348,6 +357,7 @@ impl SidecarBank {
             SidecarBank::PremiereBrique => "PREMIERE_BRIQUE",
             SidecarBank::Sofidy => "SOFIDY",
             SidecarBank::TradeRepublic => "TRADE_REPUBLIC",
+            SidecarBank::External => "EXTERNAL",
         }
     }
 
@@ -373,6 +383,7 @@ impl SidecarBank {
             SidecarBank::PremiereBrique => "premiere_brique_",
             SidecarBank::Sofidy => "sofidy_",
             SidecarBank::TradeRepublic => "tr_",
+            SidecarBank::External => "ext_",
         }
     }
 
@@ -397,6 +408,7 @@ impl SidecarBank {
             SidecarBank::PremiereBrique => "La Première Brique",
             SidecarBank::Sofidy => "Sofidy",
             SidecarBank::TradeRepublic => "Trade Republic",
+            SidecarBank::External => "External connector",
         }
     }
 
@@ -421,6 +433,8 @@ impl SidecarBank {
             SidecarBank::PremiereBrique => "premiere-brique-auth",
             SidecarBank::Sofidy => "sofidy-auth",
             SidecarBank::TradeRepublic => "tr-auth",
+            // No service of this name is configured: an external connector's URL is declared.
+            SidecarBank::External => "external-connector",
         }
     }
 
@@ -1093,6 +1107,65 @@ impl SidecarBank {
                 ),
                 (InternalError, "Trade Republic is temporarily unavailable"),
             ],
+            // The contract's own set. The connector's name is not known here: the app puts it
+            // in the sentence it shows.
+            SidecarBank::External => &[
+                (
+                    InvalidCredentials,
+                    "The connector's provider rejected the login",
+                ),
+                (
+                    InvalidOtp,
+                    "The connector's provider rejected the verification code",
+                ),
+                (
+                    AppValidationTimeout,
+                    "The confirmation in the provider's app was not given in time",
+                ),
+                (
+                    AppValidationCancelled,
+                    "The confirmation in the provider's app was refused",
+                ),
+                (
+                    MfaTypeUnsupported,
+                    "The provider asked for a second factor the connector cannot drive",
+                ),
+                (AuthAttemptExpired, "The authentication attempt expired"),
+                (
+                    ActionRequired,
+                    "The provider asks for something only the member can accept on its site",
+                ),
+                (
+                    CaptchaBlocked,
+                    "A captcha stopped the sign-in, try again later",
+                ),
+                (
+                    RateLimited,
+                    "The provider is rate-limiting requests, try again later",
+                ),
+                (SessionExpired, "The connector's session expired"),
+                (
+                    InvalidSessionState,
+                    "The stored connector session is unusable",
+                ),
+                (
+                    PortfolioIncomplete,
+                    "The connector could not read everything",
+                ),
+                (
+                    UpstreamFormatChanged,
+                    "The provider's website or API format changed",
+                ),
+                (
+                    InvalidData,
+                    "The connector returned data outside the contract",
+                ),
+                (
+                    UpstreamUnavailable,
+                    "The connector or its provider is temporarily unavailable",
+                ),
+                (InternalError, "The connector is temporarily unavailable"),
+            ],
         }
     }
 }
@@ -1110,6 +1183,7 @@ impl FromStr for SidecarBank {
         SidecarBank::ALL
             .iter()
             .copied()
+            .chain([SidecarBank::External])
             .find(|bank| bank.as_str() == value)
             .ok_or_else(|| UnknownVariant {
                 kind: "SidecarBank",

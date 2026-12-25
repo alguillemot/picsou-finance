@@ -2577,6 +2577,54 @@
         "originNotSecure": "Louve Invest necesita que Picsou se abra por HTTPS. Abre Picsou desde su dirección HTTPS y vuelve a conectar."
       }
     },
+    "external": {
+      "badge": "Externo",
+      "groupTitle": "Conectores externos",
+      "openOne": "Abrir la página de {{name}}",
+      "connect": "Conectar",
+      "reconnect": "Volver a conectar",
+      "connecting": "Conectando…",
+      "validate": "Validar el código",
+      "validating": "Validando…",
+      "active": "Conexión activa",
+      "needsReconnect": "Reconexión necesaria",
+      "unavailableLabel": "Conector no disponible",
+      "unavailable": "Este conector no está disponible por ahora.",
+      "askAdmin": "Avise al administrador de su instancia.",
+      "adminCheck": "Comprueba su declaración y su contenedor.",
+      "adminLink": "Ver el estado de los conectores externos",
+      "sync": "Sincronizar",
+      "queued": "Sincronización en espera…",
+      "syncing": "Sincronización en curso…",
+      "onDemandOnly": "Este conector no se sincroniza solo: inicie usted la sincronización.",
+      "accountsLink": "Ver las cuentas",
+      "clearSession": "Desconectar",
+      "remove": "Eliminar la conexión",
+      "removeConfirm": "¿Eliminar esta conexión? Las cuentas ya importadas se conservan, pero dejarán de actualizarse.",
+      "appHint": "Esta página se actualiza en cuanto haya validado.",
+      "abandoned": "Conexión abandonada aquí. La solicitud puede seguir activa en su teléfono: si la valida, la conexión se establecerá igualmente.",
+      "errors": {
+        "unavailable": "{{name}} no está disponible por ahora.",
+        "invalidCredentials": "{{name}} ha rechazado estas credenciales. Compruébelas e inténtelo de nuevo.",
+        "invalidCode": "{{name}} ha rechazado este código. Introdúzcalo de nuevo.",
+        "attemptExpired": "El intento de conexión con {{name}} ha caducado. Empiece de nuevo.",
+        "appTimeout": "La validación en la aplicación de {{name}} no llegó a tiempo. Empiece de nuevo la conexión.",
+        "appCancelled": "La conexión fue rechazada en la aplicación de {{name}}.",
+        "mfaUnsupported": "{{name}} pide una verificación que este conector no sabe hacer.",
+        "actionRequired": "{{name}} espera una acción por su parte. Inicie sesión en su sitio web, siga sus instrucciones e inténtelo de nuevo.",
+        "captcha": "{{name}} pide una verificación que Picsou no puede superar. Inténtelo más tarde.",
+        "rateLimited": "Demasiados intentos con {{name}}. Espere antes de volver a intentarlo.",
+        "rateLimitedRetryAfter": "Demasiados intentos con {{name}}. Inténtelo de nuevo en {{minutes}} min.",
+        "sessionExpired": "La conexión con {{name}} ya no es válida. Vuelva a conectarse.",
+        "incomplete": "{{name}} ha devuelto datos incompletos. No se ha modificado nada.",
+        "formatChanged": "El sitio web de {{name}} ha cambiado y el conector ya no puede leerlo. No se ha modificado nada.",
+        "invalidData": "{{name}} ha devuelto datos incoherentes. No se ha modificado nada.",
+        "upstreamUnavailable": "{{name}} no responde. Inténtelo más tarde.",
+        "internal": "El conector {{name}} ha encontrado un error. Inténtelo más tarde.",
+        "unauthorized": "Picsou no está autorizado a contactar con {{name}}.",
+        "unknown": "La conexión con {{name}} ha fallado. Inténtelo de nuevo."
+      }
+    },
     "fortuneo": {
       "title": "Fortuneo",
       "login": "Usuario",
@@ -3325,7 +3373,14 @@
       "fixBuildIntro": "Si compilas desde el código, con Compose v2.33 o posterior (construye primero sidecar-python, sidecar-chromium y sidecar-camoufox):",
       "updateTitle": "Actualización disponible",
       "releaseNotes": "Notas de la versión",
-      "later": "Más tarde"
+      "later": "Más tarde",
+      "connectorUnauthorized": "Este conector externo ha rechazado su clave.",
+      "connectorIncompatible": "Este conector externo habla otra versión del contrato.",
+      "connectorManifestInvalid": "El manifiesto de este conector externo no respeta el contrato.",
+      "connectorsLink": "Ver los conectores externos en los ajustes",
+      "connectorUnreachable": "Este conector externo no responde como se espera. Compruebe que su contenedor está en marcha y que su URL es correcta.",
+      "connectorsDescription": "Un conector externo que usa un miembro no funciona.",
+      "connectorsIssuesTitle": "Conectores externos"
     },
     "tabs": {
       "members": "Miembros y Acceso",
@@ -3361,6 +3416,34 @@
       "address": "Dirección",
       "requestBody": "Solicitud enviada",
       "responseBody": "Respuesta recibida"
+    },
+    "externalConnectors": {
+      "title": "Conectores externos",
+      "help": "Los conectores declarados en la configuración de la instancia. Se declaran y se retiran allí, no aquí.",
+      "version": "versión {{version}}",
+      "connections_one": "{{count}} miembro conectado",
+      "connections_other": "{{count}} miembros conectados",
+      "forget": "Olvidar las conexiones",
+      "forgetTitle": "¿Olvidar las conexiones con {{name}}?",
+      "forgetConfirm": "Las sesiones guardadas para este conector se eliminan. Las cuentas y su historial se quedan. Para volver a usarlo, cada miembro tendrá que conectarse de nuevo.",
+      "status": {
+        "READY": "Listo",
+        "UNREACHABLE": "Inaccesible",
+        "UNAUTHORIZED": "Clave rechazada",
+        "INCOMPATIBLE": "Incompatible",
+        "MANIFEST_INVALID": "Manifiesto no válido",
+        "REMOVED": "Ya no declarado",
+        "UNKNOWN": "Estado desconocido"
+      },
+      "fix": {
+        "UNREACHABLE": "Sin respuesta. Comprueba que el contenedor está en marcha y que la dirección es correcta.",
+        "UNAUTHORIZED": "El conector ha rechazado su clave. Da la misma clave a ambos lados.",
+        "INCOMPATIBLE": "Habla la versión {{version}} del contrato. Actualiza el conector o Picsou.",
+        "INCOMPATIBLE_UNSAID": "Habla otra versión del contrato. Actualiza el conector o Picsou.",
+        "MANIFEST_INVALID": "Su manifiesto no respeta el contrato. Corrige estos campos en el conector.",
+        "REMOVED": "Ya no está en la configuración. Las conexiones abiertas con él se conservan, sin uso: decláralo de nuevo para usarlas, u olvídalas.",
+        "UNKNOWN": "Esta versión de Picsou no conoce este estado. Actualiza Picsou."
+      }
     }
   },
   "error": {

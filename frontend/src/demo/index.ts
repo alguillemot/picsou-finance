@@ -1988,6 +1988,13 @@ handlers.set(key('POST', '/fortuneo/auth/complete'), () => demoFortuneoStatus)
 handlers.set(key('POST', '/fortuneo/sync'), () => demoFortuneoStatus)
 handlers.set(key('DELETE', '/fortuneo/session'), () => null)
 
+// Connectors that live outside the repository are the operator's to declare: the demo has none.
+handlers.set(key('GET', '/external-connectors'), () => [])
+handlers.set(key('GET', '/admin/external-connectors'), () => [])
+handlers.set(key('GET', '/external-connectors/:id/status'), () => ({
+  connected: false, isActive: false, syncStatus: 'IDLE',
+}))
+
 // The other sidecar providers: a session that was never opened.
 const demoIdleSidecar = {
   isActive: false,

@@ -34,6 +34,7 @@ import {
   freshnessLevel,
 } from '@/lib/utils'
 import type { Account, AccountType, PeerLoanOverviewEntry } from '@/types/api'
+import { ExternalConnectionAlertLine } from '@/components/sync/ExternalConnectionAlert'
 import { listedAmount } from './account-list'
 
 /**
@@ -102,6 +103,14 @@ function AccountMark({ account }: { account: Account }) {
  * sentence carry it, the old cards' green date told nothing until it went wrong.
  */
 function FigureAge({ account }: { account: Account }) {
+  const age = <SyncAge account={account} />
+  // A connection that no longer feeds the account says so, whatever the age of its figure: a
+  // session that ended an hour ago still reads "synced an hour ago".
+  if (account.externalSource) return <ExternalConnectionAlertLine account={account}>{age}</ExternalConnectionAlertLine>
+  return age
+}
+
+function SyncAge({ account }: { account: Account }) {
   const { t } = useTranslation()
   // Read once, then every five minutes: a tab left open crosses the threshold without a reload.
   const [now, setNow] = useState(() => Date.now())
