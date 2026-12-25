@@ -608,8 +608,8 @@ fn replaced() -> SyncError {
     error(SidecarErrorCode::AuthAttemptExpired, REPLACED)
 }
 
-/// Keeps the session the connector opened. One that a removal or a newer sign-in left without a
-/// place is signed out: nothing would hold it any more to do so later.
+/// Keeps the session the connector opened. One whose connection was removed meanwhile is signed
+/// out: nothing would hold it any more to do so later.
 async fn store(
     state: &AppState,
     connector: &Declared,
@@ -639,17 +639,8 @@ async fn store(
         .is_last(connector.id, member_id, turn);
     let removals = &state.connectors.removals;
     let removed = removals.removed_since(started, connector.owner().connection(), member_id);
-    // Another sign-in may hold the same session: one that is stored is in use.
-    let in_use = async || {
-        let stored = session::find(&state.db, connector.owner().key(), member_id).await;
-        stored.map_or(true, |stored| {
-            stored.is_some_and(|stored| {
-                let held = state.crypto.decrypt(&stored.session_state);
-                held.map_or(true, |held| held == plain)
-            })
-        })
-    };
-    if kept.is_err() && (!last || removed) && manifest.can_logout() && !in_use().await {
+    // Not when a newer sign-in took its place: a connector may answer both the same session.
+    if kept.is_err() && last && removed && manifest.can_logout() {
         ask_to_sign_out(state, connector, &plain, member_id).await;
     }
     kept

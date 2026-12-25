@@ -392,7 +392,7 @@ async fn connectors_in_use(state: &AppState) -> Vec<SidecarIssue> {
             let read = tokio::time::timeout(PROBE_TIMEOUT, read).await;
             // Not done in time says nothing by itself: what the last read said still holds.
             let read = read.ok().and_then(Result::ok);
-            let read = read.or_else(|| registry.latest(connector.id, state.clock.now()));
+            let read = read.or_else(|| registry.latest(connector.id));
             (connector, name, read)
         })
     });

@@ -1095,11 +1095,8 @@ async fn a_sign_in_the_member_gave_up_never_replaces_the_newer_one() {
     let row = stored(&app, "my-club", alice_id).await.expect("a session");
     let plain = app.state.crypto.decrypt(&row.session_state).unwrap();
     assert_eq!(plain, "session-of-second@example.org");
-    // The one given up is closed at the connector, and not the one in use.
-    assert_eq!(
-        received(&server, "/logout").await,
-        [json!({"sessionState": "session-of-first@example.org"})]
-    );
+    // The one given up is not signed out: for some connectors it is the one in use.
+    assert!(received(&server, "/logout").await.is_empty());
 }
 
 #[tokio::test]

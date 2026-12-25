@@ -286,10 +286,10 @@ impl Registry {
         manifests.get(id).filter(|kept| now < kept.until).cloned()
     }
 
-    /// What the last read said, unless it ran out too long ago: for an alert that does not wait
-    /// for the next one.
-    pub fn latest(&self, id: &str, now: DateTime<Utc>) -> Option<ManifestState> {
-        self.last(id, now - KEPT).map(|kept| kept.state)
+    /// What the last read said, however old: for an alert that does not wait for the next one.
+    pub fn latest(&self, id: &str) -> Option<ManifestState> {
+        let manifests = self.manifests.lock().unwrap_or_else(|e| e.into_inner());
+        manifests.get(id).map(|kept| kept.state.clone())
     }
 
     async fn read_manifest(&self, connector: &Declared) -> ManifestState {

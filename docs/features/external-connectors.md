@@ -161,8 +161,9 @@ with any 4xx or 5xx status; text beside it is never shown.
   never sent to what took the connector's place, not even to sign out. A new name is seen when the
   manifest is read again, 10 minutes later at most: an operator who puts another connector at
   the same URL gives it another key, which it then has to accept.
-- A session that a removal or a newer sign-in left without a place is signed out at the connector,
-  when it says it can.
+- A session opened while its connection was being removed is signed out at the connector, when it
+  says it can. One that a newer sign-in took the place of is only forgotten: a connector may
+  answer the same session to both.
 - No log quotes an answer of a connector, and no answer of Picsou repeats one: an error is one
   of the contract's codes, worded by Picsou. A connector that repeats a password in an error
   reaches neither a log nor the app.

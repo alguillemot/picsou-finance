@@ -124,6 +124,19 @@ async fn a_connector_that_is_wrong_is_said_so_and_stops_no_other() {
 }
 
 #[tokio::test]
+async fn requests_that_come_together_read_the_manifest_once() {
+    let slow = ResponseTemplate::new(200)
+        .set_body_json(manifest())
+        .set_delay(std::time::Duration::from_millis(500));
+    let server = connector(KEY, slow).await;
+    let app = app(&[("my-club", &server.uri(), KEY)]).await;
+    let (first, second) = tokio::join!(listed(&app), listed(&app));
+    assert_eq!(first[0]["status"], "READY");
+    assert_eq!(first, second);
+    assert_eq!(server.received_requests().await.unwrap().len(), 1);
+}
+
+#[tokio::test]
 async fn a_manifest_outside_the_contract_names_its_fields() {
     let mut broken = manifest();
     broken["name"] = json!("Trade Republic");
