@@ -39,6 +39,9 @@ interface ExternalConnectorPanelProps {
 /** A request the browser gave up on after its own limit, not one the network dropped. */
 const timedOut = (error: unknown) => (error as { code?: string } | null)?.code === 'ECONNABORTED'
 
+/** The refusals of a code after which the backend keeps the attempt (`ends_attempt`). */
+const KEEPS_ATTEMPT = ['INVALID_OTP', 'RATE_LIMITED', 'UPSTREAM_UNAVAILABLE', 'INTERNAL_ERROR', 'UNKNOWN']
+
 /**
  * Sign-in, second factor, sync and disconnect for a connector that lives outside the repository,
  * drawn from its manifest alone: no code, type or locale key belongs to one connector. Its texts
@@ -162,10 +165,10 @@ function Panel({ connector, onConnected }: ExternalConnectorPanelProps) {
         if (isLostRequest(failure) && !timedOut(failure)) return setLost(true)
         if (typed === undefined && timedOut(failure)) fail('APP_VALIDATION_TIMEOUT')
         else refuse(failure)
-        // A wrong code, a wait to observe or an answer that says nothing of the attempt leave
+        // A wrong code, a wait to observe, an outage or an answer that says nothing of the attempt leave
         // it open: the same one can be tried again, without spending a new sign-in.
         const failureCode = externalErrorCode(failure)
-        const open = typed !== undefined && ['INVALID_OTP', 'RATE_LIMITED', 'UNKNOWN'].includes(failureCode)
+        const open = typed !== undefined && KEEPS_ATTEMPT.includes(failureCode)
         if (!open) giveUp()
       },
     })

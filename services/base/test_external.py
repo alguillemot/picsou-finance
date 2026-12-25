@@ -142,9 +142,9 @@ class SnapshotTest(ContractCase):
             ({**CASH, "type": "SAVINGS"}, "only a CHECKING account is overdrawn"),
             ({**CASH, "cash": "1.00"}, "cash is only read with holdings"),
             ({**CASH, "balance": "1.00", "cash": "1.00", "holdings": []}, "cash is only read with holdings"),
-            ({**CASH, "history": [{"date": date.today().isoformat(), "balance": "1"}]}, "must be before today"),
+            ({**CASH, "history": [{"date": (date.today() + timedelta(days=2)).isoformat(), "balance": "1"}]}, "must be before today"),
             ({**CASH, "openedAt": "1900-01-01"}, "must be a date from 1901 to today"),
-            ({**CASH, "openedAt": (date.today() + timedelta(days=1)).isoformat()}, "must be a date from 1901 to today"),
+            ({**CASH, "openedAt": (date.today() + timedelta(days=2)).isoformat()}, "must be a date from 1901 to today"),
             ({**CASH, "holdings": [HOLDING]}, "holdings must be empty on this account type"),
             (portfolio({"holdings": None}), "holdings is required on this account type"),
             (changed(PORTFOLIO, "holdings", ...), "holdings is required on this account type"),
@@ -162,6 +162,13 @@ class SnapshotTest(ContractCase):
         ):
             with self.subTest(says=says):
                 self.assert_refused(Snapshot, snapshot(account), says)
+        # What the provider writes in a label is its own: only a manifest refuses what is not seen.
+        for label in ("Soft\u00adhyphen", "zero\u200bwidth", "\U0001f469\u200d\U0001f4bb"):
+            Snapshot.read(snapshot({**CASH, "name": label, "transactions": [{**OPERATION, "description": label}]}))
+            self.assert_refused(Manifest, {**MANIFEST, "name": label}, "printable characters")
+        # A day that is over in Picsou's time zone may not be over here.
+        yesterday = (date.today() - timedelta(days=1)).isoformat()
+        Snapshot.read(snapshot({**CASH, "openedAt": yesterday, "history": [{"date": yesterday, "balance": "1"}]}))
         # An empty list is read on every type; absent is read where an account is its balance.
         for account in ({**CASH, "holdings": []}, CASH, {**CASH, "type": "CROWDFUNDING", "balance": "5"}):
             Snapshot.model_validate(snapshot(account))

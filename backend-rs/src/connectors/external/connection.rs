@@ -115,11 +115,15 @@ impl Attempts {
 
     /// Takes the place of the member's sign-in in progress with this connector, if any.
     fn start(&self, connector: &'static str, member_id: i64, now: DateTime<Utc>) -> u64 {
+        // First the turn: an older sign-in that comes back to wait right now is no longer the last.
+        let turn = {
+            let mut turns = self.turns();
+            let turn = turns.entry((connector, member_id)).or_default();
+            *turn += 1;
+            *turn
+        };
         self.end_any(connector, member_id, now);
-        let mut turns = self.turns();
-        let turn = turns.entry((connector, member_id)).or_default();
-        *turn += 1;
-        *turn
+        turn
     }
 
     fn is_last(&self, connector: &'static str, member_id: i64, turn: u64) -> bool {
@@ -732,11 +736,11 @@ async fn finish(
     Ok(Status::of(Some(&stored)))
 }
 
-/// Only a code that may be typed again and an outage leave the attempt open: any other refusal
-/// would only be met again.
+/// Only a code that may be typed again, a wait to observe and an outage leave the attempt open:
+/// any other refusal would only be met again.
 fn ends_attempt(refused: &SyncError) -> bool {
-    use SidecarErrorCode::{InternalError, InvalidOtp, UpstreamUnavailable};
-    ![InvalidOtp, UpstreamUnavailable, InternalError]
+    use SidecarErrorCode::{InternalError, InvalidOtp, RateLimited, UpstreamUnavailable};
+    ![InvalidOtp, RateLimited, UpstreamUnavailable, InternalError]
         .iter()
         .any(|code| refused.code() == Some(code.as_str()))
 }

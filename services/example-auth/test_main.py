@@ -181,6 +181,15 @@ class ExampleConnectorTest(unittest.TestCase):
             self.post("/sync", {"sessionState": session}, "PORTFOLIO_INCOMPLETE", 502)
 
 
+    def test_a_snapshot_too_large_for_picsou_says_the_data_cannot_be_read(self):
+        session = self.sign_in()
+        large = copy.deepcopy(PROVIDER)
+        large["wallet"]["movements"] = [
+            {"ref": f"mv-{i}", "on": "2026-01-05", "label": "é" * 250, "kind": "TOP_UP", "cents": 100} for i in range(4500)]
+        with patch.object(Path, "read_text", return_value=json.dumps(large)):
+            self.post("/sync", {"sessionState": session}, "INVALID_DATA", 502)
+
+
 class SnapshotTest(unittest.TestCase):
     def test_cents_become_a_decimal_string_and_nothing_else_is_an_amount(self):
         self.assertEqual([snapshot.euros(cents) for cents in (0, 5, -1200, 1250000)],
@@ -231,6 +240,11 @@ class SnapshotTest(unittest.TestCase):
         del provider["deals"][1]
         order = snapshot.read(provider).accounts[0].transactions[2]
         self.assertEqual((order.holding_id, order.isin, order.name), ("deal-2188", "FR0019990001", "Northwind Energy"))
+
+    def test_a_fee_of_the_whole_account_names_no_position(self):
+        provider = copy.deepcopy(PROVIDER)
+        provider["statement"][3]["deal"] = None
+        self.assertIsNone(snapshot.read(provider).accounts[0].transactions[6].holding_id)
 
     def test_no_more_logos_are_sent_than_a_snapshot_carries(self):
         provider = copy.deepcopy(PROVIDER)

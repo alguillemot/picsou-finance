@@ -83,7 +83,8 @@ The contract itself is HTTP and JSON; another language works, without the kit.
    side and 48 KB at most, decodes it, writes it again and serves that from its own origin.
    `png_logo(bytes)` gives the text a `logo` field takes and raises when Picsou would refuse
    the image. A snapshot carries at most 100 images, a dark one counted apart, and 2 MB in all:
-   leave out the logos beyond, Picsou keeps the ones it has. Convert any other format when you build the connector, not at each sync:
+   leave out the logos beyond. Picsou keeps the ones it has, so another sync may send others;
+   the reference connector sends the first hundred and never the rest. Convert any other format when you build the connector, not at each sync:
 
    ```bash
    magick logo.svg -background none -resize 128x128 -strip logo.png   # ImageMagick
@@ -183,8 +184,9 @@ The contract itself is HTTP and JSON; another language works, without the kit.
   written `YYYY-MM-DD`, an amount of more than 28 digits. A connector has no reason to send one.
 - `PendingStore.take` hands an attempt over: release what it holds (a browser, an HTTP client)
   yourself when it ends, as `/complete` does in the reference connector.
-- A `history` point dated today is refused, and today is Picsou's: a connector whose clock is
-  ahead of Picsou's time zone leaves yesterday out too.
+- A `history` point dated today is refused, and today is Picsou's (`APP_TIMEZONE`). The models do
+  not know it and let a doubtful day through: leave today out yourself, and yesterday too when
+  the connector's clock is ahead of Picsou's.
 - A model reports a broken rule of several fields (a cost stated twice, an instrument named
   twice) on the object, where Picsou names one field.
 - The contract test looks for the values of `login` and `code` in every answer and log line:

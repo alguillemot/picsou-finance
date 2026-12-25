@@ -22,7 +22,7 @@ import logging
 import re
 import unicodedata
 import zlib
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from typing import Annotated, Any, Literal, Self
@@ -103,17 +103,21 @@ def _matching(pattern: str, says: str):
     return Annotated[str, AfterValidator(check)]
 
 
-# What hides or turns the text around it (zero width, direction): a name must not look like another.
-_UNSEEN = {0xAD, 0xFEFF, *range(0x200B, 0x2010), *range(0x2028, 0x202F), *range(0x2060, 0x206A)}
+# What hides, turns or leaves blank the text around it: a connector's name must not look like another's.
+_UNSEEN = {0xAD, 0x34F, 0x115F, 0x1160, 0x17B4, 0x17B5, *range(0x180B, 0x1810), *range(0x200B, 0x2010),
+           *range(0x2028, 0x202F), *range(0x2060, 0x2070), 0x2800, 0x3164, *range(0xFE00, 0xFE10), 0xFEFF, 0xFFA0,
+           *range(0xE0000, 0xE1000)}
 _UNSEEN = {chr(code) for code in _UNSEEN}
 
 
 def _text(limit: int, *, utf16: bool = False):
-    """1 to `limit` printable characters. The snapshot counts in UTF-16 units, as its columns do."""
+    """1 to `limit` printable characters. The snapshot counts in UTF-16 units, as its columns do,
+    and takes the provider's labels as they come: only the manifest refuses what is not seen."""
+    refused = frozenset() if utf16 else _UNSEEN
 
     def check(value: str) -> str:
         length = len(value.encode("utf-16-le")) // 2 if utf16 else len(value)
-        if not value.strip() or length > limit or any(unicodedata.category(c) == "Cc" or c in _UNSEEN for c in value):
+        if not value.strip() or length > limit or any(unicodedata.category(c) == "Cc" or c in refused for c in value):
             raise ValueError(f"must be 1 to {limit} printable characters")
         return value
 
@@ -173,14 +177,20 @@ def _dated(value: str) -> str:
     return value
 
 
+def _latest_today() -> date:
+    """The day it is where it comes first. Picsou's own time zone decides, and is not known here: a
+    day that may be over there is let through."""
+    return datetime.now(timezone(timedelta(hours=14))).date()
+
+
 def _past(value: str) -> str:
-    if date.fromisoformat(value) >= date.today():
+    if date.fromisoformat(value) >= _latest_today():
         raise ValueError("must be before today: today's point is the account's balance")
     return value
 
 
 def _opened(value: str) -> str:
-    if not date(1901, 1, 1) <= date.fromisoformat(value) <= date.today():
+    if not date(1901, 1, 1) <= date.fromisoformat(value) <= _latest_today():
         raise ValueError("must be a date from 1901 to today")
     return value
 

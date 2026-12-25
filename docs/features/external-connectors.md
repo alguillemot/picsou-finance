@@ -359,7 +359,7 @@ connector.
 | 422 | `errors` map, no code | a value of `fields` breaks the form (`errors["fields.email"]`), or a required one is missing |
 | 422 | `CONNECTOR_UNAVAILABLE` | the connector is not `READY` |
 | 422 | `INVALID_CREDENTIALS` | the provider refused the login: back to the form |
-| 422 | `INVALID_OTP` | wrong code: the same `processId` can try again, as after `UPSTREAM_UNAVAILABLE` and `INTERNAL_ERROR`; any other refusal ends the attempt |
+| 422 | `INVALID_OTP` | wrong code: the same `processId` can try again, as after `RATE_LIMITED`, `UPSTREAM_UNAVAILABLE` and `INTERNAL_ERROR`; any other refusal ends the attempt |
 | 422 | `AUTH_ATTEMPT_EXPIRED` | the `processId` is unknown or too old, or the connection was removed while the sign-in was on its way: back to the form |
 | 422 | `APP_VALIDATION_TIMEOUT`, `APP_VALIDATION_CANCELLED` | nobody approved in the app, or it was refused |
 | 422 | `MFA_TYPE_UNSUPPORTED` | the provider asked for a second factor the connector cannot drive |

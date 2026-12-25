@@ -31,6 +31,7 @@ from picsou_sidecar import PendingStore, configure_logging
 from picsou_sidecar.external import (
     AUTH_ATTEMPT_EXPIRED,
     INVALID_CREDENTIALS,
+    INVALID_DATA,
     INVALID_OTP,
     INVALID_SESSION_STATE,
     PORTFOLIO_INCOMPLETE,
@@ -150,7 +151,11 @@ async def sync(call: Session) -> dict:
         raise error(UPSTREAM_FORMAT_CHANGED) from None
     if snapshot.refusal() is not None:
         raise error(PORTFOLIO_INCOMPLETE)
-    return SyncAnswer(session_state=_new_session(), snapshot=snapshot).document()
+    try:
+        return SyncAnswer(session_state=_new_session(), snapshot=snapshot).document()
+    except ValueError:  # its message holds no value, but says no more than this
+        log.warning("The snapshot is larger than Picsou reads")
+        raise error(INVALID_DATA, 502) from None
 
 
 @app.post("/logout", status_code=204)

@@ -1102,7 +1102,7 @@ async fn a_code_is_not_sent_to_what_took_the_connectors_place_nor_after_a_final_
     let (alice, _) = member(&app, "alice").await;
     let challenge = json!({"mfaRequired": true, "processId": "their-process-1", "mfaType": "OTP"});
     let _initiate = answers(&server, KEY, "/initiate", ok(challenge)).await;
-    let _complete = answers(&server, KEY, "/complete", refusal(403, "CAPTCHA_BLOCKED")).await;
+    let waits = answers(&server, KEY, "/complete", refusal(429, "RATE_LIMITED")).await;
     let complete = async |process_id: &Value| {
         let body = json!({"processId": process_id, "code": CODE});
         let route = "/api/external-connectors/my-club/auth/complete";
@@ -1110,8 +1110,14 @@ async fn a_code_is_not_sent_to_what_took_the_connectors_place_nor_after_a_final_
     };
     let expired = (422, json!("AUTH_ATTEMPT_EXPIRED"));
 
-    // A refusal a new code would only meet again ends the attempt.
+    // A wait to observe leaves the attempt open; a refusal a new code would only meet again ends it.
     let started = sign_in(&alice, "my-club", "ada@example.org").await.json();
+    assert_eq!(
+        complete(&started["processId"]).await,
+        (422, json!("RATE_LIMITED"))
+    );
+    drop(waits);
+    let _complete = answers(&server, KEY, "/complete", refusal(403, "CAPTCHA_BLOCKED")).await;
     assert_eq!(
         complete(&started["processId"]).await,
         (422, json!("CAPTCHA_BLOCKED"))
@@ -1125,7 +1131,7 @@ async fn a_code_is_not_sent_to_what_took_the_connectors_place_nor_after_a_final_
     let _second = serves(renamed).await;
     app.clock.advance(Duration::from_secs(11 * 60));
     assert_eq!(complete(&started["processId"]).await, expired);
-    assert_eq!(received(&server, "/complete").await.len(), 1);
+    assert_eq!(received(&server, "/complete").await.len(), 2);
 }
 
 #[tokio::test]

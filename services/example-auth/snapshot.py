@@ -112,7 +112,7 @@ def _paid(line: dict) -> Operation:
         description=line["label"],
         amount=euros(line["cents"]),
         type=STATEMENT[line["kind"]],
-        **(_instrument(line) if "deal" in line else {}),
+        **(_instrument(line) if line.get("deal") is not None else {}),
     )
 
 
@@ -129,7 +129,8 @@ def read(provider: dict) -> Snapshot:
     connector knows (`/sync` in main.py names them): nothing is ever half read."""
     wallet = provider["wallet"]
     holdings = [_holding(deal) for deal in provider["deals"]]
-    # A snapshot carries so many images and no more. Picsou keeps the ones it has for the others.
+    # A snapshot carries so many images and no more: the positions beyond stay without theirs. A
+    # connector whose members hold more sends others at another sync, Picsou keeps what it has.
     for holding in [holding for holding in holdings if holding.logo][MAX_LOGOS:]:
         holding.logo = None
     return Snapshot(

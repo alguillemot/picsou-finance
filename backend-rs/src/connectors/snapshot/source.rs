@@ -29,17 +29,26 @@ pub fn source_of(external_account_id: &str) -> Option<&str> {
     is_source_id(source).then_some(source)
 }
 
-/// Whether a character is seen: neither a control nor one that hides or turns the text around it
-/// (zero width, direction), with which a name could look like a built-in connector's.
+/// Whether a character is seen: neither a control nor one that hides, turns or leaves blank the
+/// text around it (zero width, direction, fillers), with which a name could look like another.
 pub fn is_shown(c: char) -> bool {
     !c.is_control()
-        && !matches!(c, '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
-            | '\u{2060}'..='\u{2069}' | '\u{feff}')
+        && !matches!(c, '\u{ad}' | '\u{34f}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}'
+            | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}' | '\u{2800}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}'
+            | '\u{feff}' | '\u{ffa0}' | '\u{e0000}'..='\u{e0fff}')
 }
 
-/// What joins the letters of some scripts and the parts of an emoji: unseen, but a name may need
-/// one. They are left out when it is compared with the built-in connectors'.
-const JOINERS: [char; 2] = ['\u{200c}', '\u{200d}'];
+/// What joins the letters of some scripts and the parts of an emoji, or picks the emoji's colour:
+/// unseen, but a script's name may need one.
+const JOINERS: [char; 3] = ['\u{200c}', '\u{200d}', '\u{fe0f}'];
+
+/// A name as it reads: without what joins, every blank a plain space.
+fn as_read(name: &str) -> String {
+    let seen = name.replace(JOINERS, "");
+    seen.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// The colour of a new account whose source gives none.
 const COLOR: &str = "#6b7280";
 
@@ -90,7 +99,8 @@ impl ExternalSource {
             );
         }
         let name = provider.trim();
-        if name.replace(JOINERS, "").trim().is_empty()
+        let read = as_read(name);
+        if read.is_empty()
             || name.encode_utf16().count() > PROVIDER_MAX
             || !name.chars().all(|c| is_shown(c) || JOINERS.contains(&c))
         {
@@ -98,7 +108,7 @@ impl ExternalSource {
                 "provider".to_owned(),
                 format!("must be 1 to {PROVIDER_MAX} printable characters"),
             );
-        } else if providers::is_built_in_name(&name.replace(JOINERS, "")) {
+        } else if providers::is_built_in_name(&read) {
             // Built-in code still finds accounts by this name alone: an account carrying it
             // would be written to, restored or valued as one of that connector's.
             found.add(
@@ -180,6 +190,9 @@ mod tests {
             ("my-club", "\u{202e}My Club", "provider"),
             ("my-club", "Trade\u{200d} Republic", "provider"),
             ("my-club", "\u{200d}", "provider"),
+            ("my-club", "Trade\u{a0}Republic", "provider"),
+            ("my-club", "Trade\u{fe0f}  Republic", "provider"),
+            ("my-club", "My\u{3164}Club", "provider"),
         ] {
             let Err(Refusal::Invalid(errors)) = ExternalSource::new(id, provider) else {
                 panic!("accepted: {id} / {provider}");
