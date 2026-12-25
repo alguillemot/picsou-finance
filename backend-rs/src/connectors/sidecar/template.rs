@@ -707,14 +707,15 @@ impl<S: SyncStrategy> SyncTemplate<S> {
                     "Could not queue scheduled {label} sync (member={member_id}; code={code})"
                 );
                 // By its bank: the source of an external connector is its own, and names none.
-                let bank = self.owner.bank.source();
-                let classified = SourceSyncResult::from_sync_exception(bank, Some(&code), None);
-                let message = if classified.status == SyncStatus::NeedsReauth {
-                    code
+                let bank = self.owner.bank;
+                let ended = bank
+                    .parse(Some(&code))
+                    .is_some_and(|code| bank.needs_reauth(code));
+                if ended {
+                    result_of(source, SyncStatus::NeedsReauth, &code)
                 } else {
-                    "Sync failed".to_owned()
-                };
-                result_of(source, classified.status, &message)
+                    result_of(source, SyncStatus::Failed, "Sync failed")
+                }
             }
             Err(AppError::Status { status, .. })
                 if status == http::StatusCode::UNPROCESSABLE_ENTITY =>

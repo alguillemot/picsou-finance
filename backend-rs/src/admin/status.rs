@@ -365,28 +365,34 @@ async fn probe_in_use(state: &AppState) -> Vec<SidecarIssue> {
         .map(|(name, base)| probe(state, name, base));
     // Side by side: what is wrong with one hides nothing of the other. The connectors have what
     // the counts left of the deadline, short of its end, past which nothing at all is told.
-    let left = (OVERALL_DEADLINE - DEADLINE_MARGIN).saturating_sub(started.elapsed());
+    let until = started + OVERALL_DEADLINE - DEADLINE_MARGIN;
     let (probed, connectors) = tokio::join!(
         futures::future::join_all(probes),
-        tokio::time::timeout(left, connectors_in_use(state)),
+        connectors_in_use(state, until),
     );
     let mut issues: Vec<SidecarIssue> = probed.into_iter().flatten().collect();
     issues.sort_by(|a, b| a.sidecar.cmp(b.sidecar));
-    issues.extend(connectors.unwrap_or_default());
+    issues.extend(connectors);
     issues
 }
 
 /// The declared connectors a member is connected to and that are not ready, in the order of
 /// the declaration. One nobody uses raises nothing, and a failed count raises nothing either.
-async fn connectors_in_use(state: &AppState) -> Vec<SidecarIssue> {
+/// Answers by `until`.
+async fn connectors_in_use(
+    state: &AppState,
+    until: tokio::time::Instant,
+) -> Vec<SidecarIssue> {
     let registry = &state.connectors.external;
     if registry.declared().is_empty() {
         return Vec::new();
     }
-    let Ok(connected) = session::external_connections(&state.db).await else {
+    let counted = tokio::time::timeout_at(until, session::external_connections(&state.db)).await;
+    let Ok(Ok(connected)) = counted else {
         tracing::warn!("instance-status.connectors.count-failed");
         return Vec::new();
     };
+    let read_by = until.min(tokio::time::Instant::now() + PROBE_TIMEOUT);
     let in_use = registry.declared().iter().filter_map(|connector| {
         let (_, name, _) = connected.iter().find(|(id, ..)| id == connector.id)?;
         Some(async move {
@@ -396,7 +402,7 @@ async fn connectors_in_use(state: &AppState) -> Vec<SidecarIssue> {
                 let registry = &own.connectors.external;
                 registry.manifest(&asked, &own.clock).await
             });
-            let read = tokio::time::timeout(PROBE_TIMEOUT, read).await;
+            let read = tokio::time::timeout_at(read_by, read).await;
             // Not done in time says nothing by itself: what the last read said still holds.
             let read = read.ok().and_then(Result::ok);
             let read = read.or_else(|| registry.latest(connector.id));
