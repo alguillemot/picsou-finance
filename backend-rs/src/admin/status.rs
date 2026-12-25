@@ -384,10 +384,10 @@ async fn connectors_in_use(state: &AppState) -> Vec<SidecarIssue> {
         let (_, name, _) = connected.iter().find(|(id, ..)| id == connector.id)?;
         Some(async move {
             // A slow one is read to its end beside this answer, which the next one then knows.
-            let (state, asked) = (state.clone(), connector.clone());
+            let (own, asked) = (state.clone(), connector.clone());
             let read = tokio::spawn(async move {
-                let registry = &state.connectors.external;
-                registry.manifest(&asked, &state.clock).await
+                let registry = &own.connectors.external;
+                registry.manifest(&asked, &own.clock).await
             });
             let read = tokio::time::timeout(PROBE_TIMEOUT, read).await;
             // Not done in time says nothing by itself: what the last read said still holds.
