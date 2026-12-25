@@ -390,18 +390,20 @@ async fn connectors_in_use(state: &AppState) -> Vec<SidecarIssue> {
                 registry.manifest(&asked, &state.clock).await
             });
             let read = tokio::time::timeout(PROBE_TIMEOUT, read).await;
+            // Not done in time says nothing by itself: what the last read said still holds.
             let read = read.ok().and_then(Result::ok);
-            (connector, name, read.unwrap_or(ManifestState::Unreachable))
+            let read = read.or_else(|| registry.latest(connector.id));
+            (connector, name, read)
         })
     });
     let mut issues = Vec::new();
     for (connector, name, manifest) in futures::future::join_all(in_use).await {
         let code = match manifest {
-            ManifestState::Ready(_) => continue,
-            ManifestState::Unreachable => IssueCode::ConnectorUnreachable,
-            ManifestState::Unauthorized => IssueCode::ConnectorUnauthorized,
-            ManifestState::Incompatible(_) => IssueCode::ConnectorIncompatible,
-            ManifestState::Invalid(_) => IssueCode::ConnectorManifestInvalid,
+            Some(ManifestState::Ready(_)) | None => continue,
+            Some(ManifestState::Unreachable) => IssueCode::ConnectorUnreachable,
+            Some(ManifestState::Unauthorized) => IssueCode::ConnectorUnauthorized,
+            Some(ManifestState::Incompatible(_)) => IssueCode::ConnectorIncompatible,
+            Some(ManifestState::Invalid(_)) => IssueCode::ConnectorManifestInvalid,
         };
         issues.push(SidecarIssue {
             code,

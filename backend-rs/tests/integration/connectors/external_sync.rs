@@ -580,8 +580,21 @@ async fn a_connector_in_use_that_is_not_ready_is_an_issue_of_the_instance() {
     connect(&app, &alice, "my-club").await;
     assert_eq!(issues(&administrator).await, json!([]));
 
-    // The connector a member is connected to refuses the key, then stops answering.
+    // One that is only slow is not said to be down.
     drop(serves);
+    let slow = wiremock::Mock::given(wiremock::matchers::method("GET"))
+        .and(wiremock::matchers::path("/manifest"))
+        .respond_with(ok(manifest()).set_delay(Duration::from_millis(2500)))
+        .mount_as_scoped(&server)
+        .await;
+    app.clock.advance(Duration::from_secs(11 * 60));
+    let administrator = app.login_admin().await;
+    assert_eq!(issues(&administrator).await, json!([]));
+    // Its read ends beside the answer, before the next check.
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    drop(slow);
+
+    // The connector a member is connected to refuses the key, then stops answering.
     let refuses = wiremock::Mock::given(wiremock::matchers::method("GET"))
         .and(wiremock::matchers::path("/manifest"))
         .respond_with(
@@ -592,6 +605,7 @@ async fn a_connector_in_use_that_is_not_ready_is_an_issue_of_the_instance() {
         .mount_as_scoped(&server)
         .await;
     app.clock.advance(Duration::from_secs(11 * 60));
+    let administrator = app.login_admin().await;
     assert_eq!(
         issues(&administrator).await,
         json!([{"code": "CONNECTOR_UNAUTHORIZED", "sidecar": "my-club", "expectedBase": null, "name": "My Club"}])

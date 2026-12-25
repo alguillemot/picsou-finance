@@ -57,7 +57,9 @@ its members' connections kept (what the dialog calls it by):
 `CONNECTOR_UNREACHABLE`, `CONNECTOR_UNAUTHORIZED`, `CONNECTOR_INCOMPATIBLE` or
 `CONNECTOR_MANIFEST_INVALID`, after the built-in services and in the order of the declaration.
 The codes are its own: a declared connector that does not answer is not a
-`SIDECAR_UNREACHABLE`, whose fix is Picsou's images. The dialog says each in a sentence and
+`SIDECAR_UNREACHABLE`, whose fix is Picsou's images. A connector that is
+only slow is not reported: past 2 seconds, the last state read is the one that counts. The dialog
+says each in a sentence, in a section of its own, and
 links to the connectors' card in Settings; following the link counts as having read the
 alert. The `docker compose` commands are shown only when a built-in service is at fault:
 pulling Picsou's images does not fix a container of the operator's own. When nothing else is

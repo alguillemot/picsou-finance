@@ -31,7 +31,7 @@ pub fn source_of(external_account_id: &str) -> Option<&str> {
 
 /// Whether a character is seen: neither a control nor one that hides, turns or leaves blank the
 /// text around it (zero width, direction, fillers), with which a name could look like another.
-pub fn is_shown(c: char) -> bool {
+fn is_shown(c: char) -> bool {
     !c.is_control()
         && !matches!(c, '\u{ad}' | '\u{34f}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}'
             | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
@@ -42,6 +42,11 @@ pub fn is_shown(c: char) -> bool {
 /// What joins the letters of some scripts and the parts of an emoji, or picks the emoji's colour:
 /// unseen, but a script's name may need one.
 const JOINERS: [char; 3] = ['\u{200c}', '\u{200d}', '\u{fe0f}'];
+
+/// Whether a text a source gives to be shown may hold the character.
+pub fn is_printable(c: char) -> bool {
+    is_shown(c) || JOINERS.contains(&c)
+}
 
 /// A name as it reads: without what joins, every blank a plain space.
 fn as_read(name: &str) -> String {
@@ -102,7 +107,7 @@ impl ExternalSource {
         let read = as_read(name);
         if read.is_empty()
             || name.encode_utf16().count() > PROVIDER_MAX
-            || !name.chars().all(|c| is_shown(c) || JOINERS.contains(&c))
+            || !name.chars().all(is_printable)
         {
             found.add(
                 "provider".to_owned(),

@@ -3378,7 +3378,7 @@
       "connectorIncompatible": "Dieser externe Konnektor spricht eine andere Version des Vertrags.",
       "connectorManifestInvalid": "Das Manifest dieses externen Konnektors verletzt den Vertrag.",
       "connectorsLink": "Externe Konnektoren in den Einstellungen anzeigen",
-      "connectorUnreachable": "Dieser externe Konnektor antwortet nicht.",
+      "connectorUnreachable": "Dieser externe Konnektor antwortet nicht wie erwartet. Prüfen Sie, ob sein Container läuft und ob seine URL stimmt.",
       "connectorsDescription": "Ein externer Konnektor, den ein Mitglied nutzt, funktioniert nicht.",
       "connectorsIssuesTitle": "Externe Konnektoren"
     },

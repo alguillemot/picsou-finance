@@ -33,15 +33,16 @@ APP_EXTERNAL_CONNECTOR_KEY_OTHER=<another key>
   the key of every account the connector writes (`ext_<id>_…`): changing it later starts over.
 - Each connector has a key of its own, in `APP_EXTERNAL_CONNECTOR_KEY_<ID>` (the id in capitals,
   dashes as underscores). A third-party container never learns the key of the built-in sidecars
-  (`APP_SIDECAR_API_KEY`), nor another connector's. On the connector's side it is the key its
-  sidecar already reads.
+  (`APP_SIDECAR_API_KEY`), nor another connector's. The connector compares it
+  with the `X-Picsou-Sidecar-Key` header of every call and answers 401 to any other.
 - The URL follows the rule of the built-in sidecars: plain `http://` only to the same machine or
   a Compose service name, `https://` for anything else, no credentials, query or fragment.
 
 Picsou does not start when the declaration is badly written, and says which variable is wrong,
-never its value (neither an URL, which may hold a login, nor what stands in the place of an id): an entry that is not `<id>=<url>`, a malformed or repeated id, a missing key, a
-key under 32 characters or with anything but ASCII letters, digits and punctuation, a key equal to `APP_SIDECAR_API_KEY` or to another connector's, a URL
-the rule above refuses. That is the only case where a connector stops Picsou.
+never its value (neither an URL, which may hold a login, nor what stands in the place of an id):
+an entry that is not `<id>=<url>`, a malformed or repeated id, a missing key, a key under 32
+characters or with anything but ASCII letters, digits and punctuation, a key equal to
+`APP_SIDECAR_API_KEY` or to another connector's, a URL the rule above refuses. That is the only case where a connector stops Picsou.
 When at least one connector is declared, startup logs that they are experimental, with their ids.
 
 ### What a connector says of itself
@@ -69,6 +70,12 @@ its own components.
 | `capabilities` | optional | `transactions`, `logout`, `unattendedSync` |
 | `timeouts` | optional | `initiateSeconds` (at most 180), `completeSeconds` (300), `syncSeconds` (600) |
 
+An `id` of a field is 1 to 30 letters or digits and starts with a lowercase letter; one of a second
+factor is 1 to 30 capital letters, digits or `_` and starts with a letter. A `version` has at most 20
+characters, a keyword 30, a label and an option's value 60, a `hint` 200. A `select` has 1 to 30
+options, the `length` of a code is 1 to 12. Left out, `required`, `numeric` and every capability are
+false, `initiateSeconds` and `completeSeconds` are 120 and `syncSeconds` 300.
+
 ### The connector's logo
 
 A manifest may carry the connector's mark, `logo`, and the same mark drawn for a dark
@@ -95,7 +102,7 @@ connector that is not ready, or sent no logo, answers 404. The list of connector
 |---|---|---|
 | `READY` | the manifest is inside the contract; `name` and `version` are shown | nothing |
 | `UNREACHABLE` | no answer in 5 s, a redirect, or an answer that is not a 200 | check that the container runs and the URL is right |
-| `UNAUTHORIZED` | the connector refused its key | give both sides the same key |
+| `UNAUTHORIZED` | the connector answered 401: it refused its key | give both sides the same key |
 | `INCOMPATIBLE` | it speaks another `contractVersion` | update the connector or Picsou |
 | `MANIFEST_INVALID` | its manifest breaks the contract; `errors` names each field | fix the connector |
 | `REMOVED` | the connector is no longer declared, while members still hold a connection to it; `name` is the one it had | declare it again, or remove what it left (below) |
@@ -126,6 +133,19 @@ same name, it finds them. `DELETE /api/admin/external-connectors/{id}/sessions` 
 (`204`); it answers `409` for a connector that is still declared, whose connections are each
 member's to remove.
 
+### What Picsou asks of a connector
+
+Each call is a `POST` with a JSON body, the key and the contract's two headers. An unknown field of a
+body is to be ignored. A failure is `{"detail": "<CODE>"}`, a code of [the table below](#the-api-the-app-builds-on),
+with any 4xx or 5xx status; text beside it is never shown.
+
+| Call | Body | Answer |
+|---|---|---|
+| `/initiate` | `{"fields": {"<id>": "<value>"}, "locale": "fr"}` | `{"mfaRequired": false, "sessionState": "…"}`, or `{"mfaRequired": true, "processId": "…", "mfaType": "<id of a second factor>"}`, a `processId` of at most 200 bytes |
+| `/complete` | `{"processId": "…", "code": "…"}`, `code` absent for an `app` factor | `{"sessionState": "…"}` |
+| `/logout` | `{"sessionState": "…"}` | any 2xx; asked only with `capabilities.logout` |
+| `/sync` | `{"sessionState": "…"}` | `{"sessionState": "…", "snapshot": {…}}`, the [snapshot](./snapshot-contract.md) |
+
 ### What is kept of a sign-in, and what is not
 
 - What a member types in the form goes to the connector in the body of one call and nowhere
@@ -136,7 +156,11 @@ member's to remove.
 - A session remembers the connector it was opened with: its URL (path included, and which
   holds no credential) and its name. When either is no longer the one declared, the
   session is set aside (`isActive: false`, `SESSION_EXPIRED`) before anything reads it, and is
-  never sent to what took the connector's place, not even to sign out.
+  never sent to what took the connector's place, not even to sign out. A new name is seen when the
+  manifest is read again, 10 minutes later at most: an operator who puts another connector at
+  the same URL gives it another key, which it then has to accept.
+- A session that a removal or a newer sign-in left without a place is signed out at the connector,
+  when it says it can.
 - No log quotes an answer of a connector, and no answer of Picsou repeats one: an error is one
   of the contract's codes, worded by Picsou. A connector that repeats a password in an error
   reaches neither a log nor the app.
@@ -243,14 +267,15 @@ show it, and the member's own connection.
 - Every value of `fields` is a JSON string, a `numeric` field and a `select` (the `value` of the
   chosen option) included. Values are sent as typed, not trimmed.
 - An optional field left empty is left out; `""` reads the same. A required one that is missing
-  or `""`, a value outside `minLength`/`maxLength`, a `select` value that is not one of its
-  options, or an id the form does not have, is a 422 whose `errors` key is `fields.<id>`.
+  or `""`, a value outside `minLength`/`maxLength` or a `select` value that is not one of its
+  options is a 422 whose `errors` key is `fields.<id>`. An id the form does not have is reported on
+  `fields`, without its name.
 - A `select` has 1 to 30 options and no default: the app starts on an empty choice.
 - A new `POST …/auth` replaces the member's sign-in in progress with this connector: the earlier
   `processId` then answers `AUTH_ATTEMPT_EXPIRED`, and an earlier call still waiting for the
   connector stores nothing when it ends. Abandoning one needs no call.
-- Each `POST …/auth` counts in the sign-in budget (3 in 15 minutes per address and connector),
-  whether it replaces an attempt or not; `auth/complete` has a budget of its own (10 in 15
+- Each `POST …/auth` sent to the connector counts in the sign-in budget (3 in 15 minutes per
+  address and connector), whether it replaces an attempt or not; a form that is refused does not; `auth/complete` has a budget of its own (10 in 15
   minutes).
 
 It answers `200` with either
@@ -281,10 +306,13 @@ to `completeSeconds`. It answers `200` with the status below.
 - A `code` is 1 to 64 characters. When the factor gives a `length`, the app asks for exactly
   that many; without one it asks for 1 to 12. `numeric` is false unless the factor says true.
   Whether the code is the right one is the connector's answer (`INVALID_OTP`).
-- The sign-in is finished on the server whether or not the app is still listening. If the
-  request is lost (a phone that slept), the app polls the status until it reads `connected`, or
-  until `completeSeconds` have passed since it sent the request: after that the attempt is over
-  and a new sign-in is needed.
+- The sign-in is finished on the server whether or not the app is still listening, up to 5 seconds
+  after `completeSeconds`. If the request is lost (a phone that slept), the app polls the status:
+  an `isActive` that turns true says the member is signed in. It says nothing when it was true
+  before, and neither does `connected`, true for a session that is over: the app then waits for
+  another `lastSyncStartedAt`, or until that time has passed.
+- One call at a time: a second one while the connector is being asked answers `RATE_LIMITED` and
+  changes nothing.
 
 **`GET /api/external-connectors/{id}/status`** answers for any declared connector, `READY` or
 not: it reads what is stored.

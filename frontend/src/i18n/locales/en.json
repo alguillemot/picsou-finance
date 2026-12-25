@@ -3797,7 +3797,7 @@
       "connectorIncompatible": "This external connector speaks another version of the contract.",
       "connectorManifestInvalid": "The manifest of this external connector breaks the contract.",
       "connectorsLink": "See the external connectors in the settings",
-      "connectorUnreachable": "This external connector is not responding.",
+      "connectorUnreachable": "This external connector does not answer as expected. Check that its container is running and that its URL is right.",
       "connectorsDescription": "An external connector a member uses is not working.",
       "connectorsIssuesTitle": "External connectors"
     },

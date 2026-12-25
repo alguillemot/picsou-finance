@@ -979,6 +979,7 @@ async fn removing_a_connection_wins_over_a_sign_in_on_its_way() {
     let (alice, alice_id) = member(&app, "alice").await;
     let slow = ok(json!({"sessionState": SESSION})).set_delay(Duration::from_millis(1500));
     let _initiate = answers(&server, KEY, "/initiate", slow).await;
+    let _logout = answers(&server, KEY, "/logout", ResponseTemplate::new(204)).await;
     // The manifest is read once before, so that the sign-in reaches the connector at once.
     assert_eq!(
         alice.get("/api/external-connectors").send().await.status,
@@ -1000,6 +1001,11 @@ async fn removing_a_connection_wins_over_a_sign_in_on_its_way() {
         (422, json!("AUTH_ATTEMPT_EXPIRED"))
     );
     assert!(stored(&app, "my-club", alice_id).await.is_none());
+    // The session opened all the same is closed: nothing holds it any more.
+    assert_eq!(
+        received(&server, "/logout").await,
+        [json!({"sessionState": SESSION})]
+    );
 }
 
 /// The code of an answer that refuses, and its status.
@@ -1132,6 +1138,33 @@ async fn a_code_is_not_sent_to_what_took_the_connectors_place_nor_after_a_final_
     app.clock.advance(Duration::from_secs(11 * 60));
     assert_eq!(complete(&started["processId"]).await, expired);
     assert_eq!(received(&server, "/complete").await.len(), 2);
+}
+
+#[tokio::test]
+async fn a_second_factor_is_sent_once_however_many_times_the_app_asks() {
+    let (server, app) = my_club().await;
+    let (alice, alice_id) = member(&app, "alice").await;
+    let challenge = json!({"mfaRequired": true, "processId": "their-process-1", "mfaType": "OTP"});
+    let _initiate = answers(&server, KEY, "/initiate", ok(challenge)).await;
+    let slow = ok(json!({"sessionState": SESSION})).set_delay(Duration::from_millis(1000));
+    let _complete = answers(&server, KEY, "/complete", slow).await;
+    let started = sign_in(&alice, "my-club", "ada@example.org").await.json();
+    let body = json!({"processId": started["processId"], "code": CODE});
+    let complete = || {
+        let route = "/api/external-connectors/my-club/auth/complete";
+        alice.post(route).json(&body).send()
+    };
+
+    let again = async {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        complete().await
+    };
+    let (first, second) = tokio::join!(complete(), again);
+
+    assert_eq!(first.status, 200, "{}", first.text());
+    assert_eq!(code_of(&second), (422, json!("RATE_LIMITED")));
+    assert_eq!(received(&server, "/complete").await.len(), 1);
+    assert!(stored(&app, "my-club", alice_id).await.is_some());
 }
 
 #[tokio::test]

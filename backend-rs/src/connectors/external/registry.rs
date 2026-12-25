@@ -16,7 +16,7 @@ use super::manifest::{self, Logo, Manifest};
 use crate::AppState;
 use crate::clock::AppClock;
 use crate::config::{ExternalConnectorConfig, external_connector_key_var};
-use crate::connectors::sidecar::client::{API_KEY_HEADER, AUTH_CHALLENGE};
+use crate::connectors::sidecar::client::API_KEY_HEADER;
 use crate::connectors::sidecar::{Owner, SidecarClient, SidecarHttp, base_url, session};
 use crate::connectors::snapshot::{CONTRACT_VERSION, EXPERIMENTAL, REVISION};
 use crate::error::{AppError, AppResult, FieldErrors};
@@ -51,9 +51,9 @@ pub struct Declared {
 }
 
 impl std::fmt::Debug for Declared {
-    /// Without the key.
+    /// The id alone: neither the key nor the URL, whose path may be a secret of its own.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}={}", self.id, self.base)
+        f.write_str(&self.id)
     }
 }
 
@@ -96,6 +96,12 @@ pub enum ManifestState {
     Incompatible(u32),
     /// Its manifest breaks the contract: the fields, by their path.
     Invalid(FieldErrors),
+}
+
+impl ManifestState {
+    fn is_ready(&self) -> bool {
+        matches!(self, Self::Ready(_))
+    }
 }
 
 #[derive(Clone)]
@@ -256,10 +262,14 @@ impl Registry {
             state,
             logo,
         };
-        self.manifests
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(connector.id.to_owned(), read.clone());
+        let mut manifests = self.manifests.lock().unwrap_or_else(|e| e.into_inner());
+        // Two reads may overlap: one that failed never takes the place of one that did not.
+        let kept = manifests.get(connector.id);
+        let valid = kept.filter(|kept| clock.now() < kept.until && kept.state.is_ready());
+        if let Some(valid) = valid.filter(|_| !read.state.is_ready()) {
+            return valid.clone();
+        }
+        manifests.insert(connector.id.to_owned(), read.clone());
         read
     }
 
@@ -271,6 +281,12 @@ impl Registry {
     fn last(&self, id: &str, now: DateTime<Utc>) -> Option<Kept> {
         let manifests = self.manifests.lock().unwrap_or_else(|e| e.into_inner());
         manifests.get(id).filter(|kept| now < kept.until).cloned()
+    }
+
+    /// What the last read said, however old: for an alert that does not wait for the next one.
+    pub fn latest(&self, id: &str) -> Option<ManifestState> {
+        let manifests = self.manifests.lock().unwrap_or_else(|e| e.into_inner());
+        manifests.get(id).map(|kept| kept.state.clone())
     }
 
     async fn read_manifest(&self, connector: &Declared) -> ManifestState {
@@ -285,19 +301,13 @@ impl Registry {
                 tracing::info!(
                     "external connector {} is unreachable: {}",
                     connector.id,
-                    error.without_url()
+                    why(&error)
                 );
                 return ManifestState::Unreachable;
             }
         };
         let status = response.status();
-        if status == StatusCode::UNAUTHORIZED
-            && response
-                .headers()
-                .get_all(http::header::WWW_AUTHENTICATE)
-                .iter()
-                .any(|v| v.to_str().is_ok_and(|v| v.contains(AUTH_CHALLENGE)))
-        {
+        if status == StatusCode::UNAUTHORIZED {
             tracing::warn!("external connector {} refused its key", connector.id);
             return ManifestState::Unauthorized;
         }
@@ -326,13 +336,24 @@ impl Registry {
                     tracing::info!(
                         "external connector {} did not finish its manifest: {}",
                         connector.id,
-                        error.without_url()
+                        why(&error)
                     );
                     return ManifestState::Unreachable;
                 }
             }
         }
         read(connector.id, &body)
+    }
+}
+
+/// Why a connector could not be read, without its URL, which the error's own text may quote.
+fn why(error: &reqwest::Error) -> &'static str {
+    if error.is_timeout() {
+        "no answer in time"
+    } else if error.is_connect() {
+        "no connection (unknown host, nothing listening, or a refused certificate)"
+    } else {
+        "the answer could not be read"
     }
 }
 
@@ -517,7 +538,7 @@ mod tests {
         assert_eq!(experimental(&[]), None);
         assert_eq!(
             format!("{:?}", registry.declared()),
-            "[my-club=http://my-club:8001]"
+            "[my-club]"
         );
     }
 

@@ -3797,7 +3797,7 @@
       "connectorIncompatible": "Ce connecteur externe parle une autre version du contrat.",
       "connectorManifestInvalid": "Le manifeste de ce connecteur externe ne respecte pas le contrat.",
       "connectorsLink": "Voir les connecteurs externes dans les réglages",
-      "connectorUnreachable": "Ce connecteur externe ne répond pas.",
+      "connectorUnreachable": "Ce connecteur externe ne répond pas comme prévu. Vérifiez que son conteneur tourne et que son URL est la bonne.",
       "connectorsDescription": "Un connecteur externe qu'un membre utilise ne fonctionne pas.",
       "connectorsIssuesTitle": "Connecteurs externes"
     },

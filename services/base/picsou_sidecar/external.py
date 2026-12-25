@@ -103,9 +103,9 @@ def _matching(pattern: str, says: str):
     return Annotated[str, AfterValidator(check)]
 
 
-# What hides, turns or leaves blank the text around it: a connector's name must not look like another's.
-_UNSEEN = {0xAD, 0x34F, 0x115F, 0x1160, 0x17B4, 0x17B5, *range(0x180B, 0x1810), *range(0x200B, 0x2010),
-           *range(0x2028, 0x202F), *range(0x2060, 0x2070), 0x2800, 0x3164, *range(0xFE00, 0xFE10), 0xFEFF, 0xFFA0,
+# What hides, turns or leaves blank the text around it (what joins an emoji or some scripts is let through): a connector's name must not look like another's.
+_UNSEEN = {0xAD, 0x34F, 0x115F, 0x1160, 0x17B4, 0x17B5, *range(0x180B, 0x1810), 0x200B, 0x200E, 0x200F,
+           *range(0x2028, 0x202F), *range(0x2060, 0x2070), 0x2800, 0x3164, *range(0xFE00, 0xFE0F), 0xFEFF, 0xFFA0,
            *range(0xE0000, 0xE1000)}
 _UNSEEN = {chr(code) for code in _UNSEEN}
 

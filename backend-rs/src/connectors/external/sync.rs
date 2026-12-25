@@ -242,8 +242,16 @@ pub async fn resync_reporting(
     member_id: i64,
 ) -> SourceSyncResult {
     let key = connector.owner().key();
+    // No trace of the connector's words: an error of the database, and whose sync it stopped.
+    let unread = |error: String| {
+        let label = connector.owner().label();
+        tracing::error!("The {label} sync could not read its session (member={member_id}): {error}");
+        result(connector, SyncStatus::Failed, "Database error")
+    };
     match session::find(&state.db, key, member_id).await {
-        Ok(Some(_)) => {}
+        Ok(Some(session)) if session.active => {}
+        // One that is over waits for its member, whatever the connector's state.
+        Ok(Some(_)) => return template(connector).resync_reporting(state, member_id).await,
         Ok(None) => {
             return result(
                 connector,
@@ -251,7 +259,7 @@ pub async fn resync_reporting(
                 "No active session",
             );
         }
-        Err(_) => return result(connector, SyncStatus::Failed, "Database error"),
+        Err(e) => return unread(e.to_string()),
     }
     let registry = &state.connectors.external;
     let ManifestState::Ready(manifest) = registry.manifest(connector, &state.clock).await else {
@@ -264,11 +272,8 @@ pub async fn resync_reporting(
             "Syncs only when its member asks",
         );
     }
-    if stored(state, connector, Some(&manifest.name), member_id)
-        .await
-        .is_err()
-    {
-        return result(connector, SyncStatus::Failed, "Database error");
+    if let Err(e) = stored(state, connector, Some(&manifest.name), member_id).await {
+        return unread(format!("{e:?}"));
     }
     template(connector).resync_reporting(state, member_id).await
 }

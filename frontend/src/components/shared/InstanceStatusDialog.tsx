@@ -34,6 +34,27 @@ function explanationKey(issue: InstanceStatusIssue): string {
   return 'admin.instanceStatus.unreachable'
 }
 
+function Issues({ issues }: { issues: InstanceStatusIssue[] }) {
+  const { t } = useTranslation()
+  return (
+    <ul className="flex flex-col gap-3">
+      {issues.map((issue) => (
+        <li key={`${issue.code}:${issue.sidecar}`} className="flex flex-col gap-0.5">
+          {/* A declared connector is called as its members know it, once a connection kept its name. */}
+          <Text weight="semibold">{issue.name ?? issue.sidecar}</Text>
+          <Text type="supporting" color="secondary">{t(explanationKey(issue))}</Text>
+          {issue.expectedBase != null && (
+            <Text type="supporting" color="secondary">
+              {t('admin.instanceStatus.expectedBase')}{' '}
+              <Code>{issue.expectedBase}</Code>
+            </Text>
+          )}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
 /**
  * Admin-only alert when a sidecar the household uses is unreachable or still on a pre-base image,
  * or when a newer Picsou release exists. Disabled on Desktop (which has its own Tauri updater and
@@ -76,12 +97,12 @@ export function InstanceStatusDialog() {
 
   const issues = status?.issues ?? []
   const isDeclared = (issue: InstanceStatusIssue) => issue.code in DECLARED
-  const declared = issues.some(isDeclared)
-  // Pulling Picsou's images fixes a built-in service, not a container of the operator's own.
-  const builtIn = issues.some((issue) => !isDeclared(issue))
+  // Two sections: pulling Picsou's images fixes a built-in service, not a container of the operator's own.
+  const declared = issues.filter(isDeclared)
+  const builtIn = issues.filter((issue) => !isDeclared(issue))
   // With nothing else to report, the alert says what it is about: a declared connector is not
   // "misconfigured", and no release is waiting.
-  const connectorsOnly = declared && !builtIn && !status?.update
+  const connectorsOnly = declared.length > 0 && builtIn.length === 0 && !status?.update
 
   return (
     // "info": the alert explains and asks nothing; Escape, the close button and « Plus tard » all
@@ -98,39 +119,24 @@ export function InstanceStatusDialog() {
             </DialogActions>
           }
         >
-          {status.issues.length > 0 && (
+          {builtIn.length > 0 && (
             <section aria-labelledby="instance-issues" className="flex flex-col gap-3">
-              <Heading level={3} id="instance-issues">
-                {t(declared && !builtIn ? 'admin.instanceStatus.connectorsIssuesTitle' : 'admin.instanceStatus.issuesTitle')}
-              </Heading>
-              <ul className="flex flex-col gap-3">
-                {status.issues.map((issue) => (
-                  <li key={`${issue.code}:${issue.sidecar}`} className="flex flex-col gap-0.5">
-                    {/* A declared connector is called as its members know it, once a connection kept its name. */}
-                    <Text weight="semibold">{issue.name ?? issue.sidecar}</Text>
-                    <Text type="supporting" color="secondary">{t(explanationKey(issue))}</Text>
-                    {issue.expectedBase != null && (
-                      <Text type="supporting" color="secondary">
-                        {t('admin.instanceStatus.expectedBase')}{' '}
-                        <Code>{issue.expectedBase}</Code>
-                      </Text>
-                    )}
-                  </li>
-                ))}
-              </ul>
-              {declared && (
-                <Link href={EXTERNAL_CONNECTORS_SETTINGS_PATH} type="supporting" onClick={remember}>
-                  {t('admin.instanceStatus.connectorsLink')}
-                </Link>
-              )}
-              {builtIn && (
-                <>
-                  <Text type="supporting" color="secondary">{t('admin.instanceStatus.fixIntro')}</Text>
-                  <Commands lines={['docker compose pull', 'docker compose up -d']} />
-                  <Text type="supporting" color="secondary">{t('admin.instanceStatus.fixBuildIntro')}</Text>
-                  <Commands lines={['docker compose up -d --build']} />
-                </>
-              )}
+              <Heading level={3} id="instance-issues">{t('admin.instanceStatus.issuesTitle')}</Heading>
+              <Issues issues={builtIn} />
+              <Text type="supporting" color="secondary">{t('admin.instanceStatus.fixIntro')}</Text>
+              <Commands lines={['docker compose pull', 'docker compose up -d']} />
+              <Text type="supporting" color="secondary">{t('admin.instanceStatus.fixBuildIntro')}</Text>
+              <Commands lines={['docker compose up -d --build']} />
+            </section>
+          )}
+
+          {declared.length > 0 && (
+            <section aria-labelledby="instance-connectors" className="flex flex-col gap-3">
+              <Heading level={3} id="instance-connectors">{t('admin.instanceStatus.connectorsIssuesTitle')}</Heading>
+              <Issues issues={declared} />
+              <Link href={EXTERNAL_CONNECTORS_SETTINGS_PATH} type="supporting" onClick={remember}>
+                {t('admin.instanceStatus.connectorsLink')}
+              </Link>
             </section>
           )}
 
