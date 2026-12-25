@@ -30,7 +30,7 @@ The contract itself is HTTP and JSON; another language works, without the kit.
    | `snapshot.py` | from your provider's answers to the snapshot: most of your code goes here |
    | `provider.json` | a made-up answer of the provider, for the tests: replace it with yours, invented too |
    | `test_main.py` | what this connector answers, figure by figure: rewrite it for your provider, or delete it |
-   | `test_contract.py` | binds the contract test to your app: keep it, change `login` and `code` |
+   | `test_contract.py` | binds the contract test to your app: keep it, change `login` and `code`, and once `main.py` calls your provider, replace those calls with your fixtures in `setUp`: no test may reach a real provider |
    | `Dockerfile` | builds on the shared base image, which holds Python, the pinned libraries and the kit |
 
 2. **Answer the calls.** Each carries `X-Picsou-Sidecar-Key` (checked for you by the kit),
@@ -82,8 +82,8 @@ The contract itself is HTTP and JSON; another language works, without the kit.
 
    **A logo is bytes, never a URL.** Picsou reads a PNG and nothing else, 32 to 256 pixels a
    side and 48 KB at most, decodes it, writes it again and serves that from its own origin.
-   `png_logo(bytes)` gives the text a `logo` field takes and raises when Picsou would refuse
-   the image. A snapshot carries at most 100 images, a dark one counted apart, and 2 MB in all:
+   `png_logo(bytes)` gives the text a `logo` field takes and raises when the image is outside
+   those limits (Picsou may still refuse one whose pixels it cannot decode). A snapshot carries at most 100 images, a dark one counted apart, and 2 MB in all:
    leave out the logos beyond. Picsou keeps the ones it has, so another sync may send others;
    the reference connector sends the first hundred and never the rest. Convert any other format when you build the connector, not at each sync:
 
@@ -119,8 +119,9 @@ The contract itself is HTTP and JSON; another language works, without the kit.
    from a checkout of this repository, as `make test-sidecar` does.
 
    ```bash
-   # The base image of a Picsou release that has the kit; $PICSOU is a checkout of that release.
-   docker build -t my-club-auth --build-arg SIDECAR_BASE=ghcr.io/cloeille/picsou-finance/sidecar-python:latest .
+   # $RELEASE is the image tag your instance runs, $PICSOU a checkout of the same release: the
+   # contract may change between two.
+   docker build -t my-club-auth --build-arg SIDECAR_BASE=ghcr.io/cloeille/picsou-finance/sidecar-python:$RELEASE .
    docker run --rm --entrypoint python -e APP_SIDECAR_API_KEY=test-key \
      -v "$PICSOU/services/base/picsou_sidecar/contract.py:/opt/sidecar-base/lib/picsou_sidecar/contract.py:ro" \
      -v "$PWD:/src:ro" -w /src my-club-auth -m unittest discover -v
