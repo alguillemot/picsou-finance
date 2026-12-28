@@ -24,6 +24,7 @@ use super::transactions;
 use crate::AppState;
 use crate::error::{AppError, AppResult};
 
+pub mod cost;
 mod drawn;
 mod gaps;
 pub use drawn::correct_drawn_history;

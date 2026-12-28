@@ -28,7 +28,7 @@ fn sync_error(message: String) -> AppError {
     AppError::status(StatusCode::UNPROCESSABLE_ENTITY, message)
 }
 
-fn is_eur(currency: &str) -> bool {
+pub(super) fn is_eur(currency: &str) -> bool {
     java_is_blank(currency) || java_trim(currency).eq_ignore_ascii_case("EUR")
 }
 

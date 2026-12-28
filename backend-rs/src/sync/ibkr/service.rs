@@ -18,13 +18,13 @@ use super::{SESSION_EXPIRED, SOURCE, masked_account, sync_error, sync_error_mess
 use crate::AppState;
 use crate::error::{AppError, AppResult};
 use crate::ledger::accounts::{self, NewAccount};
-use crate::ledger::decimal::{HALF_UP, jmul};
+use crate::ledger::decimal::{HALF_UP, divide, jmul};
 use crate::ledger::holding_dedup::{HoldingAgg, vwap_merge};
 use crate::ledger::instrument::{TickerResult, is_isin};
 use crate::ledger::model::{
     Account, AccountType, HoldingDraft, NewTransaction, TransactionType, normalize_isin,
 };
-use crate::ledger::prices::PriceNeeds;
+use crate::ledger::prices::{PriceNeeds, PriceRead};
 use crate::ledger::sidecar::{SourceSyncResult, SyncStatus};
 use crate::ledger::sync_values::{java_is_blank, java_trim};
 use crate::ledger::valuation::{self, SnapshotContext};
@@ -270,14 +270,16 @@ async fn do_sync(
     let mut responses = Vec::with_capacity(statement.len());
     // The holdings each written account received from this statement, which the background
     // trade history compares with the holdings in place before drawing.
-    let mut revisions = Vec::new();
+    let mut written = Vec::new();
     let mut every_account_known = !statement.is_empty();
     for (data, tickers) in statement.iter().zip(resolved) {
+        let mut foreign = foreign_lines(data, &tickers);
         let response = upsert_account(
             state,
             &mut tx.as_handle(),
             data,
             tickers,
+            &mut foreign,
             member_id,
             now,
             today,
@@ -291,8 +293,11 @@ async fn do_sync(
         if let Some(response) = response {
             responses.push(response);
             if let Some(account) = account {
-                let held = holdings_revision(&mut tx.as_handle(), account.id).await?;
-                revisions.push((data.account_id.clone(), held));
+                written.push(WrittenAccount {
+                    ibkr_id: data.account_id.clone(),
+                    revision: holdings_revision(&mut tx.as_handle(), account.id).await?,
+                    foreign,
+                });
             }
         }
     }
@@ -311,7 +316,7 @@ async fn do_sync(
     );
     let written = Written {
         statement,
-        revisions,
+        accounts: written,
     };
     start_trade_history(state, connection, (token, query_id), written, member_id);
     Ok(responses)
@@ -343,10 +348,26 @@ impl Drop for HistoryRun {
     }
 }
 
-/// What a positions sync wrote: its statement, and the holdings of each account it wrote.
+/// What a positions sync wrote: its statement and the accounts it wrote.
 struct Written {
     statement: Vec<IbkrAccountData>,
-    revisions: Vec<(String, HoldingsRevision)>,
+    accounts: Vec<WrittenAccount>,
+}
+
+struct WrittenAccount {
+    ibkr_id: String,
+    revision: HoldingsRevision,
+    foreign: ForeignLines,
+}
+
+/// The lines in another currency than the euro by ticker, as the statement gives them.
+type ForeignLines = BTreeMap<String, StatementLine>;
+
+/// The average cost its holding was first stored with, and the sync that stored it.
+#[derive(Debug, Clone, Default)]
+struct StatementLine {
+    synced_at: Option<DateTime<Utc>>,
+    average: Option<Decimal>,
 }
 
 /// An account's holdings as quantity per ticker: what the replay compares the trades with.
@@ -430,6 +451,18 @@ async fn import_trade_history(
     }
     state.ledger.prices.prefetch(&needs, today).await;
     backfill_trade_prices(state, &history, member_id).await;
+    // The point of the sync is valued again once the trades are stored. Asked last: the backfill
+    // can outlast what the quote cache keeps, and the transaction must not wait for a provider.
+    let mut quotes = PriceNeeds::default();
+    for covered in &history.accounts {
+        let external_id = format!("ibkr_{}", covered.ibkr_id);
+        quotes.merge(
+            valuation::needs_of_external(&mut state.db.pool_handle(), member_id, &external_id)
+                .await?,
+        );
+    }
+    let quoted_on = state.clock.today();
+    state.ledger.prices.prefetch(&quotes, quoted_on).await;
 
     let now = state.clock.now();
     let mut tx = state.db.begin().await?;
@@ -446,8 +479,10 @@ async fn import_trade_history(
             accounts::find_by_id_and_member(&mut tx.as_handle(), covered.picsou_id, member_id)
                 .await?
                 .filter(|account| {
-                    account.external_account_id.as_deref()
-                        == Some(&format!("ibkr_{}", covered.ibkr_id))
+                    // Not one the member took over by hand meanwhile, as at the sync.
+                    !account.is_kept_by_hand()
+                        && account.external_account_id.as_deref()
+                            == Some(&format!("ibkr_{}", covered.ibkr_id))
                 })
         else {
             continue;
@@ -515,6 +550,25 @@ async fn import_trade_history(
         // or one whose query gained "Breakout by Day", reconnected or not): drawn again with it,
         // once. A first import has none: it draws its days with the cash.
         let redraw = cash_from_opening && !covered.cash_drawn;
+        // The positions were written before these trades were stored: their cost, and the point
+        // that sync wrote, follow now. Even when the history below waits: each line's quantity
+        // says whether its trades are all there.
+        let prices = &*state.ledger.prices;
+        if cost_from_trades(
+            &mut tx.as_handle(),
+            prices,
+            account.id,
+            &covered.foreign,
+            Some(covered.statement_day),
+            now,
+        )
+        .await?
+        {
+            // Only today's: after midnight, the quotes and the cash at hand are not those of the
+            // day before, whose point stays.
+            let today = state.clock.today();
+            valuation::refresh_today_point(&mut tx.as_handle(), prices, &account, today).await?;
+        }
         // The replay compares the trades with the stored holdings: they must be the ones the
         // statement the trades were fetched for wrote. If a sync changed them meanwhile, a sale
         // after `fetched_through` would read as shares gone without a trade; the next import,
@@ -685,12 +739,89 @@ async fn empty_numberless_account(
     Ok(())
 }
 
-/// `tickers` is resolve_tickers' answer for `data`.
+/// The positions held in another currency than the euro: only their cost depends on the rate of a
+/// day. A row without its currency is foreign when it carries another rate than 1. upsert_account
+/// fills in their figures.
+fn foreign_lines(data: &IbkrAccountData, tickers: &[Option<Resolved>]) -> ForeignLines {
+    data.positions
+        .iter()
+        .zip(tickers)
+        .filter(|(position, _)| match position.currency.as_deref() {
+            Some(currency) => !currency.eq_ignore_ascii_case("EUR"),
+            None => position
+                .fx_rate_to_base
+                .is_some_and(|rate| rate != Decimal::ONE),
+        })
+        .filter_map(|(_, resolved)| resolved.as_ref()?.ticker.clone())
+        .map(|ticker| (ticker, StatementLine::default()))
+        .collect()
+}
+
+/// Gives each `foreign` line the cost of its stored purchases, each at the rate of its own day
+/// (#1600), when they add up to exactly the quantity IBKR reports on `through`, the day the
+/// positions describe. Any other line (no trades, shares transferred in, a split, a purchase not
+/// imported yet) keeps the cost of the statement, at the rate of that day, or gets it back when the
+/// trades just stored no longer explain it. Whether a cost changed.
+async fn cost_from_trades(
+    conn: &mut DbHandle<'_>,
+    prices: &dyn PriceRead,
+    account_id: i64,
+    foreign: &ForeignLines,
+    through: Option<NaiveDate>,
+    now: DateTime<Utc>,
+) -> AppResult<bool> {
+    let Some(through) = through.filter(|_| !foreign.is_empty()) else {
+        return Ok(false);
+    };
+    let purchased =
+        match reconstruct::cost::purchased_through(&mut *conn, prices, account_id, through).await {
+            Ok(purchased) => purchased,
+            // An amount past what a decimal holds; a database error fails the write as any other.
+            Err(e @ AppError::Status { .. }) => {
+                tracing::warn!(
+                    "IBKR: the trades of account {account_id} give no cost; its foreign lines keep \
+                     the statement's: {e}"
+                );
+                return Ok(false);
+            }
+            Err(e) => return Err(e),
+        };
+    let mut changed = false;
+    for holding in holdings::find_by_account(&mut *conn, account_id).await? {
+        let Some(statement) = foreign.get(&holding.ticker) else {
+            continue;
+        };
+        let average = purchased
+            .get(&holding.ticker)
+            .filter(|line| line.quantity == holding.quantity)
+            .map(|line| divide(line.cost_eur, line.quantity, 8, HALF_UP))
+            // The same column type as a trade's amounts: a malformed trade never fails the sync.
+            .filter(|average| fits_transaction_numeric(*average));
+        let average = match average {
+            Some(average) => Some(average),
+            None if statement.synced_at == holding.last_synced_at => statement.average,
+            // Written by a newer sync: that one's figure stays.
+            None => continue,
+        };
+        if holding.average_buy_in == average {
+            continue;
+        }
+        let mut draft = HoldingDraft::from(&holding);
+        draft.average_buy_in = average;
+        holdings::update(&mut *conn, holding.id, &draft, now).await?;
+        changed = true;
+    }
+    Ok(changed)
+}
+
+/// `tickers` is resolve_tickers' answer for `data`, `foreign` its foreign_lines, whose figures it fills in.
+#[allow(clippy::too_many_arguments)]
 async fn upsert_account(
     state: &AppState,
     conn: &mut DbHandle<'_>,
     data: &IbkrAccountData,
     tickers: Vec<Option<Resolved>>,
+    foreign: &mut ForeignLines,
     member_id: i64,
     now: DateTime<Utc>,
     today: NaiveDate,
@@ -835,11 +966,24 @@ async fn upsert_account(
             last_synced_at: Some(now),
             ..HoldingDraft::default()
         };
-        holdings::insert(&mut *conn, account.id, &draft, now).await?;
+        let holding = holdings::insert(&mut *conn, account.id, &draft, now).await?;
+        if let Some(line) = foreign.get_mut(&holding.ticker) {
+            line.synced_at = holding.last_synced_at;
+            line.average = holding.average_buy_in;
+        }
         persisted += 1;
     }
 
     let prices = &*state.ledger.prices;
+    // When no import can follow (see fetch_trade_history), the trades stored before would explain
+    // the lines for good, whatever was sold and bought back since.
+    let imports = data.reports_trades
+        && (data.date_opened.is_some()
+            || connection::trade_progress(&mut *conn, account.id)
+                .await?
+                .is_some());
+    let through = data.statement_date.filter(|_| imports);
+    cost_from_trades(&mut *conn, prices, account.id, foreign, through, now).await?;
     // With nothing held the live path would fall back to the stored, now stale balance; a
     // holdings-driven account with no holding is worth its cash (zero without a Cash Report).
     // The valuation adds the cash to the holdings otherwise.
@@ -877,6 +1021,7 @@ struct Covered {
     picsou_id: i64,
     /// The holdings the positions sync wrote: those the trades are for.
     revision: HoldingsRevision,
+    foreign: ForeignLines,
     /// The day its positions describe.
     statement_day: NaiveDate,
     /// Its opening (AccountInformation's dateOpened), when exported.
@@ -1024,10 +1169,10 @@ async fn fetch_trade_history(
             }
         };
         // Not written by this sync (soft-deleted, refused): nothing to compare with.
-        let Some((_, revision)) = written
-            .revisions
+        let Some(positions) = written
+            .accounts
             .iter()
-            .find(|(id, _)| *id == data.account_id)
+            .find(|account| account.ibkr_id == data.account_id)
         else {
             continue;
         };
@@ -1035,7 +1180,8 @@ async fn fetch_trade_history(
         accounts.push(Covered {
             ibkr_id: data.account_id.clone(),
             picsou_id: account.id,
-            revision: revision.clone(),
+            revision: positions.revision.clone(),
+            foreign: positions.foreign.clone(),
             statement_day,
             opened: data.date_opened,
             cash_from_opening: progress.is_some_and(|progress| progress.cash_from_opening),

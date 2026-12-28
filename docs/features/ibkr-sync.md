@@ -1,6 +1,6 @@
 # Feature: Interactive Brokers (IBKR) sync
 
-> Last updated: 2026-12-03
+> Last updated: 2026-12-28
 
 ## Context
 
@@ -180,6 +180,34 @@ sync, and sold lines stay visible.
   it stores. An account without `dateOpened` cannot be asked again (a warning says so, at each
   sync). A day a held security has no price is not drawn, cash or not; one when everything
   is sold is worth its cash.
+- **Cost of foreign lines (#1600).** `costBasisPrice × fxRateToBase` uses the rate of the
+  statement's day, so the invested amount of a line bought in dollars moved with the dollar. When
+  the stored trades of a line that is not in euros add up to exactly the quantity IBKR reports on
+  the day its positions describe, its `averageBuyIn` is what those trades cost: the average cost,
+  fees included, each purchase at its own `fxRateToBase`, replayed by the function that draws the
+  past days (`ledger/reconstruct/cost.rs`). It is worked out when the positions are written, from
+  the trades already stored, and again once the import stored the new ones, which then values
+  today's point again (a MANUAL point stays, and so does the one of the day before when the import
+  ends after midnight).
+  - The statement's cost stays when no import can follow (no Trades section, or no `dateOpened`
+    after a reconnection), when the quantities differ (shares transferred in, a split, a trade not
+    imported yet), when a purchase has no rate or price, when more was sold than bought since the
+    line last held nothing, and when the statement has no `toDate`. After a purchase whose import
+    fails, the whole line takes the statement's cost until an import succeeds; without a new trade,
+    a failed import changes nothing. Shares sold and bought back in the same number leave the
+    quantity as it was: the line keeps its former cost until their trades are imported.
+  - The cost is only as good as the stored trades, as on the past days: a commission that is not
+    exported, or charged in a third currency, and transaction taxes are left out of it. A Trades
+    section with neither `Currency` nor `FX Rate To Base` stores every price as euros: the setup
+    guide asks for both. Trades and holdings meet by ticker: while one of them fell back to the
+    IBKR symbol (an OpenFIGI outage), the line keeps the statement's cost.
+  - A line in euros keeps IBKR's cost, which follows the account's own method (FIFO by default): it
+    can differ from the average cost of the past days after a partial sale.
+  - Points already recorded are not corrected.
+  - A spin-off leaves the quantity of the parent line as it was: its trades still explain it, so it
+    keeps its whole cost while IBKR moves a part to the new line: that part counts twice.
+  - Trades of one day are replayed in the order they were stored, as on the past days: a line whose
+    sale comes before the purchase it needs keeps the statement's cost until it is sold out.
 - **Date format.** Keep the Flex Query's default `yyyyMMdd` (or `yyyy-MM-dd`); the day-first
   and month-first formats are ambiguous and the trade is skipped.
 - **Validated against a live account (2026-12-03),** on a copy of a real database: three and a
@@ -194,7 +222,7 @@ sync, and sold lines stay visible.
 | Flex Web Service | Read-only token, no gateway/desktop process to run, EOD data fits daily snapshots | Client Portal API (needs a running gateway + daily 2FA re-auth); TWS API (needs TWS/IB Gateway desktop open) |
 | JDK DOM parser | Zero new dependency; mirrors the raw-`HttpClient` style of `FinaryApiClient` | `jackson-dataformat-xml` / JAXB (extra dependency for a flat, simple document) |
 | Value live in EUR via ticker | Net worth stays correct regardless of the user's IBKR base currency | Trusting IBKR `markPrice`/`positionValueInBase` (base-currency dependent) |
-| Store `averageBuyIn` as `costBasisPrice × fxRateToBase` | Best-effort EUR cost basis for the invested/PnL figures | Leaving it null (loses PnL for the common EUR-base case) |
+| Store `averageBuyIn` as `costBasisPrice × fxRateToBase`, replaced on foreign lines by the cost of their trades | The rate of a statement is the one of its day, not of the purchases (see Cost of foreign lines) | Leaving it null (loses PnL for the common EUR-base case) |
 
 See the [ADR](../decisions/2026-07-19-ibkr-flex-web-service.md) for the full API-choice rationale.
 
