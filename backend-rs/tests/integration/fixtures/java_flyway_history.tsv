@@ -179,3 +179,4 @@
 179	183	price split	SQL	V183__price_split.sql	-1899356211	t
 180	184	sg sidecar session	SQL	V184__sg_sidecar_session.sql	93463708	t
 181	185	recurring due margin	SQL	V185__recurring_due_margin.sql	-1123141400	t
+182	186	external connector session	SQL	V186__external_connector_session.sql	-1230031360	t
