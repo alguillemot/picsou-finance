@@ -210,6 +210,136 @@ async fn a_followed_instrument_without_a_found_profile_leaves_the_line_unclassif
     assert!(view.get("inferredCountryFrom").is_none(), "{view}");
 }
 
+/// A line looked up without an answer is not settled while the instrument it follows has never been
+/// looked up: the lookup the member can start is what may classify it.
+#[tokio::test]
+async fn a_followed_instrument_never_looked_up_leaves_the_lookup_on_offer() {
+    let app = TestApp::with_admin().await;
+    let (alice, client) = signed_in(&app, "alice").await;
+    let pea = simple(&app, alice, "PEA", "0").await;
+    holding(&app, pea, LOYALTY, "10", None).await;
+    price(&app, LOYALTY, "180").await;
+    sql(
+        &app,
+        &format!(
+            "INSERT INTO security_profile (ticker, asset_type, isin, status, created_at, updated_at) \
+             VALUES ('{LOYALTY}', 'UNKNOWN', '{LOYALTY}', 'NO_DATA', now(), now())"
+        ),
+    )
+    .await;
+    alias(&app, alice, LOYALTY, ORDINARY).await;
+    let editor = format!("/api/accounts/{pea}/holdings/{LOYALTY}/classification");
+
+    let pending = async |step: &str| {
+        let body = get_json(&client, "/api/analysis/diversification").await;
+        assert_eq!(body["unclassified"][0]["profileLooked"], false, "{step}");
+        for axis in ["sectors", "countries"] {
+            let reason = &body[axis]["unclassified"][0]["reason"];
+            assert_eq!(reason, "NO_PROFILE", "{step}, {axis}");
+        }
+        let view = get_json(&client, &editor).await;
+        assert_eq!(view["profileLooked"], false, "{step}");
+    };
+    // The followed instrument has no profile row, then one a sync seeded.
+    pending("no row").await;
+    sql(
+        &app,
+        &format!(
+            "INSERT INTO security_profile (ticker, asset_type, isin, status, created_at, updated_at) \
+             VALUES ('{ORDINARY}', 'UNKNOWN', '{ORDINARY}', 'NEVER_FETCHED', now(), now())"
+        ),
+    )
+    .await;
+    pending("seeded row").await;
+
+    // An axis the member placed by hand awaits no lookup, in the breakdown as in the editor.
+    let saved = client
+        .put(&editor)
+        .json(&json!({"sectorKey": "energy", "countryKey": "FR"}))
+        .send()
+        .await;
+    assert_eq!(saved.status, 200, "{}", saved.text());
+    let body = get_json(&client, "/api/analysis/diversification").await;
+    assert_eq!(body["unclassified"], json!([]));
+    let view = get_json(&client, &editor).await;
+    assert_eq!(view["profileLooked"], true);
+    let cleared = client.put(&editor).json(&json!({})).send().await;
+    assert_eq!(cleared.status, 200, "{}", cleared.text());
+
+    // One axis at a time: the line has its own sector, only its country awaits the lookup.
+    sql(
+        &app,
+        &format!(
+            "UPDATE security_profile SET status = 'OK', sector_key = 'technology' WHERE ticker = '{LOYALTY}'"
+        ),
+    )
+    .await;
+    let body = get_json(&client, "/api/analysis/diversification").await;
+    assert_eq!(body["sectors"]["unclassified"], json!([]));
+    assert_eq!(body["countries"]["unclassified"][0]["reason"], "NO_PROFILE");
+    assert_eq!(body["unclassified"][0]["profileLooked"], false);
+    let view = get_json(&client, &editor).await;
+    assert_eq!(view["profileLooked"], false);
+    let saved = client
+        .put(&editor)
+        .json(&json!({"countryKey": "FR"}))
+        .send()
+        .await;
+    assert_eq!(saved.status, 200, "{}", saved.text());
+    let view = get_json(&client, &editor).await;
+    assert_eq!(view["profileLooked"], true);
+    let cleared = client.put(&editor).json(&json!({})).send().await;
+    assert_eq!(cleared.status, 200, "{}", cleared.text());
+
+    // An axis with a partial composition of its own never borrows: no lookup would complete it.
+    sql(
+        &app,
+        &format!(
+            "INSERT INTO security_composition_slice (profile_id, kind, label, percent) \
+             SELECT id, 'COUNTRY', 'FR', 20 FROM security_profile WHERE ticker = '{LOYALTY}'"
+        ),
+    )
+    .await;
+    let body = get_json(&client, "/api/analysis/diversification").await;
+    assert_eq!(
+        body["countries"]["unclassified"][0]["reason"],
+        "INCOMPLETE_COMPOSITION"
+    );
+    assert_eq!(body["unclassified"][0]["profileLooked"], true);
+}
+
+/// The refresh skips a crypto pseudo-ISIN and an unlisted line: following one must not offer a
+/// lookup that never comes.
+#[tokio::test]
+async fn a_followed_instrument_no_lookup_covers_offers_none() {
+    let app = TestApp::with_admin().await;
+    let (alice, client) = signed_in(&app, "alice").await;
+    let pea = simple(&app, alice, "PEA", "0").await;
+    holding(&app, pea, LOYALTY, "10", None).await;
+    price(&app, LOYALTY, "180").await;
+    sql(
+        &app,
+        &format!(
+            "INSERT INTO security_profile (ticker, asset_type, isin, status, created_at, updated_at) \
+             VALUES ('{LOYALTY}', 'UNKNOWN', '{LOYALTY}', 'NO_DATA', now(), now())"
+        ),
+    )
+    .await;
+    for target in ["XF000BTC0017", "UNLISTED-EXAMPLE"] {
+        sql(&app, "DELETE FROM price_alias").await;
+        alias(&app, alice, LOYALTY, target).await;
+        let body = get_json(&client, "/api/analysis/diversification").await;
+        let line = &body["unclassified"][0];
+        assert_eq!(line["profileLooked"], true, "{target}");
+        let reason = &body["sectors"]["unclassified"][0]["reason"];
+        assert_eq!(reason, "NO_DATA", "{target}");
+        let tickers = picsou::accounts::analysis::profiles::refresh_tickers(&app.state.db)
+            .await
+            .unwrap();
+        assert!(!tickers.contains(target), "{target}");
+    }
+}
+
 #[tokio::test]
 async fn the_profile_refresh_covers_the_instruments_aliases_follow() {
     let app = TestApp::with_admin().await;

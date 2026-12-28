@@ -77,7 +77,8 @@ struct UnclassifiedLine {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 enum UnclassifiedReason {
-    /// No persisted security profile, or the row has never been looked up yet.
+    /// No persisted security profile, or the row has never been looked up yet; also when the
+    /// instrument the line follows, which may place this axis, never was.
     NoProfile,
     /// The last provider lookup failed.
     LookupFailed,
@@ -510,6 +511,8 @@ pub async fn diversification(
         let profile_isin = loaded.get(ticker).and_then(|p| p.isin.as_deref());
         let line = profiles::for_line(&loaded, ticker, followed.get(ticker).map(String::as_str));
         let borrowed = line.borrowed();
+        let sector_awaited = line.awaits_followed(profiles::SECTOR);
+        let country_awaited = line.awaits_followed(profiles::COUNTRY);
         let raw_profile = line.profile;
         let origin = origins.get(ticker);
         let mut placed_sector = false;
@@ -567,13 +570,21 @@ pub async fn diversification(
             continue;
         };
         // The line's own lookup explains an axis nothing placed, even when the other one was
-        // borrowed from the instrument it follows.
-        let missing_reason = if profile.status == "FAILED" {
+        // borrowed from the instrument it follows. While that instrument was never looked up, the
+        // line's lookup is not the last word.
+        let own_reason = if profile.status == "FAILED" {
             UnclassifiedReason::LookupFailed
         } else if !profile.was_looked_up() {
             UnclassifiedReason::NoProfile
         } else {
             UnclassifiedReason::NoData
+        };
+        let missing_reason = |awaited: bool| {
+            if awaited {
+                UnclassifiedReason::NoProfile
+            } else {
+                own_reason
+            }
         };
         if !placed_sector {
             let placed =
@@ -605,7 +616,7 @@ pub async fn diversification(
                     profile_isin,
                     value,
                     Decimal::ZERO,
-                    missing_reason,
+                    missing_reason(sector_awaited),
                 );
             }
         }
@@ -645,7 +656,7 @@ pub async fn diversification(
                     profile_isin,
                     value,
                     Decimal::ZERO,
-                    missing_reason,
+                    missing_reason(country_awaited),
                 );
             }
         }
@@ -657,7 +668,9 @@ pub async fn diversification(
                 value,
                 !placed_sector,
                 !placed_country,
-                profile.was_looked_up(),
+                profile.was_looked_up()
+                    && (placed_sector || !sector_awaited)
+                    && (placed_country || !country_awaited),
             );
         }
     }

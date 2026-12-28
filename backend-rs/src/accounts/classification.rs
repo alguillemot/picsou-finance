@@ -153,11 +153,18 @@ async fn view(
         std::iter::once(upper.as_str()).chain(followed.as_deref()),
     )
     .await?;
+    let line = profiles::for_line(&loaded, &upper, followed.as_deref());
+    // An axis the member placed by hand awaits nothing, as in the breakdown.
+    let sector_set = found.as_ref().is_some_and(|c| c.sector_key.is_some());
+    let country_set = found.as_ref().is_some_and(|c| c.country_key.is_some());
+    let awaited = (!sector_set && line.awaits_followed(profiles::SECTOR))
+        || (!country_set && line.awaits_followed(profiles::COUNTRY));
     let profiles::LineProfile {
         profile,
         sector_from,
         country_from,
-    } = profiles::for_line(&loaded, &upper, followed.as_deref());
+        ..
+    } = line;
     Ok(axum::Json(HoldingClassificationView {
         wealth_tier: found.as_ref().and_then(|c| c.wealth_tier),
         sector_key: found.as_ref().and_then(|c| c.sector_key.clone()),
@@ -166,9 +173,10 @@ async fn view(
         inferred_country_key: profile.as_ref().and_then(|p| p.country_key.clone()),
         inferred_sector_from: sector_from,
         inferred_country_from: country_from,
-        profile_looked: profile
-            .as_ref()
-            .is_some_and(profiles::SecurityProfile::was_looked_up),
+        profile_looked: !awaited
+            && profile
+                .as_ref()
+                .is_some_and(profiles::SecurityProfile::was_looked_up),
         ticker: upper,
     }))
 }

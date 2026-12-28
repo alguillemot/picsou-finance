@@ -70,8 +70,8 @@ impl SecurityProfile {
 
 /// SecurityProfileStatus.OK: a lookup that found the security.
 const FOUND: &str = "OK";
-const SECTOR: &str = "SECTOR";
-const COUNTRY: &str = "COUNTRY";
+pub const SECTOR: &str = "SECTOR";
+pub const COUNTRY: &str = "COUNTRY";
 
 /// What classifies a line, and on which axis the followed instrument gave the placement.
 #[derive(Debug, Default)]
@@ -83,12 +83,20 @@ pub struct LineProfile {
     pub sector_from: Option<String>,
     /// The followed instrument, when it gave the country.
     pub country_from: Option<String>,
+    /// The line follows an instrument a provider can be asked for and never was.
+    followed_pending: bool,
 }
 
 impl LineProfile {
     /// Whether the followed instrument gave an axis.
     pub fn borrowed(&self) -> bool {
         self.sector_from.is_some() || self.country_from.is_some()
+    }
+
+    /// Whether looking the followed instrument up may still place the line on `kind` (`SECTOR` or
+    /// `COUNTRY`): the line has no placement of its own there.
+    pub fn awaits_followed(&self, kind: &str) -> bool {
+        self.followed_pending && !self.profile.as_ref().is_some_and(|p| p.places(kind))
     }
 }
 
@@ -103,11 +111,18 @@ pub fn for_line(
     followed: Option<&str>,
 ) -> LineProfile {
     let own = loaded.get(&ticker.to_uppercase());
+    let followed_pending = followed.is_some_and(|t| {
+        can_be_looked_up(t)
+            && !loaded
+                .get(&t.to_uppercase())
+                .is_some_and(SecurityProfile::was_looked_up)
+    });
     let Some((target, name)) =
         followed.and_then(|t| loaded.get(&t.to_uppercase()).map(|p| (p, t.to_uppercase())))
     else {
         return LineProfile {
             profile: own.cloned(),
+            followed_pending,
             ..LineProfile::default()
         };
     };
@@ -135,6 +150,7 @@ pub fn for_line(
     if sector_from.is_none() && country_from.is_none() {
         return LineProfile {
             profile: own.cloned(),
+            followed_pending,
             ..LineProfile::default()
         };
     }
@@ -142,7 +158,15 @@ pub fn for_line(
         profile: Some(line),
         sector_from,
         country_from,
+        followed_pending,
     }
+}
+
+/// Whether the refresh asks a provider for an instrument an alias follows. A crypto pseudo-ISIN
+/// has no profile to look up, as in the logo and dividend passes.
+fn can_be_looked_up(target: &str) -> bool {
+    crate::ledger::providers::has_security_profile(target)
+        && !crate::market::openfigi::is_tr_crypto_isin(target)
 }
 
 /// Every ticker whose profile the instance keeps: the held lines, the tracked funds' keys and the
@@ -154,12 +178,11 @@ pub async fn refresh_tickers(db: &Db) -> sqlx::Result<BTreeSet<String>> {
         .into_iter()
         .collect();
     tickers.extend(crate::accounts::tracked_fund::profile_tickers(db).await?);
-    // A crypto pseudo-ISIN has no profile to look up, as in the logo and dividend passes.
     tickers.extend(
         crate::accounts::price_alias::all_targets(db)
             .await?
             .into_iter()
-            .filter(|t| !crate::market::openfigi::is_tr_crypto_isin(t)),
+            .filter(|t| can_be_looked_up(t)),
     );
     Ok(tickers)
 }

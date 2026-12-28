@@ -2774,7 +2774,8 @@ export interface UnclassifiedLine {
   valueEur: number
   sectorMissing: boolean
   countryMissing: boolean
-  /** False means no provider lookup has run yet, so a refresh may still fix it on its own. */
+  /** False means no provider lookup has run yet, for the line or for the instrument it follows, so a
+   *  refresh may still fix it on its own. */
   profileLooked: boolean
 }
 

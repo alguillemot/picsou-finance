@@ -83,11 +83,13 @@ valuation. A ticker held on several accounts is one line of the breakdown: if th
 on a visible account of their own, valued or not, their alias decides what it follows, else the first
 co-owner's. An alias of the viewer's that outlived their line is not applied to a co-owner's. An
 axis nothing gives keeps the line's own lookup state (`LOOKUP_FAILED`, `NO_PROFILE` or
-`NO_DATA`). The
+`NO_DATA`), unless the followed instrument was never looked up: the axis then reads `NO_PROFILE`
+and the line `profileLooked: false`, so the page offers the lookup that may place it. A followed
+instrument no provider is asked for (a crypto pseudo-ISIN, an unlisted line) offers none. The
 member's own override of the followed instrument is not carried over to the line. The
 classification editor reads the alias on equity accounts only, as the breakdown does. This is still Picsou's own inference: nothing is written to
 `holding_classification`, and the member's override keeps winning field by field. When the
-followed profile is not usable either, the line is reported unclassified with its own lookup
+followed instrument was looked up without a usable profile, the line is reported unclassified with its own lookup
 state. The classification editor's `inferredSectorFrom` and `inferredCountryFrom` name the followed
 instrument on the axis it gave, whose hint reads "Detected automatically from <instrument>". A
 co-owner gets them only for a line the shared account holds, so the owner's other aliases cannot
@@ -405,7 +407,8 @@ PUT /api/accounts/{id}/holdings/{ticker}/classification
 - `tests/integration/accounts/price_alias_profile.rs` — a line without a usable profile placed
   with the one of the instrument it follows, its own profile and the manual override winning,
   the co-owner reading the owner's alias, the editor naming the source, a followed `NO_DATA`
-  profile leaving the line unclassified, the refresh sets including the followed instruments
+  profile leaving the line unclassified, a followed instrument never looked up keeping the lookup
+  on offer unless no lookup covers it, the refresh sets including the followed instruments
 - `tests/integration/market/runners.rs` — the one-shot recheck of the `NO_DATA` profiles that
   know their ISIN, due at once and applied once
 - `DiversificationSection.test.tsx` — the score of each axis and none without a slice, the five
