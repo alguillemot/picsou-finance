@@ -480,12 +480,16 @@ Every period endpoint accepts `?anchor=YYYY-MM-DD` (default: today):
 | `GET /api/spending/category/{id}` | `cycleFor(anchor)` | Jan 1 → anchor |
 
 The computed `from`/`to` dates are echoed in every response; `PeriodNavigator` derives the display
-label and step size from them rather than recomputing on the client.
+label and step size from them rather than recomputing on the client, the cycle's start day included.
 
 **Year semantics**
 
 - **Current year**: `from` = Jan 1, `to` = today (partial).
 - **Past years**: `from` = Jan 1, `to` = Dec 31 (full year).
+- **A cycle chosen in the navigator**: the arrows and the menu all anchor on the same day
+  (`cycleEndAnchor`). In the current cycle it is today, as on opening the page, even when the cycle
+  began last year. A past cycle gives its last day, never past Dec 31 of the year it starts in: once
+  over, "December 2025" from the 25th gives the whole of 2025.
 
 **Frontend: `PeriodNavigator`**
 

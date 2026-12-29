@@ -6,7 +6,7 @@ import { Icon } from '@astryxdesign/core/Icon'
 import { useBudgetSettings } from '@/features/budget/hooks'
 import { getLocale } from '@/lib/utils'
 import type { CashflowPeriod } from '@/types/api'
-import { pad2, addDays, yearOf, yearAnchor, cycleAnchor, monthLabel } from './period-navigator-helpers'
+import { pad2, addDays, yearOf, yearAnchor, cycleAnchor, cycleEndAnchor, monthLabel } from './period-navigator-helpers'
 
 /** Today as YYYY-MM-DD in local time. */
 function getTodayIso(): string {
@@ -20,7 +20,7 @@ export function PeriodNavigator({
   period,
   from,
   to,
-  onAnchorChange,
+  onAnchorChange: changeAnchor,
 }: {
   period: CashflowPeriod
   from?: string
@@ -29,12 +29,18 @@ export function PeriodNavigator({
 }) {
   const { t } = useTranslation()
   const { data: settings } = useBudgetSettings()
-  const cycleStartDay = settings?.cycleStartDay ?? 1
+  // The cycle on screen says its own start day; the settings may be missing, or older than it.
+  const cycleStartDay = period === 'CYCLE' && from ? Number(from.slice(8, 10)) : (settings?.cycleStartDay ?? 1)
 
   const todayIso = getTodayIso()
   const currentYear = Number(todayIso.slice(0, 4))
   const locale = getLocale()
   const effective = from ?? todayIso
+
+  // Every way to a cycle ends here, so they all give the same day.
+  function onAnchorChange(iso: string) {
+    changeAnchor(period === 'CYCLE' ? cycleEndAnchor(iso, cycleStartDay, todayIso) : iso)
+  }
 
   // ─── Label ─────────────────────────────────────────────────────────────────
   const label: string = (() => {

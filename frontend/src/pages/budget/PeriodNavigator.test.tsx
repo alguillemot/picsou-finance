@@ -15,12 +15,12 @@ afterEach(() => {
 
 // ─── Hoisted mock config (accessible inside vi.mock factory) ─────────────────
 
-const mockSettings = vi.hoisted(() => ({ cycleStartDay: 1 }))
+const mockSettings = vi.hoisted(() => ({ cycleStartDay: 1 as number | undefined }))
 
 // ─── Module mocks ─────────────────────────────────────────────────────────────
 
 vi.mock('@/features/budget/hooks', () => ({
-  useBudgetSettings: () => ({ data: { cycleStartDay: mockSettings.cycleStartDay } }),
+  useBudgetSettings: () => ({ data: mockSettings.cycleStartDay && { cycleStartDay: mockSettings.cycleStartDay } }),
 }))
 
 vi.mock('react-i18next', () => ({
@@ -93,7 +93,7 @@ describe('PeriodNavigator', () => {
       expect(screen.getByRole('button', { name: 'budget.period.next' })).not.toHaveAttribute('aria-disabled', 'true')
     })
 
-    it('click Next → onAnchorChange("2024-04-01")', () => {
+    it('click Next → onAnchorChange("2024-04-30")', () => {
       render(
         <PeriodNavigator
           period="CYCLE"
@@ -103,7 +103,7 @@ describe('PeriodNavigator', () => {
         />,
       )
       fireEvent.click(screen.getByRole('button', { name: 'budget.period.next' }))
-      expect(spy).toHaveBeenCalledWith('2024-04-01')
+      expect(spy).toHaveBeenCalledWith('2024-04-30')
     })
 
     it('click Prev → onAnchorChange("2024-02-29") — addDays(from, -1) on a leap year', () => {
@@ -200,7 +200,7 @@ describe('PeriodNavigator', () => {
 
   // ── 4. Jump dropdown — CYCLE (24 month items) ───────────────────────────────
   describe('Jump dropdown — CYCLE', () => {
-    it('renders 24 month items and clicking one emits a YYYY-MM-01 anchor (cycleStartDay=1)', () => {
+    it('renders 24 month items and clicking the current one emits todayIso', () => {
       const spy = vi.fn()
       render(
         <PeriodNavigator
@@ -218,8 +218,7 @@ describe('PeriodNavigator', () => {
       // Click the first item (most recent month)
       fireEvent.click(items[0])
       const emitted = spy.mock.calls[0]?.[0] as string
-      // cycleStartDay=1 → anchor ends in "-01"
-      expect(emitted).toMatch(/^\d{4}-\d{2}-01$/)
+      expect(emitted).toBe(getTodayIso())
     })
   })
 
@@ -285,6 +284,54 @@ describe('PeriodNavigator', () => {
         expect(emitted <= todayIso).toBe(true)
       }
       expect(spy.mock.calls.length).toBeGreaterThan(0)
+    })
+  })
+
+  // ── 7. The anchor is also where a card set to Year stops ────────────────────
+  describe('CYCLE — every way to a cycle gives the same anchor', () => {
+    afterEach(() => {
+      mockSettings.cycleStartDay = 1
+    })
+
+    type Range = [from: string, to: string]
+    /** The anchors Next (from the cycle before), Previous (from the one after) and the menu send. */
+    function anchors(before: Range, after: Range, name: string): string[] {
+      const spy = vi.fn()
+      const at = ([from, to]: Range) => <PeriodNavigator period="CYCLE" from={from} to={to} onAnchorChange={cb(spy)} />
+      const { rerender } = render(at(before))
+      fireEvent.click(screen.getByRole('button', { name: 'budget.period.next' }))
+      openPeriods(/ 20\d\d$/)
+      fireEvent.click(screen.getByRole('menuitemradio', { name }))
+      rerender(at(after))
+      fireEvent.click(screen.getByRole('button', { name: 'budget.period.prev' }))
+      return spy.mock.calls.map(([iso]) => iso as string)
+    }
+
+    it.each<[string, number, Range, Range, string, string]>([
+      ['the current month: today', 1, ['2026-05-01', '2026-05-31'], ['2026-07-01', '2026-07-31'], 'June 2026', '2026-06-15'],
+      ['the current cycle: today', 10, ['2026-05-10', '2026-06-09'], ['2026-07-10', '2026-08-09'], 'June 2026', '2026-06-15'],
+      ['a past month: its last day', 1, ['2026-03-01', '2026-03-31'], ['2026-05-01', '2026-05-31'], 'April 2026', '2026-04-30'],
+      ['a past cycle: its last day', 25, ['2026-02-25', '2026-03-24'], ['2026-04-25', '2026-05-24'], 'March 2026', '2026-04-24'],
+      ['a cycle across two years: the end of the year it starts in', 25, ['2025-11-25', '2025-12-24'], ['2026-01-25', '2026-02-24'], 'December 2025', '2025-12-31'],
+      ['a month of a past year: its last day', 1, ['2025-01-01', '2025-01-31'], ['2025-03-01', '2025-03-31'], 'February 2025', '2025-02-28'],
+    ])('%s', (_, startDay, before, after, name, expected) => {
+      mockSettings.cycleStartDay = startDay
+      expect(anchors(before, after, name)).toEqual([expected, expected, expected])
+    })
+
+    it('stays today in a current cycle that began last year', () => {
+      vi.setSystemTime(new Date('2026-01-05T10:00:00'))
+      mockSettings.cycleStartDay = 25
+      const spy = vi.fn()
+      render(<PeriodNavigator period="CYCLE" from="2025-11-25" to="2025-12-24" onAnchorChange={cb(spy)} />)
+      fireEvent.click(screen.getByRole('button', { name: 'budget.period.next' }))
+      expect(spy).toHaveBeenCalledWith('2026-01-05')
+    })
+
+    it.each([['missing', undefined], ['older than it', 1]])('reads the start day off the cycle on screen when the settings are %s', (_, startDay) => {
+      mockSettings.cycleStartDay = startDay
+      expect(anchors(['2026-02-25', '2026-03-24'], ['2026-04-25', '2026-05-24'], 'March 2026'))
+        .toEqual(['2026-04-24', '2026-04-24', '2026-04-24'])
     })
   })
 })

@@ -47,6 +47,18 @@ export function cycleRange(iso: string, cycleStartDay: number): { from: string; 
   return { from: isoOfUtc(start), to: isoOfUtc(end) }
 }
 
+/**
+ * The day that stands for the cycle holding `iso`. The server ends the year to date on it, so it is
+ * today in the current cycle, as on opening the page, and otherwise the cycle's last day, kept in
+ * the year the cycle starts in, which its name says.
+ */
+export function cycleEndAnchor(iso: string, cycleStartDay: number, todayIso: string): string {
+  const { from, to } = cycleRange(iso, cycleStartDay)
+  if (from <= todayIso && todayIso <= to) return todayIso
+  const yearEnd = `${yearOf(from)}-12-31`
+  return to < yearEnd ? to : yearEnd
+}
+
 /** The calendar year holding `iso`, whole: a future-dated operation of this year still shows. */
 export function yearRange(iso: string): { from: string; to: string } {
   const y = yearOf(iso)
