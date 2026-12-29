@@ -4,6 +4,8 @@
 //! account), and stores the refreshed browser state. Fail closed: nothing is written unless the contracts
 //! add up to Bricks' own total.
 
+mod wallet;
+
 use std::collections::HashSet;
 use std::sync::LazyLock;
 use std::time::Duration;
@@ -50,6 +52,7 @@ const CONTRACTS_NAME: &str = "Bricks";
 /// The account per contract earlier imports wrote.
 const PER_CONTRACT_PREFIX: &str = "bricks_property_";
 const WALLET_ID: &str = "bricks_wallet";
+const ROYALTY: &str = "royalty";
 const WALLET_NAME: &str = "Bricks wallet";
 /// `account_holding.name` is VARCHAR(255); the sidecar caps names at 200.
 const MAX_NAME_LENGTH: usize = 255;
@@ -214,6 +217,40 @@ struct RawContract {
     name: Option<String>,
     refunded: Option<bool>,
     value_eur: Option<Decimal>,
+    details: Option<RawDetails>,
+}
+
+/// What the sidecar reads beyond the value; absent from an older image.
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawDetails {
+    contract_type: Option<String>,
+    cost_eur: Option<Decimal>,
+    capital_returned: Option<Vec<RawAmount>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawAmount {
+    value_eur: Decimal,
+}
+
+impl RawDetails {
+    /// What the bricks still held cost: what was paid less the capital that came back. Only for a
+    /// royalty contract, whose bricks Bricks revalues. A bond is worth the capital still lent, and
+    /// that is its cost: what it repaid is not among these figures, and would read as a loss.
+    fn cost(&self) -> Option<Decimal> {
+        if self.contract_type.as_deref() != Some(ROYALTY) {
+            return None;
+        }
+        let returned: Decimal = self
+            .capital_returned
+            .as_ref()?
+            .iter()
+            .map(|amount| amount.value_eur)
+            .sum();
+        Some((self.cost_eur? - returned).max(Decimal::ZERO))
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -223,6 +260,8 @@ struct RawPortfolio {
     contracts: Option<Vec<RawContract>>,
     contracts_total_eur: Option<Decimal>,
     wallet_eur: Option<Decimal>,
+    wallet_operations: Option<Vec<wallet::Operation>>,
+    wallet_reconciled: Option<bool>,
     #[serde(default)]
     snapshot_complete: bool,
     session_state: Option<String>,
@@ -234,11 +273,15 @@ struct Contract {
     name: String,
     refunded: bool,
     value_eur: Decimal,
+    /// What the bricks held cost; their value when Bricks does not say enough.
+    cost_eur: Decimal,
 }
 
 pub struct Prepared {
     contracts: Vec<Contract>,
     wallet_eur: Decimal,
+    wallet_operations: Option<Vec<wallet::Operation>>,
+    wallet_reconciled: bool,
     session_state: String,
 }
 
@@ -310,6 +353,11 @@ fn prepare(raw: RawPortfolio) -> Result<Prepared, SyncError> {
             name: limit(raw.name.as_deref(), MAX_NAME_LENGTH, "Bricks"),
             refunded,
             value_eur,
+            cost_eur: raw
+                .details
+                .as_ref()
+                .and_then(RawDetails::cost)
+                .unwrap_or(value_eur),
         });
     }
     let total = amount(raw.contracts_total_eur)?;
@@ -322,6 +370,8 @@ fn prepare(raw: RawPortfolio) -> Result<Prepared, SyncError> {
     Ok(Prepared {
         contracts,
         wallet_eur: amount(raw.wallet_eur)?,
+        wallet_reconciled: raw.wallet_reconciled == Some(true),
+        wallet_operations: raw.wallet_operations,
         session_state,
     })
 }
@@ -332,19 +382,19 @@ fn line_ticker(property_id: &str) -> String {
     format!("{BRICKS_LINE_PREFIX}{}", digest[..16].to_uppercase())
 }
 
-/// A contract's line. Its cost is its value for now, as the account per contract had it: what the
-/// member paid is only in the wallet's operations, not read yet.
+/// A contract's line, whose gain is what Bricks revalued it by. What it paid is in the wallet's
+/// transactions.
 fn line(contract: &Contract, synced_at: DateTime<Utc>) -> HoldingDraft {
     HoldingDraft {
         ticker: line_ticker(&contract.property_id),
         name: Some(contract.name.clone()),
         quantity: Decimal::ONE,
-        average_buy_in: Some(contract.value_eur),
+        average_buy_in: Some(contract.cost_eur),
         current_price: Some(contract.value_eur),
         quote_currency: Some("EUR".to_owned()),
         provider_value_eur: Some(contract.value_eur),
         provider_price_date: None,
-        provider_pnl_eur: Some(Decimal::ZERO),
+        provider_pnl_eur: Some(contract.value_eur - contract.cost_eur),
         last_synced_at: Some(synced_at),
         provider_wealth_tier: None,
         isin: None,
@@ -425,8 +475,12 @@ async fn write_contracts(
     if lines.is_empty() && existing.is_none() {
         return Ok(());
     }
-    let value = lines.iter().filter_map(|l| l.provider_value_eur).sum();
-    let account = crowdfunding(CONTRACTS_ID, CONTRACTS_NAME, value);
+    let value: Decimal = lines.iter().filter_map(|l| l.provider_value_eur).sum();
+    let cost: Decimal = lines.iter().filter_map(|l| l.average_buy_in).sum();
+    let account = PortfolioAccount {
+        invested_eur: cost,
+        ..crowdfunding(CONTRACTS_ID, CONTRACTS_NAME, value)
+    };
     portfolio::write(state, conn, member_id, &account, &lines, synced_at).await?;
     Ok(())
 }
@@ -477,6 +531,15 @@ impl SyncStrategy for Strategy {
             invested_eur: prepared.wallet_eur,
         };
         portfolio::write(state, conn, job.member_id, &wallet, &[], synced_at).await?;
+        wallet::import(
+            state,
+            conn,
+            job.member_id,
+            prepared.wallet_operations.as_deref(),
+            prepared.wallet_reconciled,
+            prepared.wallet_eur,
+        )
+        .await?;
         // Bricks may rotate its session cookie on every visit; the template saves the row.
         session.update_session_state(state.crypto.encrypt(&prepared.session_state)?, synced_at);
         Ok(())
@@ -528,6 +591,7 @@ mod tests {
                 name: "Résidence A".to_owned(),
                 refunded: false,
                 value_eur: Decimal::new(45_000, 2),
+                cost_eur: Decimal::new(45_000, 2),
             }
         );
         assert!(prepared.contracts[1].refunded);
@@ -646,19 +710,47 @@ mod tests {
     }
 
     #[test]
-    fn a_line_costs_its_value_and_is_named_by_the_property_id_alone() {
+    fn a_line_gains_what_bricks_revalued_it_by_and_is_named_by_the_property_id_alone() {
         let contract = |name: &str| Contract {
             property_id: "p-1".to_owned(),
             name: name.to_owned(),
             refunded: false,
             value_eur: Decimal::new(45_000, 2),
+            cost_eur: Decimal::new(40_000, 2),
         };
         let now = DateTime::<Utc>::UNIX_EPOCH;
         let first = line(&contract("Projet Alpha"), now);
         assert_eq!(first.ticker, line(&contract("Projet Bêta"), now).ticker);
         assert_ne!(first.ticker, line_ticker("p-2"));
         assert!(crate::ledger::providers::is_fund_code(&first.ticker));
-        assert_eq!(first.provider_value_eur, first.average_buy_in);
-        assert_eq!(first.provider_pnl_eur, Some(Decimal::ZERO));
+        assert_eq!(first.average_buy_in, Some(Decimal::new(40_000, 2)));
+        assert_eq!(first.provider_pnl_eur, Some(Decimal::new(5_000, 2)));
+    }
+
+    #[test]
+    fn only_a_royalty_contract_known_in_full_has_a_cost_of_its_own() {
+        let cost = |details: serde_json::Value| {
+            let mut raw_contract = contract("p-1", false, "450.00");
+            raw_contract["details"] = details;
+            prepare(raw(json!([raw_contract]), "450.00"))
+                .unwrap()
+                .contracts[0]
+                .cost_eur
+        };
+        let details = |kind: &str, returned: serde_json::Value| json!({ "contractType": kind, "costEur": "500.00", "capitalReturned": returned });
+        let returned = json!([{ "at": "2018-01-01T10:00:00+00:00", "valueEur": "100.00" }]);
+        assert_eq!(cost(details("royalty", json!([]))), Decimal::from(500));
+        assert_eq!(cost(details("royalty", returned)), Decimal::from(400));
+        let more = json!([{ "at": "2018-01-01T10:00:00+00:00", "valueEur": "600.00" }]);
+        assert_eq!(cost(details("royalty", more)), Decimal::ZERO, "all back");
+        // Unknown: the cost is the value, so no gain nor loss is made up.
+        for unknown in [
+            details("obligation", json!([])),
+            details("royalty", json!(null)),
+            json!({ "contractType": "royalty", "costEur": null, "capitalReturned": [] }),
+            json!(null),
+        ] {
+            assert_eq!(cost(unknown), Decimal::from(450));
+        }
     }
 }

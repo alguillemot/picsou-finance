@@ -535,3 +535,192 @@ async fn an_account_the_member_keeps_by_hand_is_left_alone_while_still_listed() 
     .await;
     check_kept_by_hand(BANK, URL, BASE, &sidecar, "bricks_contracts").await;
 }
+
+fn operation(id: &str, kind: &str, status: &str, at: &str, value: &str) -> Value {
+    json!({
+        "id": id, "kind": kind, "status": status, "at": format!("{at}T10:00:00+00:00"),
+        "valueEur": value, "propertyId": null, "propertyName": null, "parts": null
+    })
+}
+
+fn with_wallet(mut portfolio: Value, operations: Vec<Value>, reconciled: bool) -> Value {
+    portfolio["walletOperations"] = json!(operations);
+    portfolio["walletReconciled"] = json!(reconciled);
+    portfolio
+}
+
+/// The wallet's transactions: id, amount, type, whether the budget leaves it out.
+async fn transactions(
+    app: &picsou::testing::TestApp,
+) -> Vec<(String, Decimal, Option<String>, bool)> {
+    picsou::db::query_as(
+        "SELECT external_id, amount, tx_type::text, budget_neutral FROM \"transaction\" \
+         ORDER BY external_id",
+    )
+    .fetch_all(&app.state.db)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn the_wallet_history_is_imported_once_and_a_purchase_called_off_is_taken_out() {
+    let sidecar = MockServer::start().await;
+    let purchase = |status| operation("o-2", "primary_purchase", status, "2026-01-12", "-400.00");
+    let others = || {
+        vec![
+            operation("o-1", "topup_card", "confirmed", "2026-01-10", "1000.00"),
+            operation(
+                "o-3",
+                "recurring_revenue",
+                "confirmed",
+                "2026-01-14",
+                "10.00",
+            ),
+            operation("o-4", "withholding_tax", "confirmed", "2026-01-14", "-3.00"),
+            operation("o-5", "topup_card", "declined", "2026-01-14", "50.00"),
+        ]
+    };
+    let mut first = others();
+    first.push(purchase("confirmed"));
+    Mock::given(method("POST"))
+        .and(path("/portfolio"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(with_wallet(
+            portfolio(
+                vec![contract("p-1", false, "400.00")],
+                "400.00",
+                "607.00",
+                "s1",
+            ),
+            first,
+            true,
+        )))
+        .up_to_n_times(2)
+        .mount(&sidecar)
+        .await;
+    let mut second = others();
+    second.push(purchase("canceled"));
+    answer(
+        &sidecar,
+        "/portfolio",
+        with_wallet(portfolio(vec![], "0.00", "1007.00", "s2"), second, true),
+    )
+    .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    app.clock.set("2026-01-16T11:00:00Z".parse().unwrap());
+    let (client, member_id) = admin(&app).await;
+
+    let status = sync_stored(&app, &client, BANK, member_id, BASE).await;
+
+    assert_eq!(status["syncStatus"], "SUCCESS", "{status}");
+    let written = transactions(&app).await;
+    let brief: Vec<(&str, Decimal, bool)> = written
+        .iter()
+        .map(|(id, amount, _, neutral)| (id.as_str(), *amount, *neutral))
+        .collect();
+    assert_eq!(
+        brief,
+        vec![
+            ("o-1", d("1000.00"), false),
+            ("o-2", d("-400.00"), true),
+            ("o-3", d("10.00"), false),
+            ("o-4", d("-3.00"), false),
+        ]
+    );
+    assert_eq!(written[2].2.as_deref(), Some("INTEREST"));
+    assert_eq!(written[3].2.as_deref(), Some("FEE"));
+    let past: Decimal = picsou::db::query_scalar(
+        "SELECT s.balance FROM balance_snapshot s JOIN account a ON a.id = s.account_id \
+         WHERE a.external_account_id = 'bricks_wallet' AND s.date <= $1 ORDER BY s.date DESC LIMIT 1",
+    )
+    .bind("2026-01-13".parse::<chrono::NaiveDate>().unwrap())
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(past, d("600.00"));
+
+    assert_eq!(client.post("/api/bricks/sync").send().await.status, 202);
+    settle(&app).await;
+    assert_eq!(
+        transactions(&app).await,
+        written,
+        "nothing is written twice"
+    );
+
+    assert_eq!(client.post("/api/bricks/sync").send().await.status, 202);
+    settle(&app).await;
+    let ids: Vec<String> = transactions(&app).await.into_iter().map(|t| t.0).collect();
+    assert_eq!(ids, vec!["o-1", "o-3", "o-4"]);
+}
+
+#[tokio::test]
+async fn a_wallet_history_that_misses_the_balance_is_not_imported() {
+    let sidecar = MockServer::start().await;
+    answer(
+        &sidecar,
+        "/portfolio",
+        with_wallet(
+            portfolio(vec![], "0.00", "20.00", "s1"),
+            vec![operation(
+                "o-1",
+                "topup_card",
+                "confirmed",
+                "2026-01-10",
+                "10.00",
+            )],
+            false,
+        ),
+    )
+    .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+
+    let status = sync_stored(&app, &client, BANK, member_id, BASE).await;
+
+    assert_eq!(status["syncStatus"], "SUCCESS", "{status}");
+    assert!(transactions(&app).await.is_empty());
+    assert_eq!(
+        balances(&app).await,
+        vec![("bricks_wallet".into(), "CHECKING".into(), d("20.00"))]
+    );
+}
+
+#[tokio::test]
+async fn a_royalty_contract_gains_what_bricks_revalued_it_by() {
+    let sidecar = MockServer::start().await;
+    let mut royalty = contract("p-1", false, "450.00");
+    royalty["details"] = json!({
+        "contractType": "royalty", "costEur": "500.00",
+        "capitalReturned": [{ "at": "2026-01-10T10:00:00+00:00", "valueEur": "100.00" }]
+    });
+    let mut bond = contract("p-2", false, "600.00");
+    bond["details"] = json!({
+        "contractType": "obligation", "costEur": "1000.00", "capitalReturned": []
+    });
+    answer(
+        &sidecar,
+        "/portfolio",
+        portfolio(vec![royalty, bond], "1050.00", "0", "s1"),
+    )
+    .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+
+    sync_stored(&app, &client, BANK, member_id, BASE).await;
+
+    assert_eq!(
+        lines(&app).await,
+        vec![
+            ("Projet p-1".to_owned(), d("450.00"), d("400.00")),
+            ("Projet p-2".to_owned(), d("600.00"), d("600.00")),
+        ],
+        "the capital a bond repaid is not a loss"
+    );
+    let invested: Decimal = picsou::db::query_scalar(
+        "SELECT s.invested_amount FROM balance_snapshot s JOIN account a ON a.id = s.account_id \
+         WHERE a.external_account_id = 'bricks_contracts'",
+    )
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(invested, d("1000.00"));
+}

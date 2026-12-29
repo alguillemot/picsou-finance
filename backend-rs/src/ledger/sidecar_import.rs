@@ -36,11 +36,23 @@ pub enum SidecarProvider {
     Bourso,
     Revolut,
     PremiereBrique,
+    Bricks,
 }
 
 impl SidecarProvider {
-    pub const ALL: &'static [Self] =
-        &[Self::Bnp, Self::Bourso, Self::Revolut, Self::PremiereBrique];
+    pub const ALL: &'static [Self] = &[
+        Self::Bnp,
+        Self::Bourso,
+        Self::Revolut,
+        Self::PremiereBrique,
+        Self::Bricks,
+    ];
+
+    /// The platforms whose wallet moves money to and from the member's contracts, and which name
+    /// a row's part in it: `INCOME`, `TAX`, `LOAN` or `TRANSFER`.
+    const fn is_crowdfunding(self) -> bool {
+        matches!(self, Self::PremiereBrique | Self::Bricks)
+    }
 
     pub const fn key_prefix(self) -> &'static str {
         match self {
@@ -48,12 +60,13 @@ impl SidecarProvider {
             Self::Bourso => "bourso",
             Self::Revolut => "revolut",
             Self::PremiereBrique => "premiere-brique",
+            Self::Bricks => "bricks",
         }
     }
 }
 
 /// Whether `key` carries a sidecar provider prefix (`"bnp:"`, `"bourso:"`, `"revolut:"`,
-/// `"premiere-brique:"`), derived from [`SidecarProvider::ALL`].
+/// `"premiere-brique:"`, `"bricks:"`), derived from [`SidecarProvider::ALL`].
 pub fn is_sidecar_key(key: &str) -> bool {
     SidecarProvider::ALL.iter().any(|provider| {
         key.strip_prefix(provider.key_prefix())
@@ -170,10 +183,10 @@ pub async fn import(
         if let Some(hinted) = hinted_category(provider, data.kind.as_deref(), ctx) {
             row.category_id = Some(hinted);
         }
-        // A tax LPB withholds is a fee, not a cash leg: transfer pairing, which only retypes
+        // A tax LPB or Bricks withholds is a fee, not a cash leg: transfer pairing, which only retypes
         // deposits and withdrawals, never turns it into a transfer (its category stays). The
         // expense views still count it.
-        if provider == SidecarProvider::PremiereBrique
+        if provider.is_crowdfunding()
             && data
                 .kind
                 .as_deref()
@@ -181,9 +194,9 @@ pub async fn import(
         {
             row.tx_type = Some(TransactionType::Fee);
         }
-        // LPB's capital income is gross interest (a repayment's, the wallet's): typed as such, so
+        // LPB's and Bricks' capital income is gross interest (a payout's, the wallet's): typed as such, so
         // transfer pairing leaves it in income and the dividend views do not read it.
-        if provider == SidecarProvider::PremiereBrique
+        if provider.is_crowdfunding()
             && data
                 .kind
                 .as_deref()
@@ -191,9 +204,9 @@ pub async fn import(
         {
             row.tx_type = Some(TransactionType::Interest);
         }
-        // A move to or from an LPB loan has no other side to pair with (the loan's account holds
+        // A move to or from an LPB loan or a Bricks contract has no other side to pair with (its account holds
         // no transactions): kept out of transfer pairing, which skips budget-neutral rows.
-        if provider == SidecarProvider::PremiereBrique
+        if provider.is_crowdfunding()
             && data
                 .kind
                 .as_deref()
@@ -215,8 +228,8 @@ pub async fn import(
 }
 
 /// The category a sidecar's own row kind settles, over the member's rules, as for Revolut: a move
-/// between the member's own accounts (a Revolut transfer; an LPB top-up, subscription or capital
-/// coming back) is not spending; a tax LPB withholds on a repayment is a tax; LPB interest is
+/// between the member's own accounts (a Revolut transfer; an LPB or Bricks top-up, investment or
+/// capital coming back) is not spending; a tax either withholds is a tax; what either pays is
 /// capital income. None when the member has no such category, or for any other kind.
 fn hinted_category(
     provider: SidecarProvider,
@@ -225,18 +238,18 @@ fn hinted_category(
 ) -> Option<i64> {
     let kind = kind?;
     let (slug, category_kind) = match provider {
-        SidecarProvider::Revolut | SidecarProvider::PremiereBrique
+        SidecarProvider::Revolut | SidecarProvider::PremiereBrique | SidecarProvider::Bricks
             if kind.eq_ignore_ascii_case("TRANSFER") =>
         {
             (TRANSFER_SLUG, CategoryKind::Transfer)
         }
-        SidecarProvider::PremiereBrique if kind.eq_ignore_ascii_case("LOAN") => {
+        _ if provider.is_crowdfunding() && kind.eq_ignore_ascii_case("LOAN") => {
             (TRANSFER_SLUG, CategoryKind::Transfer)
         }
-        SidecarProvider::PremiereBrique if kind.eq_ignore_ascii_case("TAX") => {
+        _ if provider.is_crowdfunding() && kind.eq_ignore_ascii_case("TAX") => {
             (TAX_SLUG, CategoryKind::Expense)
         }
-        SidecarProvider::PremiereBrique if kind.eq_ignore_ascii_case("INCOME") => {
+        _ if provider.is_crowdfunding() && kind.eq_ignore_ascii_case("INCOME") => {
             (CAPITAL_INCOME_SLUG, CategoryKind::Income)
         }
         _ => return None,
@@ -320,6 +333,7 @@ mod tests {
                 SidecarProvider::Bourso => 1,
                 SidecarProvider::Revolut => 2,
                 SidecarProvider::PremiereBrique => 3,
+                SidecarProvider::Bricks => 4,
             };
             assert!(seen.insert(variant_id), "duplicate entry for {provider:?}");
             let prefix = provider.key_prefix();
@@ -334,7 +348,7 @@ mod tests {
                 "expected synthetic key for {prefix} to be recognised"
             );
         }
-        assert_eq!(seen.len(), 4);
+        assert_eq!(seen.len(), 5);
     }
 
     #[test]

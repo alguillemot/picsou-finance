@@ -40,7 +40,8 @@ endpoints the app calls, as same-origin-with-credentials `fetch`es:
    `/wallet-transactions` (50 per page, `cursor` an offset, until an empty page), and
    `walletReconciled` says whether it makes the balance to the cent: the `confirmed` operations, plus
    the debits still `waiting`, which Bricks has already taken. A payout is one operation, with its
-   share per contract in `parts`. The backend does not use any of it yet.
+   share per contract in `parts`. The backend reads the type, the
+   cost and the capital that came back; the rest waits for the contracts' sheets.
 
    None of this can fail a sync. A figure the sidecar cannot read is null; an unknown status, type or
    kind is passed on as Bricks writes it; a history it cannot read whole, or that does not fit in what
@@ -74,10 +75,28 @@ The backend repeats the sidecar's checks (EUR only, `snapshotComplete`, amounts 
 contracts adding up to `contractsTotalEur`) and writes nothing when one fails. The refreshed
 `sessionState` the sidecar returns replaces the stored one in the same transaction as the accounts.
 
-**A line costs its value for now**, so it shows neither gain nor loss, as the account per contract
-did. That is a step, not the figure to keep: Bricks revalues the bricks of a royalty contract, so what
-the member paid can differ from what the contract is worth. The cost replaces it once the sidecar
-reads what was paid.
+**A royalty contract's line costs what was paid for its bricks**, fees aside, less the capital that
+came back (a lot of the project resold): its gain is what Bricks revalued it by. A bond is worth the
+capital still lent, and costs the same, as La Première Brique's loans do: counted against the amount
+first lent, each repayment would read as a loss. When Bricks does not say enough, the cost is the
+value. What a contract pays is in the wallet's transactions, never in its gain.
+
+**The wallet's operations are its transactions** (`bricks/wallet.rs`), one each, keyed by Bricks' own
+id. They are imported only when the sidecar says they make the balance. Only `confirmed` ones are
+written; one stored earlier that Bricks has called off since is deleted.
+
+| Operations | Filed as |
+|------------|----------|
+| Payouts, coupons, the wallet's own gains | capital income, typed `INTEREST` |
+| Withholding tax | taxes |
+| Purchases, resales, capital that comes back, Bricks' own shares | internal transfer, left out of the budget |
+| Top-ups, withdrawals | internal transfer, paired with the bank's side |
+| Marketplace fees, referral bonuses, any unknown kind | a plain line, for the member's rules |
+
+A payout covering several contracts is one line, not one per contract. A resale is
+written for what it brought in, so what it earned shows neither in the budget nor, yet, anywhere else.
+The wallet's past is drawn from these transactions when they start from an empty wallet, make the
+balance and never go below zero.
 
 Earlier versions wrote one account per contract (`bricks_property_<propertyId>`). No screen connects
 Bricks yet, so nothing migrates them: each import puts them at 0. Their past stays on them and goes if
@@ -93,6 +112,7 @@ deleted.
 - `services/bricks-auth/portfolio_parser.py` — pure checks and cents-to-euros conversion
 - `services/bricks-auth/contract_details.py`, `wallet_operations.py`, `lenient.py` — the optional readings
 - `backend-rs/src/connectors/bricks/mod.rs` — routes, sync strategy, account writes
+- `backend-rs/src/connectors/bricks/wallet.rs` — the wallet's operations as transactions, and its past
 - `backend-rs/migrations/V172__bricks_sidecar_session.sql`,
   `backend-rs/src/db/sqlite/migrations/V19__bricks_sidecar_session.sql` — `BRICKS` in
   `sidecar_session`
