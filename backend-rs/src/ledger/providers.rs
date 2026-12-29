@@ -89,12 +89,15 @@ pub const CMES_FUND_CODE_PREFIX: &str = "CMES-";
 pub const LINXEA_FUND_CODE_PREFIX: &str = "LINXEA-";
 /// The prefix of La Première Brique's loan and subscription lines.
 pub const PREMIERE_BRIQUE_LINE_PREFIX: &str = "LPB-";
+/// The prefix of Bricks' contract lines.
+pub const BRICKS_LINE_PREFIX: &str = "BRICKS-";
 
 /// The prefix of a line no market quotes, whatever its source: a position reported with neither
 /// an ISIN nor a ticker is stored under it (the snapshot contract of #1264).
 pub const UNLISTED_LINE_PREFIX: &str = "UNLISTED-";
 
-/// A Natixis, CMES or Linxea fund code, a La Première Brique loan or an unlisted line: no market
+/// A Natixis, CMES or Linxea fund code, a La Première Brique loan, a Bricks contract or an unlisted
+/// line: no market
 /// quotes it, so neither Yahoo (prices, history, dividends) nor Nasdaq is asked for one.
 pub fn is_fund_code(ticker: &str) -> bool {
     let upper = ticker.trim().to_uppercase();
@@ -103,6 +106,7 @@ pub fn is_fund_code(ticker: &str) -> bool {
         CMES_FUND_CODE_PREFIX,
         LINXEA_FUND_CODE_PREFIX,
         PREMIERE_BRIQUE_LINE_PREFIX,
+        BRICKS_LINE_PREFIX,
         UNLISTED_LINE_PREFIX,
     ]
     .iter()
@@ -110,14 +114,18 @@ pub fn is_fund_code(ticker: &str) -> bool {
 }
 
 /// Whether a provider can be asked for a line's security profile (sector, country, composition).
-/// Not for a La Première Brique loan, nor for an unlisted line, whose profile is what its source
+/// Not for a La Première Brique loan or a Bricks contract, nor for an unlisted line, whose profile is what its source
 /// says (`connectors::snapshot::classification`): the weekly sweep would only spend its batch on
 /// them, ahead of the member's real instruments, since a ticker never fetched goes first.
 pub fn has_security_profile(ticker: &str) -> bool {
     let upper = ticker.trim().to_uppercase();
-    ![PREMIERE_BRIQUE_LINE_PREFIX, UNLISTED_LINE_PREFIX]
-        .iter()
-        .any(|prefix| upper.starts_with(prefix))
+    ![
+        PREMIERE_BRIQUE_LINE_PREFIX,
+        BRICKS_LINE_PREFIX,
+        UNLISTED_LINE_PREFIX,
+    ]
+    .iter()
+    .any(|prefix| upper.starts_with(prefix))
 }
 
 /// The names built-in code knows accounts by: what the connectors write as `account.provider`,
@@ -200,8 +208,19 @@ pub fn is_pushed(account: &Account) -> bool {
         .is_some_and(|key| key.starts_with(PUSHED_ACCOUNT_PREFIX))
 }
 
+/// Bricks' contracts are worth what Bricks says. The account is recognised by its external id, not
+/// its label, so an account typed by hand under the same name keeps live pricing.
+fn is_synced_bricks(account: &Account) -> bool {
+    !account.is_manual
+        && account
+            .external_account_id
+            .as_deref()
+            .is_some_and(|id| id.starts_with("bricks_"))
+}
+
 pub fn is_never_market_priced(account: &Account) -> bool {
     account.is_synced_linxea()
+        || is_synced_bricks(account)
         || account
             .provider
             .as_deref()
@@ -310,6 +329,20 @@ mod tests {
     }
 
     #[test]
+    fn only_the_accounts_bricks_syncs_are_never_market_priced() {
+        let named = |manual, id| account(AccountType::Crowdfunding, manual, id, Some(BRICKS));
+        assert!(is_never_market_priced(&named(
+            false,
+            Some("bricks_contracts")
+        )));
+        assert!(!is_never_market_priced(&named(true, None)));
+        assert!(!is_never_market_priced(&named(
+            true,
+            Some("bricks_contracts")
+        )));
+    }
+
+    #[test]
     fn complete_ledger_id_prefixes_match_ids_never_labels() {
         assert!(has_complete_ledger_id(Some("revolut_8f2c")));
         assert!(!has_complete_ledger_id(Some("8f2c-revolut")));
@@ -333,6 +366,7 @@ mod tests {
             ("NATIXIS-123", true, true),
             ("CMES-456", true, true),
             ("LPB-OPERATION-0A1B2C", true, false),
+            ("BRICKS-0A1B2C", true, false),
             ("CW8", false, true),
         ] {
             assert_eq!(is_fund_code(ticker), fund_code, "{ticker}");

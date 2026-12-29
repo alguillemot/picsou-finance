@@ -366,7 +366,7 @@ describe('AccountDetailPage PER balance', () => {
   })
 
   it('reads a crowdfunding account without lines as an investment: its value, a gain of 0, what it holds invested', () => {
-    // A Bricks contract: one account, no lines, the amount invested equal to the value.
+    // Typed by hand: one account, no lines, the amount invested equal to the value.
     hooks.useAccount.mockReturnValue({
       data: { ...PER_ACCOUNT, type: 'CROWDFUNDING', provider: 'Bricks', cashBalance: null, currentBalance: 1500, currentBalanceEur: 1500 },
       isLoading: false,

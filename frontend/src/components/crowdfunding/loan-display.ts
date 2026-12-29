@@ -55,7 +55,7 @@ const PLATFORMS_WITH_LINES = new Set(['PREMIERE_BRIQUE'])
 /**
  * Whether a running loan is a position: on a platform with lines, only when the account holds the
  * line its `ticker` names (the lines are what the account is worth; a loan whose details lag
- * behind still has its line). Before the lines are read, and on a platform without lines (Bricks),
+ * behind still has its line). Before the lines are read, and on a platform not listed above,
  * every running loan is, as one that owes no capital (no line to hold, its interest still due).
  */
 export function isPosition(

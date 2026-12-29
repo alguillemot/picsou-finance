@@ -1,7 +1,7 @@
 //! Bricks.co: the member signs in with e-mail and password, then the code Bricks e-mails. The
 //! `bricks-auth` sidecar keeps the browser state as the session; each sync reads every
-//! crowdfunding contract (one CROWDFUNDING account each) and the wallet (one CHECKING account),
-//! and stores the refreshed browser state. Fail closed: nothing is written unless the contracts
+//! crowdfunding contract (the lines of one CROWDFUNDING account) and the wallet (one CHECKING
+//! account), and stores the refreshed browser state. Fail closed: nothing is written unless the contracts
 //! add up to Bricks' own total.
 
 use std::collections::HashSet;
@@ -19,9 +19,11 @@ use regex::Regex;
 use rust_decimal::Decimal;
 use serde::Deserialize;
 use serde_json::json;
+use sha2::{Digest, Sha256};
 
 use super::sidecar::flow::{self, Login};
 use super::sidecar::portfolio::{self, PortfolioAccount};
+use super::sidecar::retired_accounts::{self, Migration, RetiredAccounts};
 use super::sidecar::template::error;
 use super::sidecar::web::consume;
 use super::sidecar::{
@@ -36,19 +38,27 @@ use crate::http::json::{Errors, Json, Validate};
 use crate::http::rate_limit::policies;
 use crate::ledger::accounts;
 use crate::ledger::members;
-use crate::ledger::model::AccountType;
-use crate::ledger::providers::BRICKS as PROVIDER;
+use crate::ledger::model::{Account, AccountType, HoldingDraft};
+use crate::ledger::providers::{BRICKS as PROVIDER, BRICKS_LINE_PREFIX};
 use crate::ledger::sidecar::{SidecarBank, SidecarErrorCode, SourceSyncResult};
 use crate::ledger::sync_values::limit;
 use crate::routes::Routes;
 
 const BANK: SidecarBank = SidecarBank::Bricks;
 const ACCOUNT_COLOR: &str = "#f59e0b";
-const CONTRACT_ID_PREFIX: &str = "bricks_property_";
+const CONTRACTS_ID: &str = "bricks_contracts";
+const CONTRACTS_NAME: &str = "Bricks contracts";
+/// The account per contract earlier imports wrote; the next import migrates them.
+const RETIRED_PREFIX: &str = "bricks_property_";
+const RETIRED: RetiredAccounts = RetiredAccounts {
+    provider: PROVIDER,
+    prefixes: &[RETIRED_PREFIX],
+    into: CONTRACTS_ID,
+};
 const WALLET_ID: &str = "bricks_wallet";
 const WALLET_NAME: &str = "Bricks wallet";
-/// `account.name` is VARCHAR(100); the sidecar caps names at 200.
-const MAX_NAME_LENGTH: usize = 100;
+/// `account_holding.name` is VARCHAR(255); the sidecar caps names at 200.
+const MAX_NAME_LENGTH: usize = 255;
 const AUTH_RATE_LIMITED: &str =
     "Too many Bricks authentication attempts. Please wait before retrying.";
 const SYNC_RATE_LIMITED: &str =
@@ -226,7 +236,7 @@ struct RawPortfolio {
 
 #[derive(Debug, Clone, PartialEq)]
 struct Contract {
-    external_id: String,
+    property_id: String,
     name: String,
     refunded: bool,
     value_eur: Decimal,
@@ -302,7 +312,7 @@ fn prepare(raw: RawPortfolio) -> Result<Prepared, SyncError> {
             ));
         }
         contracts.push(Contract {
-            external_id: format!("{CONTRACT_ID_PREFIX}{property_id}"),
+            property_id,
             name: limit(raw.name.as_deref(), MAX_NAME_LENGTH, "Bricks"),
             refunded,
             value_eur,
@@ -320,6 +330,162 @@ fn prepare(raw: RawPortfolio) -> Result<Prepared, SyncError> {
         wallet_eur: amount(raw.wallet_eur)?,
         session_state,
     })
+}
+
+/// `BRICKS-<hash of the property id>`: a contract keeps its line whatever Bricks calls it.
+fn line_ticker(property_id: &str) -> String {
+    let digest = hex::encode(Sha256::digest(property_id.as_bytes()));
+    format!("{BRICKS_LINE_PREFIX}{}", digest[..16].to_uppercase())
+}
+
+/// A contract's line. Its cost is its value for now, as the account per contract had it: what the
+/// member paid is only in the wallet's operations, not read yet.
+fn line(contract: &Contract, synced_at: DateTime<Utc>) -> HoldingDraft {
+    HoldingDraft {
+        ticker: line_ticker(&contract.property_id),
+        name: Some(contract.name.clone()),
+        quantity: Decimal::ONE,
+        average_buy_in: Some(contract.value_eur),
+        current_price: Some(contract.value_eur),
+        quote_currency: Some("EUR".to_owned()),
+        provider_value_eur: Some(contract.value_eur),
+        provider_price_date: None,
+        provider_pnl_eur: Some(Decimal::ZERO),
+        last_synced_at: Some(synced_at),
+        provider_wealth_tier: None,
+        isin: None,
+    }
+}
+
+/// The contract an account per contract stands for.
+fn property_id_of(account: &Account) -> Option<&str> {
+    account
+        .external_account_id
+        .as_deref()?
+        .strip_prefix(RETIRED_PREFIX)
+}
+
+/// A crowdfunding account of Bricks', worth what was invested in it.
+fn contracts_account<'a>(
+    external_id: &'a str,
+    name: &'a str,
+    value: Decimal,
+) -> PortfolioAccount<'a> {
+    PortfolioAccount {
+        external_id,
+        name,
+        account_type: AccountType::Crowdfunding,
+        provider: PROVIDER,
+        color: ACCOUNT_COLOR,
+        balance_eur: value,
+        cash_balance: None,
+        invested_eur: value,
+    }
+}
+
+/// The contracts as the lines of one account, then the accounts per contract earlier imports wrote
+/// migrated into it. The snapshot is complete and reconciled, so a contract it values at 0 or no
+/// longer lists (refunded, resold) is no longer held and has no line.
+async fn write_contracts(
+    state: &AppState,
+    conn: &mut DbHandle<'_>,
+    member_id: i64,
+    prepared: &Prepared,
+    synced_at: DateTime<Utc>,
+) -> JobResult<()> {
+    // Locked until the import ends: a member who makes it manual meanwhile waits for it, or the
+    // import sees the change and leaves it alone.
+    let existing = accounts::find_all_by_member_and_external_id_prefix_for_update(
+        &mut *conn,
+        member_id,
+        CONTRACTS_ID,
+    )
+    .await?
+    .into_iter()
+    .find(|a| a.external_account_id.as_deref() == Some(CONTRACTS_ID));
+    if existing
+        .as_ref()
+        .is_some_and(|a| accounts::kept_by_hand(a, PROVIDER))
+    {
+        return Ok(());
+    }
+    let held: HashSet<&str> = prepared
+        .contracts
+        .iter()
+        .filter(|c| !c.value_eur.is_zero())
+        .map(|c| c.property_id.as_str())
+        .collect();
+    let is_held = |a: &Account| property_id_of(a).is_some_and(|id| held.contains(id));
+    let is_listed = |a: &Account| {
+        prepared
+            .contracts
+            .iter()
+            .any(|c| property_id_of(a) == Some(c.property_id.as_str()))
+    };
+    // An old account the member keeps by hand is theirs and stays, as does a manual one whose
+    // contract Bricks no longer lists, or that an earlier import spared: once the contracts account
+    // exists, no past nor goal can follow it there. Any other was still synced, whatever its type or its
+    // manual flag: left out, it would keep its last balance for good.
+    let (theirs, retired): (Vec<Account>, Vec<Account>) =
+        accounts::find_all_by_member_and_external_id_prefix_for_update(
+            &mut *conn,
+            member_id,
+            RETIRED_PREFIX,
+        )
+        .await?
+        .into_iter()
+        .partition(|a| {
+            a.is_kept_by_hand() || (a.is_manual && (existing.is_some() || !is_listed(a)))
+        });
+    // The contract of an account that stays gets no line, or it would count twice.
+    let kept: HashSet<&str> = theirs.iter().filter_map(property_id_of).collect();
+    let lines: Vec<HoldingDraft> = prepared
+        .contracts
+        .iter()
+        .filter(|c| !c.value_eur.is_zero() && !kept.contains(c.property_id.as_str()))
+        .map(|c| line(c, synced_at))
+        .collect();
+    if lines.is_empty() && existing.is_none() {
+        // Nothing to gather in one account. The accounts per contract go to 0, as they always did,
+        // and wait for a contract: an empty read may be another Bricks login, and a migration
+        // could not be undone.
+        for old in &retired {
+            let Some(external_id) = old.external_account_id.as_deref() else {
+                continue;
+            };
+            let emptied = contracts_account(external_id, &old.name, Decimal::ZERO);
+            portfolio::write(state, conn, member_id, &emptied, &[], synced_at).await?;
+        }
+        return Ok(());
+    }
+    let value: Decimal = lines.iter().filter_map(|l| l.provider_value_eur).sum();
+    let account = contracts_account(CONTRACTS_ID, CONTRACTS_NAME, value);
+    let created = portfolio::write(state, conn, member_id, &account, &lines, synced_at)
+        .await?
+        .filter(|_| existing.is_none());
+    let first = created.is_some();
+    let migrated: HashSet<&str> = retired.iter().filter_map(property_id_of).collect();
+    // A contract bought since, or whose account the member had deleted, was in no old account.
+    let covers_all = held
+        .iter()
+        .all(|id| kept.contains(id) || migrated.contains(id));
+    if let Some(account) = created.filter(|_| covers_all) {
+        // The contracts still held decide: a resold one left visible at 0 says nothing of the rest.
+        let deciding: Vec<&Account> = retired.iter().filter(|a| is_held(a)).collect();
+        retired_accounts::inherit_hidden(state, conn, account, &deciding).await?;
+    }
+    let migration = Migration {
+        accounts: &retired,
+        held: retired
+            .iter()
+            .filter(|a| is_held(a))
+            .map(|a| a.id)
+            .collect(),
+        first,
+        covers_all,
+        keep_hidden_past: true,
+    };
+    RETIRED.migrate(state, conn, member_id, migration).await
 }
 
 pub struct Strategy;
@@ -356,65 +522,7 @@ impl SyncStrategy for Strategy {
         {
             return Err(AppError::NotFound("Family member not found".to_owned()).into());
         }
-        for contract in &prepared.contracts {
-            let account = PortfolioAccount {
-                external_id: &contract.external_id,
-                name: &contract.name,
-                account_type: AccountType::Crowdfunding,
-                provider: PROVIDER,
-                color: ACCOUNT_COLOR,
-                balance_eur: contract.value_eur,
-                cash_balance: None,
-                // Bricks values a contract at the capital still invested; interest goes to the wallet.
-                invested_eur: contract.value_eur,
-            };
-            // A contract refunded before the first sync would only add an empty account.
-            if contract.refunded
-                && accounts::find_by_external_id_and_member(
-                    &mut *conn,
-                    &contract.external_id,
-                    job.member_id,
-                )
-                .await?
-                .is_none()
-            {
-                continue;
-            }
-            portfolio::write(state, conn, job.member_id, &account, &[], synced_at).await?;
-        }
-        // The snapshot is complete and reconciled, so a contract it no longer lists is no longer held.
-        let listed: HashSet<&str> = prepared
-            .contracts
-            .iter()
-            .map(|c| c.external_id.as_str())
-            .collect();
-        for gone in accounts::find_all_by_member_and_external_id_prefix(
-            &mut *conn,
-            job.member_id,
-            CONTRACT_ID_PREFIX,
-        )
-        .await?
-        {
-            let Some(external_id) = gone.external_account_id.clone() else {
-                continue;
-            };
-            // A member who converted the account to an SCPI or a peer loan keeps it by hand now.
-            if gone.is_manual || listed.contains(external_id.as_str()) {
-                continue;
-            }
-            let name = gone.name.clone();
-            let account = PortfolioAccount {
-                external_id: &external_id,
-                name: &name,
-                account_type: AccountType::Crowdfunding,
-                provider: PROVIDER,
-                color: ACCOUNT_COLOR,
-                balance_eur: Decimal::ZERO,
-                cash_balance: None,
-                invested_eur: Decimal::ZERO,
-            };
-            portfolio::write(state, conn, job.member_id, &account, &[], synced_at).await?;
-        }
+        write_contracts(state, conn, job.member_id, prepared, synced_at).await?;
         let wallet = PortfolioAccount {
             external_id: WALLET_ID,
             name: WALLET_NAME,
@@ -461,7 +569,7 @@ mod tests {
     }
 
     #[test]
-    fn contracts_become_prefixed_accounts_and_the_wallet_is_kept() {
+    fn contracts_and_the_wallet_are_read() {
         let prepared = prepare(raw(
             json!([
                 contract("p-1", false, "450.00"),
@@ -473,7 +581,7 @@ mod tests {
         assert_eq!(
             prepared.contracts[0],
             Contract {
-                external_id: "bricks_property_p-1".to_owned(),
+                property_id: "p-1".to_owned(),
                 name: "Résidence A".to_owned(),
                 refunded: false,
                 value_eur: Decimal::new(45_000, 2),
@@ -557,10 +665,7 @@ mod tests {
     fn a_property_id_up_to_the_sidecars_cap_is_accepted() {
         let longest = "a".repeat(100);
         let prepared = prepare(raw(json!([contract(&longest, false, "0")]), "0")).unwrap();
-        assert_eq!(
-            prepared.contracts[0].external_id,
-            format!("bricks_property_{longest}")
-        );
+        assert_eq!(prepared.contracts[0].property_id, longest);
         // Python's `len` counts code points, not bytes.
         let accented = "é".repeat(100);
         assert!(prepare(raw(json!([contract(&accented, false, "0")]), "0")).is_ok());
@@ -579,8 +684,8 @@ mod tests {
             "0",
         ))
         .unwrap();
-        assert_eq!(prepared.contracts[0].external_id, "bricks_property_p_1");
-        assert_eq!(prepared.contracts[1].external_id, "bricks_property_p/1 é");
+        assert_eq!(prepared.contracts[0].property_id, "p_1");
+        assert_eq!(prepared.contracts[1].property_id, "p/1 é");
         for refused in [".", " .. ", " "] {
             assert_eq!(
                 code(prepare(raw(json!([contract(refused, false, "0")]), "0"))),
@@ -592,8 +697,25 @@ mod tests {
     #[test]
     fn a_long_name_is_capped_to_the_column() {
         let mut long = contract("p-1", false, "0");
-        long["name"] = json!("x".repeat(150));
+        long["name"] = json!("x".repeat(300));
         let prepared = prepare(raw(json!([long]), "0")).unwrap();
         assert_eq!(prepared.contracts[0].name.len(), MAX_NAME_LENGTH);
+    }
+
+    #[test]
+    fn a_line_costs_its_value_and_is_named_by_the_property_id_alone() {
+        let contract = |name: &str| Contract {
+            property_id: "p-1".to_owned(),
+            name: name.to_owned(),
+            refunded: false,
+            value_eur: Decimal::new(45_000, 2),
+        };
+        let now = DateTime::<Utc>::UNIX_EPOCH;
+        let first = line(&contract("Projet Alpha"), now);
+        assert_eq!(first.ticker, line(&contract("Projet Bêta"), now).ticker);
+        assert_ne!(first.ticker, line_ticker("p-2"));
+        assert!(crate::ledger::providers::is_fund_code(&first.ticker));
+        assert_eq!(first.provider_value_eur, first.average_buy_in);
+        assert_eq!(first.provider_pnl_eur, Some(Decimal::ZERO));
     }
 }

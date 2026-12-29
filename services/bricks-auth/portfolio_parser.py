@@ -65,7 +65,7 @@ def contracts(properties: Any) -> tuple[list[dict[str, Any]], list[dict[str, Any
             raise PortfolioFormatError("UPSTREAM_FORMAT_CHANGED")
         property_id = _property_id(entry.get("propertyId"))
         if property_id in seen:
-            # One account per contract: the same id twice would write it from two reads.
+            # One line per contract: the same id twice would write it from two reads.
             raise PortfolioFormatError("UPSTREAM_FORMAT_CHANGED")
         seen.add(property_id)
     return ongoing, refunded

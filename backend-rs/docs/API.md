@@ -2718,8 +2718,8 @@ same import with the stored session.
 
 One session per member, kept by the `bricks-auth` sidecar (Camoufox) as the browser's cookies,
 encrypted. Bricks e-mails a code at every sign-in, so no password is stored and nothing signs in
-again on its own. An import writes one `CROWDFUNDING` account per contract and the wallet as a
-`CHECKING` account. See [`docs/features/bricks.md`](../../docs/features/bricks.md).
+again on its own. An import writes one `CROWDFUNDING` account with a line per contract, and the
+wallet as a `CHECKING` account. See [`docs/features/bricks.md`](../../docs/features/bricks.md).
 
 #### `POST /api/bricks/auth/initiate`
 

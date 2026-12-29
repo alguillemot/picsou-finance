@@ -1,6 +1,6 @@
 # Feature: Bricks.co connector (`bricks-auth`)
 
-> Last updated: 2026-12-15
+> Last updated: 2026-12-29
 
 ## Context
 
@@ -50,10 +50,12 @@ reconnect. The scheduled sync and the MCP sync tools report it as `NEEDS_REAUTH`
 
 Each sync writes, under the provider `Bricks`:
 
-- one `CROWDFUNDING` account per contract, external id `bricks_property_<propertyId>`, valued at
-  `investedCurrentValue` (the capital still invested, so the snapshot's invested amount is the same
-  figure). A refunded contract drops to 0; one refunded before Picsou first saw it is skipped
-  rather than created empty;
+- one `CROWDFUNDING` account, `bricks_contracts`, with a line (`account_holding`, quantity 1) per
+  contract still held, replaced wholesale at each import. A line is valued at
+  `investedCurrentValue`, the figure Bricks shows, and named after the property. Its ticker is
+  `BRICKS-` and a hash of the `propertyId`, so a renamed contract keeps its line, and the prefix
+  keeps it away from market quotes and security profiles. A contract at 0 (refunded) or no longer
+  listed (resold) has no line. The account is only created once a contract is held;
 - one `CHECKING` account, `bricks_wallet`, at the wallet's `totalBalance`. Interest and refunds land
   there.
 
@@ -61,11 +63,38 @@ The backend repeats the sidecar's checks (EUR only, `snapshotComplete`, amounts 
 contracts adding up to `contractsTotalEur`) and writes nothing when one fails. The refreshed
 `sessionState` the sidecar returns replaces the stored one in the same transaction as the accounts.
 
+**A line costs its value for now**, so it shows neither gain nor loss, as the account per contract
+did. That is a step, not the figure to keep: Bricks revalues the bricks of a royalty contract, so what
+the member paid can differ from what the contract is worth. The cost replaces it once the sidecar
+reads what was paid.
+
+Earlier imports wrote one account per contract (`bricks_property_<propertyId>`). The next import that
+reads a contract still held (with none, they go to 0 and wait) migrates them into the contracts account, in its own transaction, with the code La Première Brique
+uses (`sidecar::retired_accounts`; the rules are in
+[its note](la-premiere-brique.md#backend-connector)): their past days are added up, the goals that
+counted all of them count the new account, what the member typed on them moves to it, it stays hidden
+when the accounts of every contract still held were, then they are deleted for good. An account per contract the member keeps by
+hand (converted to an SCPI or a peer loan), or a manual one whose contract Bricks no longer lists or that an earlier import had
+spared, is theirs: it
+stays as it is, and its contract gets no line, so it is not counted twice; deleting it hands the
+contract back to the sync, as a line. Any other was still
+synced, whatever type the member had given it, and is migrated; what that type alone carried (a
+property's details, valuations or shares) goes with it, as nothing in the contracts account can hold
+it. The past of every old account is
+kept, hidden or not: with some hidden and others not, the new account is visible and shows it all.
+The one exception is an old account restored from the bin after the migration: the next import deletes
+it, past included.
+A contract whose account the member had deleted comes back as a line. When a contract held was in no
+old account (that one, or one bought since the last sync), the goals do not follow and the new
+account is visible: they would count, or hide, money they never did.
+
 ### Key files
 
 - `services/bricks-auth/main.py` — endpoints, browser plumbing, request guard
 - `services/bricks-auth/portfolio_parser.py` — pure checks and cents-to-euros conversion
 - `backend-rs/src/connectors/bricks/mod.rs` — routes, sync strategy, account writes
+- `backend-rs/src/connectors/sidecar/retired_accounts.rs` — the migration to one account, shared with
+  La Première Brique
 - `backend-rs/migrations/V172__bricks_sidecar_session.sql`,
   `backend-rs/src/db/sqlite/migrations/V19__bricks_sidecar_session.sql` — `BRICKS` in
   `sidecar_session`
@@ -78,6 +107,7 @@ contracts adding up to `contractsTotalEur`) and writes nothing when one fails. T
 |--------|-----|----------------------|
 | Camoufox, headful | Headless Chromium's sign-in POST was intermittently answered with Cloudflare's challenge | Chromium with the `corum-auth` settings |
 | Calling better-auth from the page | Same TLS session and cookies as the app, no dependency on its markup | Filling the login form |
+| One account, a line per contract | One investment with many contracts, as for La Première Brique ([ADR](../decisions/2026-12-14-premiere-brique-one-account.md)); done before the settings screen, so that a member who connects from it has nothing to migrate | An account per contract: a long account list, the resold ones left at 0 |
 | Reconcile to the cent | The contracts must add up to `portfolioCurrentValue` and to the list's `total.value`, or nothing is written (`PORTFOLIO_INCOMPLETE`) | Writing whatever the list holds |
 
 ## Gotchas / Pitfalls
@@ -107,10 +137,11 @@ contracts adding up to `contractsTotalEur`) and writes nothing when one fails. T
   while the context blocks service workers: every sync then failed with `UPSTREAM_UNAVAILABLE`.
 - Amounts are integer cents; a refunded contract is worth 0 and the wallet is outside the portfolio
   total.
-- A contract missing from a complete answer drops to 0: Bricks lists refunded contracts, so one it
-  no longer lists (a resale, for example) is no longer held. Missing contracts are found by their
-  external id prefix, because the member can edit an account's provider. An account the member
-  converted to an SCPI or a peer loan is manual and is left alone.
+- A contract missing from a complete answer loses its line: Bricks lists refunded contracts, so one
+  it no longer lists (a resale, for example) is no longer held. An empty answer empties the account,
+  since Bricks' own total must then be 0 too.
+- A contracts account the member converted to an SCPI or a peer loan is theirs: the import writes the
+  wallet only.
 - Picsou Desktop does not ship Camoufox sidecars, so `bricks-auth` is Docker/Kubernetes only.
 
 ## Tests
@@ -121,4 +152,4 @@ contracts adding up to `contractsTotalEur`) and writes nothing when one fails. T
 - `services/bricks-auth/test_sidecar_auth.py` — shared sidecar-key contract
 - `backend-rs/src/connectors/bricks/mod.rs` (unit) — the backend's portfolio checks
 - `backend-rs/tests/integration/connectors/bricks.rs` — sync writes, refunded and missing
-  contracts, session refresh and expiry, login mapping, against a stubbed sidecar
+  contracts, the migration of the accounts per contract, session refresh and expiry, login mapping, against a stubbed sidecar
