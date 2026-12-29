@@ -10,7 +10,9 @@ use rust_xlsxwriter::Workbook;
 use serde_json::{Value, json};
 
 use super::support::{admin_member, file, now};
-use crate::connectors::support::{OLD_TRANSFER, d, during_a_pairing, old_month, store_old_credit};
+use crate::connectors::support::{
+    OLD_TRANSFER, d, during_a_pairing, old_month, settle, store_old_credit,
+};
 
 enum C {
     S(&'static str),
@@ -444,8 +446,9 @@ async fn hand_entered_statements_and_manual_rows_survive_and_dividends_are_resto
     .execute(&app.state.db)
     .await
     .unwrap();
+    // Confirmed: the detection that follows the import deletes a suggestion made of dividends only.
     picsou::db::query(
-        "INSERT INTO recurring_series (member_id, label, expected_amount, cadence) VALUES ($1, 'Dividende', 59.50, 'MONTHLY')",
+        "INSERT INTO recurring_series (member_id, label, expected_amount, cadence, status) VALUES ($1, 'Dividende', 59.50, 'MONTHLY', 'CONFIRMED')",
     )
     .bind(member)
     .execute(&app.state.db)
@@ -512,6 +515,8 @@ async fn hand_entered_statements_and_manual_rows_survive_and_dividends_are_resto
         ]
     );
     assert_eq!(rows[0].3.as_deref(), Some("TTE.PA"));
+    // Read once that detection is over, so the result does not depend on when it runs.
+    settle(&app).await;
     let linked: i64 = picsou::db::query_scalar(
         "SELECT COUNT(*) FROM \"transaction\" WHERE recurring_series_id IS NOT NULL",
     )
