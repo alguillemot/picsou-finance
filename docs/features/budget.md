@@ -651,7 +651,7 @@ silently**, with a safety net so silent ≠ unexplained.
   whichever connector stored the rows. `run` chains the dividends, the PayPal copies, the transfer
   pairing and `detect_recurring`, which only queues the detection on a single background worker: the
   sync neither waits for it nor fails with it. The detection first lets the member syncs and the bank
-  syncs under way end (10 minutes at most): one of them could still bring the other side of a
+  syncs under way end (15 minutes at most): one of them could still bring the other side of a
   transfer. A sync that its request awaits, on no executor, holds
   `after_import::under_way` to be one of them. The detection stops there when the member's payments
   are those of the last detection of the day (a hash kept in memory, which a new payment, one the bank

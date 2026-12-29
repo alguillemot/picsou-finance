@@ -11,6 +11,7 @@ use chrono::{DateTime, Days, NaiveDate, Utc};
 
 use crate::AppState;
 use crate::budget::{detection, repo};
+use crate::connectors::external::manifest::SYNC_CAP;
 use crate::connectors::sidecar::jobs::{Pool, Running};
 use crate::error::AppResult;
 use crate::ledger::transfers;
@@ -19,8 +20,9 @@ use crate::ledger::transfers;
 /// ones a member asks for are not in this queue.
 const EXECUTOR: &str = "recurring-detection";
 
-/// How long a detection waits for the bank syncs under way: one may never end.
-const OTHER_SYNCS: Duration = Duration::from_secs(600);
+/// How long a detection waits for the bank syncs under way: one may never end. Longer than the
+/// slowest sync allowed, an external connector's, with five minutes to write what it read.
+const OTHER_SYNCS: Duration = Duration::from_secs(SYNC_CAP as u64 + 300);
 
 /// The day of each member's last successful detection and the payments it read. The day counts too:
 /// a series ends without a new payment. Lost on a restart, so the first import that follows always
