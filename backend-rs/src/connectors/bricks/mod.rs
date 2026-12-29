@@ -23,7 +23,6 @@ use sha2::{Digest, Sha256};
 
 use super::sidecar::flow::{self, Login};
 use super::sidecar::portfolio::{self, PortfolioAccount};
-use super::sidecar::retired_accounts::{self, Migration, RetiredAccounts};
 use super::sidecar::template::error;
 use super::sidecar::web::consume;
 use super::sidecar::{
@@ -38,7 +37,7 @@ use crate::http::json::{Errors, Json, Validate};
 use crate::http::rate_limit::policies;
 use crate::ledger::accounts;
 use crate::ledger::members;
-use crate::ledger::model::{Account, AccountType, HoldingDraft};
+use crate::ledger::model::{AccountType, HoldingDraft};
 use crate::ledger::providers::{BRICKS as PROVIDER, BRICKS_LINE_PREFIX};
 use crate::ledger::sidecar::{SidecarBank, SidecarErrorCode, SourceSyncResult};
 use crate::ledger::sync_values::limit;
@@ -48,13 +47,8 @@ const BANK: SidecarBank = SidecarBank::Bricks;
 const ACCOUNT_COLOR: &str = "#f59e0b";
 const CONTRACTS_ID: &str = "bricks_contracts";
 const CONTRACTS_NAME: &str = "Bricks contracts";
-/// The account per contract earlier imports wrote; the next import migrates them.
-const RETIRED_PREFIX: &str = "bricks_property_";
-const RETIRED: RetiredAccounts = RetiredAccounts {
-    provider: PROVIDER,
-    prefixes: &[RETIRED_PREFIX],
-    into: CONTRACTS_ID,
-};
+/// The account per contract earlier imports wrote.
+const PER_CONTRACT_PREFIX: &str = "bricks_property_";
 const WALLET_ID: &str = "bricks_wallet";
 const WALLET_NAME: &str = "Bricks wallet";
 /// `account_holding.name` is VARCHAR(255); the sidecar caps names at 200.
@@ -357,20 +351,8 @@ fn line(contract: &Contract, synced_at: DateTime<Utc>) -> HoldingDraft {
     }
 }
 
-/// The contract an account per contract stands for.
-fn property_id_of(account: &Account) -> Option<&str> {
-    account
-        .external_account_id
-        .as_deref()?
-        .strip_prefix(RETIRED_PREFIX)
-}
-
 /// A crowdfunding account of Bricks', worth what was invested in it.
-fn contracts_account<'a>(
-    external_id: &'a str,
-    name: &'a str,
-    value: Decimal,
-) -> PortfolioAccount<'a> {
+fn crowdfunding<'a>(external_id: &'a str, name: &'a str, value: Decimal) -> PortfolioAccount<'a> {
     PortfolioAccount {
         external_id,
         name,
@@ -383,9 +365,8 @@ fn contracts_account<'a>(
     }
 }
 
-/// The contracts as the lines of one account, then the accounts per contract earlier imports wrote
-/// migrated into it. The snapshot is complete and reconciled, so a contract it values at 0 or no
-/// longer lists (refunded, resold) is no longer held and has no line.
+/// The contracts as the lines of one account. The snapshot is complete and reconciled, so a
+/// contract it values at 0 or no longer lists (refunded, resold) is no longer held and has no line.
 async fn write_contracts(
     state: &AppState,
     conn: &mut DbHandle<'_>,
@@ -393,6 +374,36 @@ async fn write_contracts(
     prepared: &Prepared,
     synced_at: DateTime<Utc>,
 ) -> JobResult<()> {
+    // An account per contract goes to 0, its contract now being a line. One the member made manual
+    // is theirs: it stays, and its contract gets no line, or it would count twice.
+    let mut kept = HashSet::new();
+    for old in accounts::find_all_by_member_and_external_id_prefix_for_update(
+        &mut *conn,
+        member_id,
+        PER_CONTRACT_PREFIX,
+    )
+    .await?
+    {
+        let Some(external_id) = old.external_account_id.as_deref() else {
+            continue;
+        };
+        if old.is_manual {
+            kept.extend(
+                external_id
+                    .strip_prefix(PER_CONTRACT_PREFIX)
+                    .map(str::to_owned),
+            );
+            continue;
+        }
+        let emptied = crowdfunding(external_id, &old.name, Decimal::ZERO);
+        portfolio::write(state, conn, member_id, &emptied, &[], synced_at).await?;
+    }
+    let lines: Vec<HoldingDraft> = prepared
+        .contracts
+        .iter()
+        .filter(|c| !c.value_eur.is_zero() && !kept.contains(&c.property_id))
+        .map(|c| line(c, synced_at))
+        .collect();
     // Locked until the import ends: a member who makes it manual meanwhile waits for it, or the
     // import sees the change and leaves it alone.
     let existing = accounts::find_all_by_member_and_external_id_prefix_for_update(
@@ -403,89 +414,21 @@ async fn write_contracts(
     .await?
     .into_iter()
     .find(|a| a.external_account_id.as_deref() == Some(CONTRACTS_ID));
-    if existing
-        .as_ref()
-        .is_some_and(|a| accounts::kept_by_hand(a, PROVIDER))
-    {
+    if existing.as_ref().is_some_and(|a| a.is_manual) {
+        tracing::warn!(
+            "Bricks left the contracts account alone: the member made it manual \
+             (member={member_id})"
+        );
         return Ok(());
     }
-    let held: HashSet<&str> = prepared
-        .contracts
-        .iter()
-        .filter(|c| !c.value_eur.is_zero())
-        .map(|c| c.property_id.as_str())
-        .collect();
-    let is_held = |a: &Account| property_id_of(a).is_some_and(|id| held.contains(id));
-    let is_listed = |a: &Account| {
-        prepared
-            .contracts
-            .iter()
-            .any(|c| property_id_of(a) == Some(c.property_id.as_str()))
-    };
-    // An old account the member keeps by hand is theirs and stays, as does a manual one whose
-    // contract Bricks no longer lists, or that an earlier import spared: once the contracts account
-    // exists, no past nor goal can follow it there. Any other was still synced, whatever its type or its
-    // manual flag: left out, it would keep its last balance for good.
-    let (theirs, retired): (Vec<Account>, Vec<Account>) =
-        accounts::find_all_by_member_and_external_id_prefix_for_update(
-            &mut *conn,
-            member_id,
-            RETIRED_PREFIX,
-        )
-        .await?
-        .into_iter()
-        .partition(|a| {
-            a.is_kept_by_hand() || (a.is_manual && (existing.is_some() || !is_listed(a)))
-        });
-    // The contract of an account that stays gets no line, or it would count twice.
-    let kept: HashSet<&str> = theirs.iter().filter_map(property_id_of).collect();
-    let lines: Vec<HoldingDraft> = prepared
-        .contracts
-        .iter()
-        .filter(|c| !c.value_eur.is_zero() && !kept.contains(c.property_id.as_str()))
-        .map(|c| line(c, synced_at))
-        .collect();
+    // With no contract held, an account is emptied but never created.
     if lines.is_empty() && existing.is_none() {
-        // Nothing to gather in one account. The accounts per contract go to 0, as they always did,
-        // and wait for a contract: an empty read may be another Bricks login, and a migration
-        // could not be undone.
-        for old in &retired {
-            let Some(external_id) = old.external_account_id.as_deref() else {
-                continue;
-            };
-            let emptied = contracts_account(external_id, &old.name, Decimal::ZERO);
-            portfolio::write(state, conn, member_id, &emptied, &[], synced_at).await?;
-        }
         return Ok(());
     }
-    let value: Decimal = lines.iter().filter_map(|l| l.provider_value_eur).sum();
-    let account = contracts_account(CONTRACTS_ID, CONTRACTS_NAME, value);
-    let created = portfolio::write(state, conn, member_id, &account, &lines, synced_at)
-        .await?
-        .filter(|_| existing.is_none());
-    let first = created.is_some();
-    let migrated: HashSet<&str> = retired.iter().filter_map(property_id_of).collect();
-    // A contract bought since, or whose account the member had deleted, was in no old account.
-    let covers_all = held
-        .iter()
-        .all(|id| kept.contains(id) || migrated.contains(id));
-    if let Some(account) = created.filter(|_| covers_all) {
-        // The contracts still held decide: a resold one left visible at 0 says nothing of the rest.
-        let deciding: Vec<&Account> = retired.iter().filter(|a| is_held(a)).collect();
-        retired_accounts::inherit_hidden(state, conn, account, &deciding).await?;
-    }
-    let migration = Migration {
-        accounts: &retired,
-        held: retired
-            .iter()
-            .filter(|a| is_held(a))
-            .map(|a| a.id)
-            .collect(),
-        first,
-        covers_all,
-        keep_hidden_past: true,
-    };
-    RETIRED.migrate(state, conn, member_id, migration).await
+    let value = lines.iter().filter_map(|l| l.provider_value_eur).sum();
+    let account = crowdfunding(CONTRACTS_ID, CONTRACTS_NAME, value);
+    portfolio::write(state, conn, member_id, &account, &lines, synced_at).await?;
+    Ok(())
 }
 
 pub struct Strategy;

@@ -68,33 +68,19 @@ did. That is a step, not the figure to keep: Bricks revalues the bricks of a roy
 the member paid can differ from what the contract is worth. The cost replaces it once the sidecar
 reads what was paid.
 
-Earlier imports wrote one account per contract (`bricks_property_<propertyId>`). The next import that
-reads a contract still held (with none, they go to 0 and wait) migrates them into the contracts account, in its own transaction, with the code La Première Brique
-uses (`sidecar::retired_accounts`; the rules are in
-[its note](la-premiere-brique.md#backend-connector)): their past days are added up, the goals that
-counted all of them count the new account, what the member typed on them moves to it, it stays hidden
-when the accounts of every contract still held were, then they are deleted for good. An account per contract the member keeps by
-hand (converted to an SCPI or a peer loan), or a manual one whose contract Bricks no longer lists or that an earlier import had
-spared, is theirs: it
-stays as it is, and its contract gets no line, so it is not counted twice; deleting it hands the
-contract back to the sync, as a line. Any other was still
-synced, whatever type the member had given it, and is migrated; what that type alone carried (a
-property's details, valuations or shares) goes with it, as nothing in the contracts account can hold
-it. The past of every old account is
-kept, hidden or not: with some hidden and others not, the new account is visible and shows it all.
-The one exception is an old account restored from the bin after the migration: the next import deletes
-it, past included.
-A contract whose account the member had deleted comes back as a line. When a contract held was in no
-old account (that one, or one bought since the last sync), the goals do not follow and the new
-account is visible: they would count, or hide, money they never did.
+Earlier versions wrote one account per contract (`bricks_property_<propertyId>`). No screen connects
+Bricks yet, so nothing migrates them: each import puts them at 0. Their past stays on them and goes if
+the member deletes them, and their goals have to be linked to the new account. One
+the member made manual (converted to an SCPI or a peer loan) is theirs: it stays as it is, and its
+contract gets no line, so it is not counted twice. Deleting it hands the contract back to the sync. The
+new account is visible and lists every other contract, even one whose old account was hidden or
+deleted.
 
 ### Key files
 
 - `services/bricks-auth/main.py` — endpoints, browser plumbing, request guard
 - `services/bricks-auth/portfolio_parser.py` — pure checks and cents-to-euros conversion
 - `backend-rs/src/connectors/bricks/mod.rs` — routes, sync strategy, account writes
-- `backend-rs/src/connectors/sidecar/retired_accounts.rs` — the migration to one account, shared with
-  La Première Brique
 - `backend-rs/migrations/V172__bricks_sidecar_session.sql`,
   `backend-rs/src/db/sqlite/migrations/V19__bricks_sidecar_session.sql` — `BRICKS` in
   `sidecar_session`
@@ -107,7 +93,7 @@ account is visible: they would count, or hide, money they never did.
 |--------|-----|----------------------|
 | Camoufox, headful | Headless Chromium's sign-in POST was intermittently answered with Cloudflare's challenge | Chromium with the `corum-auth` settings |
 | Calling better-auth from the page | Same TLS session and cookies as the app, no dependency on its markup | Filling the login form |
-| One account, a line per contract | One investment with many contracts, as for La Première Brique ([ADR](../decisions/2026-12-14-premiere-brique-one-account.md)); done before the settings screen, so that a member who connects from it has nothing to migrate | An account per contract: a long account list, the resold ones left at 0 |
+| One account, a line per contract | One investment with many contracts, as for La Première Brique ([ADR](../decisions/2026-12-14-premiere-brique-one-account.md)); done before the settings screen, so that no member who connects from it has accounts to migrate | An account per contract: a long account list, the resold ones left at 0 |
 | Reconcile to the cent | The contracts must add up to `portfolioCurrentValue` and to the list's `total.value`, or nothing is written (`PORTFOLIO_INCOMPLETE`) | Writing whatever the list holds |
 
 ## Gotchas / Pitfalls
@@ -140,8 +126,8 @@ account is visible: they would count, or hide, money they never did.
 - A contract missing from a complete answer loses its line: Bricks lists refunded contracts, so one
   it no longer lists (a resale, for example) is no longer held. An empty answer empties the account,
   since Bricks' own total must then be 0 too.
-- A contracts account the member converted to an SCPI or a peer loan is theirs: the import writes the
-  wallet only.
+- A contracts account the member made manual (converted to a peer loan, say) is theirs: no contract is
+  written to it.
 - Picsou Desktop does not ship Camoufox sidecars, so `bricks-auth` is Docker/Kubernetes only.
 
 ## Tests
@@ -152,4 +138,4 @@ account is visible: they would count, or hide, money they never did.
 - `services/bricks-auth/test_sidecar_auth.py` — shared sidecar-key contract
 - `backend-rs/src/connectors/bricks/mod.rs` (unit) — the backend's portfolio checks
 - `backend-rs/tests/integration/connectors/bricks.rs` — sync writes, refunded and missing
-  contracts, the migration of the accounts per contract, session refresh and expiry, login mapping, against a stubbed sidecar
+  contracts, the accounts per contract put at 0, session refresh and expiry, login mapping, against a stubbed sidecar

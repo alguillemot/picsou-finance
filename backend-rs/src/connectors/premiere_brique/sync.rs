@@ -14,7 +14,6 @@ use unicode_normalization::UnicodeNormalization;
 use crate::AppState;
 use crate::connectors::sidecar::portfolio::{self as portfolio_write, PortfolioAccount};
 use crate::connectors::sidecar::removals::SignIn;
-use crate::connectors::sidecar::retired_accounts::{self, Migration, RetiredAccounts};
 use crate::connectors::sidecar::session;
 use crate::connectors::sidecar::template::error;
 use crate::connectors::sidecar::{
@@ -31,7 +30,7 @@ use crate::ledger::sidecar::{SidecarBank, SidecarErrorCode, SourceSyncResult};
 use crate::ledger::sidecar_import::{self, SidecarProvider};
 use crate::ledger::transactions;
 use crate::ledger::valuation::{self, SnapshotContext};
-use crate::ledger::{holdings, members, providers, reconstruct};
+use crate::ledger::{holdings, members, providers, reconstruct, snapshots};
 
 use super::history;
 use super::loans::{self, LoanData};
@@ -41,8 +40,9 @@ use super::webview;
 
 pub(super) const BANK: SidecarBank = SidecarBank::PremiereBrique;
 pub const PROVIDER: &str = providers::PREMIERE_BRIQUE;
-// Every external id below starts with "premiere_brique_": it is how `accounts::connection` traces an
-// account back to its connection.
+// Every account this connector writes has an external id starting with "premiere_brique_", which
+// is how `accounts::connection` traces an account back to its connection.
+const EXTERNAL_ID_PREFIX: &str = "premiere_brique_";
 const PORTFOLIO_ID: &str = "premiere_brique_loans";
 const PORTFOLIO_NAME: &str = "La Première Brique (prêts)";
 /// The account per loan and per subscription that imports wrote before the single account: the
@@ -50,6 +50,8 @@ const PORTFOLIO_NAME: &str = "La Première Brique (prêts)";
 const RETIRED_PREFIXES: [&str; 2] = [RETIRED_LOAN_PREFIX, RETIRED_PENDING_PREFIX];
 const RETIRED_LOAN_PREFIX: &str = "premiere_brique_loan_";
 const RETIRED_PENDING_PREFIX: &str = "premiere_brique_pending_";
+/// Before any La Première Brique account: where the history of the accounts per loan is read from.
+const HISTORY_START: NaiveDate = NaiveDate::from_ymd_opt(2000, 1, 1).expect("a valid date");
 const WALLET_ID: &str = "premiere_brique_wallet";
 const WALLET_NAME: &str = "La Première Brique";
 const COLOR: &str = "#c2410c";
@@ -435,26 +437,12 @@ impl SyncStrategy for Strategy {
             synced_at,
         )
         .await?;
-        let retired = RETIRED.find(conn, job.member_id).await?;
+        let retired = retired_accounts(conn, job.member_id).await?;
         let first = created.is_some();
         if let Some(account) = created {
-            let replaced: Vec<&Account> = retired.iter().collect();
-            retired_accounts::inherit_hidden(state, conn, account, &replaced).await?;
+            inherit_settings(state, conn, account, &retired).await?;
         }
-        let migration = Migration {
-            accounts: &retired,
-            held: retired
-                .iter()
-                .filter(|a| !a.current_balance.is_zero())
-                .map(|a| a.id)
-                .collect(),
-            first,
-            covers_all: true,
-            keep_hidden_past: false,
-        };
-        RETIRED
-            .migrate(state, conn, job.member_id, migration)
-            .await?;
+        migrate_accounts_per_loan(state, conn, job.member_id, &retired, first).await?;
         import_wallet_operations(state, conn, snapshot, job.member_id, today).await?;
         if loans_stored {
             rebuild_loans_history(
@@ -666,7 +654,7 @@ async fn write_loans(
         );
         return Ok(None);
     }
-    let retired = RETIRED.find(conn, member_id).await?;
+    let retired = retired_accounts(conn, member_id).await?;
     let held = match &existing {
         Some(account) => holdings::find_by_account(&mut *conn, account.id).await?,
         None => Vec::new(),
@@ -745,6 +733,22 @@ async fn write_loans(
     Ok(saved.filter(|_| existing.is_none()))
 }
 
+/// The loans account stays hidden when every account per loan it replaces was: the member had
+/// chosen not to see LPB. Only on the import that creates it. (A crowdfunding account takes no
+/// ownership shares, so there are none to carry over.)
+async fn inherit_settings(
+    state: &AppState,
+    conn: &mut DbHandle<'_>,
+    mut account: Account,
+    retired: &[Account],
+) -> JobResult<()> {
+    if !retired.is_empty() && retired.iter().all(|a| a.hidden) {
+        account.hidden = true;
+        accounts::update(&mut *conn, &account, state.clock.now()).await?;
+    }
+    Ok(())
+}
+
 /// Each loan's figures and schedule, on the loans account; none when there is no such account
 /// (nothing lent yet, or the member deleted it). Returns whether they were stored.
 async fn write_loan_data(
@@ -785,12 +789,202 @@ async fn write_loan_data(
     Ok(true)
 }
 
-/// The accounts per loan and per subscription earlier imports wrote, and what replaces them.
-const RETIRED: RetiredAccounts = RetiredAccounts {
-    provider: PROVIDER,
-    prefixes: &RETIRED_PREFIXES,
-    into: PORTFOLIO_ID,
-};
+/// The member's live accounts per loan and per subscription, found by their external id: the
+/// provider label is the member's to edit. One the member turned manual, or retyped, is theirs:
+/// it is neither migrated nor deleted, with what its type carries (loan terms, a loan to a
+/// relative's settlement account, a liability). Its loan may then count next to the loans
+/// account's line: the member made it so. Read without a row lock: one the member makes manual
+/// meanwhile is still migrated by this import, but the DELETE that ends the migration only removes
+/// an account that is still not manual, else the import fails and rolls back, the migration with it.
+async fn retired_accounts(conn: &mut DbHandle<'_>, member_id: i64) -> JobResult<Vec<Account>> {
+    Ok(accounts::find_all_by_member_and_external_id_prefix(
+        &mut *conn,
+        member_id,
+        EXTERNAL_ID_PREFIX,
+    )
+    .await?
+    .into_iter()
+    .filter(|a| {
+        !a.is_manual
+            && a.account_type == AccountType::Crowdfunding
+            && a.external_account_id
+                .as_deref()
+                .is_some_and(|id| RETIRED_PREFIXES.iter().any(|p| id.starts_with(p)))
+    })
+    .collect())
+}
+
+/// The accounts per loan and per subscription earlier imports wrote, migrated into the loans
+/// account: their history first, so the net-worth curve stays the same on every past day, then
+/// the goals they counted in, then they are deleted for good (no restore that would count them
+/// next to the loans account). The history is copied once, by the import that creates the loans
+/// account, and only that of the old accounts hidden as it is. One point a day, from their first
+/// point to yesterday: each day is the sum of every old account's latest value on or before it,
+/// as `/history` carries values forward, with the amount invested equal to the value, as the loans
+/// account writes it. The loans account was created by this import, so no day of it is written
+/// yet but today's, which the sync writes. All of it runs in the import's transaction: an error
+/// leaves the old accounts as they were.
+async fn migrate_accounts_per_loan(
+    state: &AppState,
+    conn: &mut DbHandle<'_>,
+    member_id: i64,
+    retired: &[Account],
+    first: bool,
+) -> JobResult<()> {
+    if retired.is_empty() {
+        return Ok(());
+    }
+    let Some(loans) = accounts::find_by_external_id_and_member(&mut *conn, PORTFOLIO_ID, member_id)
+        .await?
+        .filter(|a| !a.is_manual)
+    else {
+        // The member deleted the loans account, or took it over (manual): nothing to migrate
+        // into; the old ones stay as they are.
+        tracing::info!(
+            "La Première Brique left {} accounts per loan: no loans account (member={member_id})",
+            retired.len()
+        );
+        return Ok(());
+    };
+    // Only the import that creates the loans account copies history: an old account that shows
+    // up later (one the member deleted before the migration, then restored) was in no curve the
+    // member saw, and its days are the loans account's already. And only the accounts the curve
+    // showed: hidden ones count in no net worth, so they are copied only into a hidden account.
+    let copied_ids: Vec<i64> = retired
+        .iter()
+        .filter(|a| first && a.hidden == loans.hidden)
+        .map(|a| a.id)
+        .collect();
+    let yesterday = state.clock.today() - chrono::Days::new(1);
+    let mut rows = snapshots::forward_fill_data(&mut *conn, HISTORY_START, Some(&copied_ids))
+        .await?
+        .into_iter()
+        .filter(|r| r.date <= yesterday)
+        .collect::<Vec<_>>();
+    rows.sort_by_key(|r| r.date);
+    let now = state.clock.now();
+    if let Some(first) = rows.first().map(|r| r.date) {
+        let mut latest: HashMap<i64, Decimal> = HashMap::new();
+        let mut pending = rows.iter().peekable();
+        let mut day = first;
+        while day <= yesterday {
+            while let Some(row) = pending.next_if(|r| r.date <= day) {
+                latest.insert(row.account_id, row.balance);
+            }
+            let value: Decimal = latest.values().copied().sum();
+            snapshots::insert_if_absent(
+                &mut *conn,
+                &snapshots::NewSnapshot::derived(loans.id, day, value, value),
+                now,
+            )
+            .await?;
+            day = day + chrono::Days::new(1);
+        }
+    }
+    // A goal that counted every old account holding money counts the loans account: the same
+    // money (an old account at 0, a repaid loan, adds nothing either way). One that counted only
+    // some of them loses La Première Brique rather than count all of it, which could be many
+    // times what it counted; the member adds the loans account back if they want it. Only on the
+    // import that creates the loans account: an old account restored later counted alone. Each
+    // link is moved in one statement, so a goal the member took LPB out of meanwhile stays out.
+    let ids: Vec<i64> = retired.iter().map(|a| a.id).collect();
+    let funded: Vec<i64> = retired
+        .iter()
+        .filter(|a| a.current_balance != Decimal::ZERO)
+        .map(|a| a.id)
+        .collect();
+    let linked: i64 = crate::db::query_scalar(
+        "SELECT COUNT(DISTINCT goal_id) FROM goal_account WHERE account_id = ANY($1)",
+    )
+    .bind(&ids)
+    .fetch_one(&mut *conn)
+    .await?;
+    let mut goals = 0;
+    // With no old account holding money, every goal counted the same 0: all carry over, while the
+    // loans account holds 0 too; holding money (a loan made since), none does, as with "some".
+    let carry = first && (!funded.is_empty() || loans.current_balance.is_zero());
+    if carry {
+        for account in retired {
+            let all = if funded.is_empty() {
+                ""
+            } else {
+                "AND goal_id IN (SELECT goal_id FROM goal_account WHERE account_id = ANY($3) \
+                 GROUP BY goal_id HAVING COUNT(*) = $4)"
+            };
+            let sql = format!(
+                "UPDATE goal_account SET account_id = $1 WHERE account_id = $2 {all} \
+                 AND goal_id NOT IN (SELECT goal_id FROM goal_account WHERE account_id = $1)"
+            );
+            let mut query = crate::db::query(&sql).bind(loans.id).bind(account.id);
+            if !funded.is_empty() {
+                query = query
+                    .bind(&funded)
+                    .bind(i64::try_from(funded.len()).unwrap_or(i64::MAX));
+            }
+            goals += query.execute(&mut *conn).await?.rows_affected();
+        }
+    }
+    let dropped = u64::try_from(linked).unwrap_or(0).saturating_sub(goals);
+    if dropped > 0 && first {
+        tracing::warn!(
+            "La Première Brique took the loans out of {dropped} goals that counted only some \
+             accounts per loan (member={member_id})"
+        );
+    } else if dropped > 0 {
+        tracing::warn!(
+            "La Première Brique took the loans out of {dropped} goals that counted an account per \
+             loan restored after the migration (member={member_id})"
+        );
+    }
+    // What the member typed on an old account moves to the loans account: a crowdfunding account
+    // like it, whose balance no transaction moves, so they stay recorded and change nothing, as
+    // before. One whose external id the loans account already holds is the same line twice: it
+    // stays, and goes with the old account.
+    let mut moved = 0;
+    for account in retired {
+        // From a hidden account, they counted in no budget: they arrive budget-neutral, so they
+        // stay out of it whether the loans account is hidden now or later shown.
+        moved += crate::db::query(
+            "UPDATE transaction SET account_id = $1, budget_neutral = (budget_neutral OR $3) \
+             WHERE account_id = $2 \
+             AND (external_id IS NULL OR external_id NOT IN (SELECT external_id FROM transaction \
+             WHERE account_id = $1 AND external_id IS NOT NULL))",
+        )
+        .bind(loans.id)
+        .bind(account.id)
+        .bind(account.hidden)
+        .execute(&mut *conn)
+        .await?
+        .rows_affected();
+        // Only while still the connector's: an account turned manual (or given another external
+        // id) since it was read is the member's; the import then fails and rolls back rather than
+        // leave the account counted twice.
+        let deleted = crate::db::query(
+            "DELETE FROM account WHERE id = $1 AND member_id = $2 AND is_manual = FALSE \
+             AND external_account_id = $3 AND type = 'CROWDFUNDING' AND deleted_at IS NULL",
+        )
+        .bind(account.id)
+        .bind(member_id)
+        .bind(account.external_account_id.as_deref())
+        .execute(&mut *conn)
+        .await?
+        .rows_affected();
+        if deleted == 0 {
+            return Err(error(
+                SidecarErrorCode::InvalidData,
+                "A La Première Brique account per loan changed during the import",
+            )
+            .into());
+        }
+    }
+    tracing::info!(
+        "La Première Brique migrated {} accounts per loan into the loans account \
+         (member={member_id}; goals carried={}; transactions moved={moved})",
+        retired.len(),
+        goals
+    );
+    Ok(())
+}
 
 async fn upsert(
     state: &AppState,
