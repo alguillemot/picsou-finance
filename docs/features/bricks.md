@@ -35,6 +35,17 @@ endpoints the app calls, as same-origin-with-credentials `fetch`es:
    login waiting for its code included) gets `UPSTREAM_UNAVAILABLE`. The reads after the page opens get 60 seconds in all, inside the
    backend's 150, or answer `UPSTREAM_UNAVAILABLE`.
 
+   Each contract also carries `details`: its type, status, dates, what was paid, the capital that came
+   back and the past revenues. `walletOperations` is the wallet's history, read last from
+   `/wallet-transactions` (50 per page, `cursor` an offset, until an empty page), and
+   `walletReconciled` says whether it makes the balance to the cent: the `confirmed` operations, plus
+   the debits still `waiting`, which Bricks has already taken. A payout is one operation, with its
+   share per contract in `parts`. The backend does not use any of it yet.
+
+   None of this can fail a sync. A figure the sidecar cannot read is null; an unknown status, type or
+   kind is passed on as Bricks writes it; a history it cannot read whole, or that does not fit in what
+   is left of the 60 seconds, is null as a whole.
+
 A session lived 30 days on the account this was verified against (better-auth `expiresAt`).
 
 ### Backend connector
@@ -80,6 +91,7 @@ deleted.
 
 - `services/bricks-auth/main.py` — endpoints, browser plumbing, request guard
 - `services/bricks-auth/portfolio_parser.py` — pure checks and cents-to-euros conversion
+- `services/bricks-auth/contract_details.py`, `wallet_operations.py`, `lenient.py` — the optional readings
 - `backend-rs/src/connectors/bricks/mod.rs` — routes, sync strategy, account writes
 - `backend-rs/migrations/V172__bricks_sidecar_session.sql`,
   `backend-rs/src/db/sqlite/migrations/V19__bricks_sidecar_session.sql` — `BRICKS` in
@@ -128,11 +140,23 @@ deleted.
   since Bricks' own total must then be 0 too.
 - A contracts account the member made manual (converted to a peer loan, say) is theirs: no contract is
   written to it.
+- **What was checked, and what was not.** On a live account of ours (2026-12-29, royalty contracts
+  only): the history and its paging, what was paid, the revenues, and a partial resale, where a royalty
+  contract gives capital back. From public observations of other accounts, not checked on ours: every
+  bond field (`financialStatus` and its values,
+  `obligation_principal_repayment_*`, `withholding_tax`), the `waiting` and `canceled` statuses, and the
+  refund some called-off purchases get as well. That refund is not reconciled when it would count twice.
+- `interestRate` is a yearly rate already in percent, from the same public observations.
+- Bricks also names the month of the next revenue (`nextRevenue.month`), never a day: not read.
+- `brickPrice` is rounded after a partial repayment: what was paid less what came back is close to the
+  contract's value, not equal to it.
 - Picsou Desktop does not ship Camoufox sidecars, so `bricks-auth` is Docker/Kubernetes only.
 
 ## Tests
 
 - `services/bricks-auth/test_portfolio_parser.py` — reconciliation and amount checks on synthetic data
+- `services/bricks-auth/test_contract_details.py`, `test_wallet_operations.py` — the optional readings
+  never fail a sync
 - `services/bricks-auth/test_main.py` — URL allow-list, request guard, challenge detection, endpoint
   status mapping
 - `services/bricks-auth/test_sidecar_auth.py` — shared sidecar-key contract

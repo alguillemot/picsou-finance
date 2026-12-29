@@ -498,6 +498,61 @@ class EndpointTest(unittest.TestCase):
             response = self.portfolio(stalled)
         self.assertEqual((response.status_code, response.json()), (502, {"detail": "UPSTREAM_UNAVAILABLE"}))
 
+    def read(self, wallet, budget=60):
+        """`/portfolio` with one contract; `wallet` answers each page of the history from its offset."""
+        answers = {
+            main.SESSION_PATH: {"session": {}},
+            main.PROPERTIES_PATH: {
+                "ongoing": [{"propertyId": "p-1", "propertyName": "Projet A"}], "refunded": [], "total": {"value": 10_000},
+            },
+            "/investor/portfolio/properties/p-1": {"investedCurrentValue": 10_000},
+            main.METRICS_PATH: {"portfolioCurrentValue": 10_000},
+            main.BALANCES_PATH: {"totalBalance": 5_100},
+        }
+
+        async def call(_page, _method, path, *_args, **_kwargs):
+            if path.startswith("/wallet-transactions"):
+                return await wallet(int(path.split("cursor=")[1].split("&")[0]))
+            return 200, answers[path]
+
+        with patch.object(main, "_call", call), patch.object(main, "PORTFOLIO_READ_BUDGET_SECONDS", budget):
+            return self.client.post("/portfolio", json={"sessionState": '{"cookies":[]}'})
+
+    def test_the_wallet_is_read_page_by_page_until_an_empty_one(self):
+        rows = [
+            {"id": f"o-{n}", "kind": "topup_card", "status": "confirmed", "createdAt": "2018-01-01T10:00:00.000Z", "value": 100}
+            for n in range(51)
+        ]
+
+        async def wallet(offset):
+            return 200, {"data": rows[offset:offset + 50], "cursor": 0, "size": 0}
+
+        body = self.read(wallet).json()
+        self.assertEqual(len(body["walletOperations"]), 51)
+        self.assertTrue(body["walletReconciled"])
+        self.assertIsNone(body["contracts"][0]["details"]["costEur"])
+
+    def test_a_wallet_that_cannot_be_read_leaves_the_contracts(self):
+        async def refused(_offset):
+            return 404, None
+
+        async def unreadable(_offset):
+            return 200, {"data": [{"id": "o-1"}]}
+
+        async def stalled(_offset):
+            await asyncio.sleep(60)
+
+        async def cut(_offset):
+            raise main.PlaywrightError("TypeError: Failed to fetch")
+
+        for wallet, budget in ((refused, 60), (unreadable, 60), (cut, 60), (stalled, 5.2)):
+            with self.subTest(wallet=wallet.__name__):
+                response = self.read(wallet, budget)
+                self.assertEqual(response.status_code, 200)
+                body = response.json()
+                self.assertEqual((body["walletOperations"], body["walletReconciled"]), (None, None))
+                self.assertEqual(len(body["contracts"]), 1)
+
     def test_a_snapshot_that_breaks_the_payload_is_invalid_data(self):
         response = self.portfolio(AsyncMock(return_value={"currency": "EUR"}))
         self.assertEqual((response.status_code, response.json()), (502, {"detail": "INVALID_DATA"}))
