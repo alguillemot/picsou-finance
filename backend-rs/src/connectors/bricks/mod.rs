@@ -46,7 +46,7 @@ use crate::routes::Routes;
 const BANK: SidecarBank = SidecarBank::Bricks;
 const ACCOUNT_COLOR: &str = "#f59e0b";
 const CONTRACTS_ID: &str = "bricks_contracts";
-const CONTRACTS_NAME: &str = "Bricks contracts";
+const CONTRACTS_NAME: &str = "Bricks";
 /// The account per contract earlier imports wrote.
 const PER_CONTRACT_PREFIX: &str = "bricks_property_";
 const WALLET_ID: &str = "bricks_wallet";

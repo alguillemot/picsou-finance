@@ -50,8 +50,8 @@ reconnect. The scheduled sync and the MCP sync tools report it as `NEEDS_REAUTH`
 
 Each sync writes, under the provider `Bricks`:
 
-- one `CROWDFUNDING` account, `bricks_contracts`, with a line (`account_holding`, quantity 1) per
-  contract still held, replaced wholesale at each import. A line is valued at
+- one `CROWDFUNDING` account, `bricks_contracts`, named "Bricks", with a line (`account_holding`,
+  quantity 1) per contract still held, replaced wholesale at each import. A line is valued at
   `investedCurrentValue`, the figure Bricks shows, and named after the property. Its ticker is
   `BRICKS-` and a hash of the `propertyId`, so a renamed contract keeps its line, and the prefix
   keeps it away from market quotes and security profiles. A contract at 0 (refunded) or no longer

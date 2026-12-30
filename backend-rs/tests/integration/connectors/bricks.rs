@@ -109,6 +109,15 @@ async fn contracts_and_the_wallet_are_written_and_the_session_refreshed() {
         "a refunded contract has no line"
     );
     assert_eq!(
+        count(
+            &app,
+            "SELECT count(*) FROM account WHERE external_account_id = 'bricks_contracts' AND name = 'Bricks'"
+        )
+        .await,
+        1,
+        "the account carries the platform's name"
+    );
+    assert_eq!(
         count(&app, "SELECT count(*) FROM balance_snapshot").await,
         2
     );
