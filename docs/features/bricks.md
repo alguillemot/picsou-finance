@@ -123,6 +123,15 @@ paid instalment. Its current value is the line's: it is not stored twice.
   closed earlier is held again without Bricks saying enough for a new one, or is now the member's, in an
   account of their own.
 
+**The contracts' past is drawn once** (`bricks/curve.rs`), on the days before the account's oldest
+point, from the wallet's operations: what each contract cost that day, nothing once it is sold. A
+royalty contract follows its brick price over the months Bricks gives (`brickPriceChart`, 12 at most),
+once its last purchase is made: Bricks does not say here how many bricks each one brought.
+Bricks does not date an older change of price, so it shows on the first of these months. No point
+already stored is touched. Nothing is drawn when the operations do not make what each line cost, such as
+a contract partly sold, nor while an account per contract of an earlier version is still there: it
+holds its own past, which would count twice.
+
 Earlier versions wrote one account per contract (`bricks_property_<propertyId>`). No screen connects
 Bricks yet, so nothing migrates them: each import puts them at 0. Their past stays on them and goes if
 the member deletes them, and their goals have to be linked to the new account. One
@@ -138,6 +147,7 @@ deleted.
 - `services/bricks-auth/contract_details.py`, `wallet_operations.py`, `lenient.py` — the optional readings
 - `backend-rs/src/connectors/bricks/mod.rs` — routes, sync strategy, account writes
 - `backend-rs/src/connectors/bricks/sheets.rs`, `finished.rs` — a sheet per contract, held or finished
+- `backend-rs/src/connectors/bricks/curve.rs` — the contracts account's past
 - `backend-rs/src/connectors/bricks/wallet.rs` — the wallet's operations as transactions, and its past
 - `backend-rs/migrations/V172__bricks_sidecar_session.sql`,
   `backend-rs/src/db/sqlite/migrations/V19__bricks_sidecar_session.sql` — `BRICKS` in

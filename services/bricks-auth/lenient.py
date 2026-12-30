@@ -1,8 +1,11 @@
 """Readings that never raise: an optional figure Bricks words otherwise is None, not a failed sync."""
 
+import re
 from datetime import datetime
 from decimal import Decimal
 from typing import Any
+
+_MONTH = re.compile(r"[0-9]{4}-(0[1-9]|1[0-2])")
 
 
 def mapping(value: Any) -> dict[str, Any]:
@@ -23,6 +26,11 @@ def whole(value: Any) -> int | None:
 def eur(cents: Any) -> Decimal | None:
     value = whole(cents)
     return None if value is None else Decimal(value).scaleb(-2)
+
+
+def month(value: Any) -> str | None:
+    """`YYYY-MM`, as Bricks dates a brick's price."""
+    return value if isinstance(value, str) and _MONTH.fullmatch(value) else None
 
 
 def instant(value: Any) -> str | None:

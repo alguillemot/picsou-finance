@@ -18,6 +18,7 @@ ROYALTY = {
     ],
     "resales": [{"type": "partial", "value": 5_000, "date": "2019-01-01T10:00:00.000Z"}],
     "pastRevenues": [{"value": 100, "date": "2018-03-01T10:00:00.000Z"}],
+    "brickPriceChart": [{"month": "2018-12", "value": 1_000}, {"month": "2019-01", "value": 900}],
     "property": {},
 }
 
@@ -32,6 +33,10 @@ class ContractDetailsTest(unittest.TestCase):
         self.assertEqual(read["costEur"], Decimal("310.00"))
         self.assertEqual(read["capitalReturned"], [{"at": "2019-01-01T10:00:00+00:00", "valueEur": Decimal("50.00")}])
         self.assertEqual(read["revenues"], [{"at": "2018-03-01T10:00:00+00:00", "valueEur": Decimal("1.00")}])
+        self.assertEqual(read["prices"], [
+            {"month": "2018-12", "valueEur": Decimal("10.00")}, {"month": "2019-01", "valueEur": Decimal("9.00")},
+        ])
+        self.assertIsNone(self.read(brickPriceChart=[{"month": "2019-13", "value": 1}])["prices"])
         self.assertIsNone(read["status"])
 
     def test_a_bond_keeps_its_status_and_its_rate(self):

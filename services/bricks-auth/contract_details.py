@@ -48,6 +48,20 @@ def _dated(rows: Any) -> list[dict[str, Any]] | None:
     return read
 
 
+def _prices(rows: Any) -> list[dict[str, Any]] | None:
+    """A brick's price by month: Bricks gives the last twelve."""
+    if not isinstance(rows, list):
+        return None
+    read = []
+    for row in rows:
+        row = lenient.mapping(row)
+        month, value = lenient.month(row.get("month")), lenient.eur(row.get("value"))
+        if month is None or value is None:
+            return None
+        read.append({"month": month, "valueEur": value})
+    return read
+
+
 def _rate(value: Any) -> Decimal | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
@@ -72,4 +86,5 @@ def details(entry: Any, detail: Any) -> dict[str, Any]:
         "costEur": _cost(detail),
         "capitalReturned": _dated(detail.get("resales")),
         "revenues": _dated(detail.get("pastRevenues")),
+        "prices": _prices(next((s["brickPriceChart"] for s in (detail, page) if "brickPriceChart" in s), None)),
     }

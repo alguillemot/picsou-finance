@@ -261,6 +261,7 @@ mod tests {
             cost_eur: Decimal::ZERO,
             contract_type: None,
             sheet: None,
+            prices: Vec::new(),
         }
     }
 

@@ -129,6 +129,13 @@ class DatedAmount(BaseModel):
     valueEur: Decimal
 
 
+class MonthPrice(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    month: str
+    valueEur: Decimal
+
+
 class ContractDetails(BaseModel):
     """What Bricks says of a contract beyond its value. None: not said, or not understood."""
 
@@ -141,6 +148,7 @@ class ContractDetails(BaseModel):
     costEur: Decimal | None
     capitalReturned: list[DatedAmount] | None
     revenues: list[DatedAmount] | None
+    prices: list[MonthPrice] | None
 
 
 class WalletPart(BaseModel):

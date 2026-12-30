@@ -945,8 +945,24 @@ async fn a_contract_sold_since_closes_its_sheet_with_what_it_earned() {
     )
     .await;
     let app = app_with_sidecar(URL, &sidecar).await;
+    app.clock.set("2025-01-10T11:00:00Z".parse().unwrap());
     let (client, member_id) = admin(&app).await;
     sync_stored(&app, &client, BANK, member_id, BASE).await;
+
+    let past: Vec<(chrono::NaiveDate, Decimal, Decimal)> = picsou::db::query_as(
+        "SELECT s.date, s.balance, s.invested_amount FROM balance_snapshot s \
+         JOIN account a ON a.id = s.account_id \
+         WHERE a.external_account_id = 'bricks_contracts' ORDER BY s.date",
+    )
+    .fetch_all(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(past.len(), 9, "from the purchase to today: {past:?}");
+    assert_eq!(past[0].0, "2025-01-02".parse().unwrap());
+    assert!(
+        past.iter()
+            .all(|(_, value, cost)| *value == d("1000") && value == cost)
+    );
 
     assert_eq!(client.post("/api/bricks/sync").send().await.status, 202);
     settle(&app).await;

@@ -4,6 +4,7 @@
 //! account), and stores the refreshed browser state. Fail closed: nothing is written unless the contracts
 //! add up to Bricks' own total.
 
+mod curve;
 mod finished;
 mod sheets;
 mod wallet;
@@ -18,7 +19,7 @@ use axum::Json as AxumJson;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use chrono::{DateTime, FixedOffset, Utc};
+use chrono::{DateTime, FixedOffset, NaiveDate, Utc};
 use regex::Regex;
 use rust_decimal::Decimal;
 use serde::Deserialize;
@@ -234,6 +235,15 @@ struct RawDetails {
     cost_eur: Option<Decimal>,
     capital_returned: Option<Vec<RawAmount>>,
     revenues: Option<Vec<RawAmount>>,
+    prices: Option<Vec<RawPrice>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawPrice {
+    /// `YYYY-MM`.
+    month: String,
+    value_eur: Decimal,
 }
 
 #[derive(Debug, Deserialize)]
@@ -244,6 +254,15 @@ struct RawAmount {
 }
 
 impl RawDetails {
+    /// The brick's price by month, oldest first; none when a month cannot be read.
+    fn prices(&self) -> Vec<(NaiveDate, Decimal)> {
+        let month = |p: &RawPrice| Some((format!("{}-01", p.month).parse().ok()?, p.value_eur));
+        let read: Option<Vec<_>> = self.prices.iter().flatten().map(month).collect();
+        let mut prices = read.unwrap_or_default();
+        prices.sort_by_key(|(month, _)| *month);
+        prices
+    }
+
     /// What the bricks still held cost: what was paid less the capital that came back. Only for a
     /// royalty contract, whose bricks Bricks revalues. A bond is worth the capital still lent, and
     /// that is its cost: what it repaid is not among these figures, and would read as a loss.
@@ -285,6 +304,7 @@ struct Contract {
     cost_eur: Decimal,
     contract_type: Option<String>,
     sheet: Option<sheets::Sheet>,
+    prices: Vec<(NaiveDate, Decimal)>,
 }
 
 pub struct Prepared {
@@ -369,6 +389,11 @@ fn prepare(raw: RawPortfolio) -> Result<Prepared, SyncError> {
                 .and_then(RawDetails::cost)
                 .unwrap_or(value_eur),
             sheet: raw.details.as_ref().and_then(sheets::Sheet::read),
+            prices: raw
+                .details
+                .as_ref()
+                .map(RawDetails::prices)
+                .unwrap_or_default(),
             contract_type: raw.details.and_then(|d| d.contract_type),
         });
     }
@@ -439,6 +464,7 @@ async fn write_contracts(
     // An account per contract goes to 0, its contract now being a line. One the member made manual
     // is theirs: it stays, and its contract gets no line, or it would count twice.
     let mut kept = HashSet::new();
+    let mut per_contract = false;
     for old in accounts::find_all_by_member_and_external_id_prefix_for_update(
         &mut *conn,
         member_id,
@@ -449,6 +475,7 @@ async fn write_contracts(
         let Some(external_id) = old.external_account_id.as_deref() else {
             continue;
         };
+        per_contract = true;
         if old.is_manual {
             kept.extend(
                 external_id
@@ -531,10 +558,15 @@ async fn write_contracts(
         }
     }
     let mut records: Vec<LoanRecord> = held
-        .into_iter()
+        .iter()
         .filter_map(|c| sheets::record(c, operations))
         .collect();
     records.extend(finished);
+    // An account per contract still holds its own past: drawn here too, those days would count twice.
+    if let Some(operations) = operations.filter(|_| !per_contract) {
+        let now = state.clock.now();
+        curve::draw(conn, account.id, &held, operations, now).await?;
+    }
     crowdfunding_loans::write(conn, account.id, Provider::Bricks, &records, synced_at).await?;
     Ok(())
 }
@@ -648,6 +680,7 @@ mod tests {
                 cost_eur: Decimal::new(45_000, 2),
                 contract_type: None,
                 sheet: None,
+                prices: Vec::new(),
             }
         );
         assert!(prepared.contracts[1].refunded);
@@ -775,6 +808,7 @@ mod tests {
             cost_eur: Decimal::new(40_000, 2),
             contract_type: None,
             sheet: None,
+            prices: Vec::new(),
         };
         let now = DateTime::<Utc>::UNIX_EPOCH;
         let first = line(&contract("Projet Alpha"), now);
