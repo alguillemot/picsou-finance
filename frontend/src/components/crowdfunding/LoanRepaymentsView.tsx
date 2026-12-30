@@ -12,6 +12,8 @@ interface LoanRepaymentsViewProps {
   period: Period
   /** Today, the summary card's, so the period's months agree with its curve. */
   now: Date
+  /** Bricks contracts, which pay revenue. */
+  contracts?: boolean
 }
 
 /**
@@ -19,12 +21,12 @@ interface LoanRepaymentsViewProps {
  * card's second view beside its value, which barely moves since a loan is worth the capital it
  * still owes.
  */
-export function LoanRepaymentsView({ accountId, period, now }: LoanRepaymentsViewProps) {
+export function LoanRepaymentsView({ accountId, period, now, contracts }: LoanRepaymentsViewProps) {
   const { t } = useTranslation()
   const repayments = useLoanRepayments(accountId)
   const rows = Array.isArray(repayments.data) ? repayments.data : []
   if (repayments.isLoading) return <Skeleton height={250} />
   // A failed read is not a loan that paid nothing: say it could not be read.
-  if (repayments.isError) return <EmptyChartState title={t('crowdfunding.history.error')} />
-  return <RepaymentsChart bars={repaymentSeries(rows, period, now)} lastPaidMonth={lastPaidMonth(rows)} />
+  if (repayments.isError) return <EmptyChartState title={t(contracts ? 'crowdfunding.contract.paymentsError' : 'crowdfunding.history.error')} />
+  return <RepaymentsChart bars={repaymentSeries(rows, period, now)} lastPaidMonth={lastPaidMonth(rows)} contracts={contracts} />
 }

@@ -1354,6 +1354,7 @@
       "amex": "Tarjeta de crédito American Express: saldo y transacciones",
       "corum": "SCPI y seguro de vida CORUM Life: participaciones, valoración y operaciones",
       "sofidy": "Participaciones de SCPI Sofidy, al precio de reembolso",
+      "bricks": "Contratos de Bricks.co: royalties, obligaciones y monedero",
       "premiereBrique": "Crowdlending inmobiliario de La Première Brique: préstamos, proyectos en financiación y monedero",
       "louve": "Participaciones de SCPI compradas a través de Louve Invest, solo lectura, al precio de reembolso",
       "yomoni": "Seguro de vida Suravenir de gestión delegada, con el detalle de las posiciones",
@@ -2520,6 +2521,40 @@
         "formatChanged": "El formato del sitio de La Première Brique ha cambiado. Se han conservado sus datos existentes.",
         "invalidData": "La Première Brique ha devuelto datos incoherentes. Se han conservado sus datos existentes.",
         "serverError": "No se puede conectar con La Première Brique. Vuelva a intentarlo."
+      }
+    },
+    "bricks": {
+      "title": "Bricks",
+      "login": "Correo electrónico",
+      "password": "Contraseña",
+      "otpCode": "Código de verificación",
+      "otpPrompt": "Bricks le ha enviado un código por correo electrónico. Introdúzcalo aquí.",
+      "connect": "Conectar",
+      "connecting": "Conectando…",
+      "validate": "Validar el código",
+      "validating": "Validando…",
+      "sync": "Sincronizar",
+      "queued": "Sincronización en cola…",
+      "syncing": "Sincronizando…",
+      "syncSuccess": "Contratos de Bricks sincronizados.",
+      "clearSession": "Desconectar",
+      "noSession": "Ninguna sesión activa",
+      "sessionActive": "Sesión activa",
+      "scope": "Sincroniza sus contratos de Bricks.co (royalties y obligaciones, una línea por proyecto en una sola cuenta), su monedero y sus operaciones. Bricks envía un código por correo electrónico en cada inicio de sesión: Picsou no guarda su contraseña, y tendrá que volver a conectarse cuando caduque la sesión.",
+      "errors": {
+        "tooManyAttempts": "Demasiados intentos. Espere, por favor.",
+        "invalidCredentials": "Correo electrónico o contraseña de Bricks incorrectos.",
+        "mfaTypeUnsupported": "Esta cuenta de Bricks usa una aplicación de autenticación, que Picsou no puede gestionar: necesita el código enviado por correo electrónico.",
+        "captchaBlocked": "La verificación antirrobot de Bricks ha bloqueado el acceso. Inténtelo más tarde.",
+        "invalidCode": "Código de verificación incorrecto. Compruébelo e introdúzcalo de nuevo.",
+        "authAttemptExpired": "El intento de conexión ha caducado. Vuelva a empezar.",
+        "sessionExpired": "La sesión de Bricks ha caducado. Vuelva a conectarse.",
+        "invalidSessionState": "La sesión de Bricks guardada ya no se puede usar. Vuelva a conectarse.",
+        "portfolioIncomplete": "Bricks ha devuelto una cartera incompleta. Se han conservado sus datos existentes.",
+        "formatChanged": "El formato del sitio de Bricks ha cambiado. Se han conservado sus datos existentes.",
+        "invalidData": "Bricks ha devuelto datos incoherentes. Se han conservado sus datos existentes.",
+        "serverError": "No se ha podido conectar con Bricks. Inténtelo de nuevo más tarde.",
+        "signInUnavailable": "No se ha podido conectar con Bricks, o un inicio de sesión aún espera su código. Inténtelo de nuevo en cinco minutos."
       }
     },
     "louve": {
@@ -3947,14 +3982,38 @@
       "capitalized": "Intereses capitalizados",
       "charts": "Gráficos del préstamo"
     },
+    "contract": {
+      "finished": "Contratos terminados",
+      "lateCount_one": "{{count}} con retraso",
+      "lateCount_other": "{{count}} con retraso",
+      "defaultCount_one": "{{count}} en impago",
+      "defaultCount_other": "{{count}} en impago",
+      "defaultNote": "Valor no garantizado: este proyecto está en impago.",
+      "value": "Valor actual",
+      "revenue": "Ingresos recibidos",
+      "oneRevenue": "Ingreso",
+      "revenueSince": "de ingresos desde {{month}}",
+      "revaluation": "Revalorización",
+      "investedOn": "Invertido el",
+      "capitalCurve": "Capital invertido",
+      "payments": "Pagos",
+      "noPayments": "Ningún pago por ahora.",
+      "noPaymentsSince": "Ningún pago en el periodo · el último en {{month}}",
+      "staleNote": "Coste, ingresos y pagos a {{date}}.",
+      "paymentsError": "No se pudieron leer los pagos.",
+      "charts": "Gráficos del contrato"
+    },
     "product": {
       "OPERATION": "Operación",
-      "RENTAL": "Alquiler"
+      "RENTAL": "Alquiler",
+      "BOND": "Obligación",
+      "ROYALTY": "Royalties"
     },
     "state": {
       "COLLECTING": "En financiación",
       "ONGOING": "En curso",
       "LATE": "Con retraso",
+      "DEFAULT": "En impago",
       "FINISHED": "Terminado"
     },
     "instalment": {

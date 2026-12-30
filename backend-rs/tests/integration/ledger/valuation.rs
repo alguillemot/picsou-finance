@@ -2337,6 +2337,14 @@ async fn the_price_jobs_leave_out_the_fund_codes_of_never_market_priced_accounts
         .await;
     f.hold(&linxea_synced, line("LINXEA-EURO", "1")).await;
     f.hold(&linxea_renamed, line("LINXEA-EURO2", "1")).await;
+    let bricks = f
+        .account(AccountType::Crowdfunding, "0", |a| {
+            a.provider = Some(providers::BRICKS.to_owned());
+            a.is_manual = false;
+            a.external_account_id = Some("bricks_contracts".to_owned());
+        })
+        .await;
+    f.hold(&bricks, line("BRICKS-0A1B2C", "1")).await;
 
     let db = &f.app.state.db;
     assert_eq!(

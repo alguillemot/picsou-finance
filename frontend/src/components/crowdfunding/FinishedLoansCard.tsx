@@ -12,7 +12,7 @@ import { useWidthTier } from '@/hooks/use-width-tier'
 import { signedAmountClass } from '@/lib/money'
 import { cn } from '@/lib/utils'
 import type { CrowdfundingLoan } from '@/types/api'
-import { loanRate } from './loan-display'
+import { PRODUCT_LABEL_KEY, isContract, loanRate } from './loan-display'
 
 type FinishedSortKey = 'name' | 'rate' | 'invested' | 'repaid' | 'interest' | 'realized'
 
@@ -74,6 +74,8 @@ export function FinishedLoansCard({ loans, showGrossNote = false, onSelect }: Fi
   }), [ariaSort, onSelect])
 
   if (loans.length === 0) return null
+  // One connector writes an account, so its loans are all contracts or none.
+  const contracts = loans.some(isContract)
 
   // A loan the platform gave no realized amount for is unknown, not 0: then so is the total, never
   // a partial sum shown as what the loans made.
@@ -82,6 +84,8 @@ export function FinishedLoansCard({ loans, showGrossNote = false, onSelect }: Fi
   const total = results.every(value => value != null)
     ? Math.round(results.reduce<number>((sum, value) => sum + value!, 0) * 100) / 100 || 0
     : null
+  // As the running ones: no column of dashes when only royalties are finished.
+  const rated = !contracts || loans.some(loan => loan.ratePercent != null)
   const header = (key: FinishedSortKey, label: string) => <SortHeader sortKey={key} sort={sort} onSort={toggle}>{label}</SortHeader>
   const amount = (value: number) => <span className="whitespace-nowrap"><CurrencyDisplay value={value} /></span>
 
@@ -100,16 +104,20 @@ export function FinishedLoansCard({ loans, showGrossNote = false, onSelect }: Fi
           >
             {loan.name}
           </button>
-          {narrow && <Text type="supporting" color="secondary" className="block tabular-nums">{loanRate(loan)}</Text>}
+          {contracts && PRODUCT_LABEL_KEY[loan.product] && (
+            <Text type="supporting" color="secondary" className="block">{t(PRODUCT_LABEL_KEY[loan.product])}</Text>
+          )}
+          {narrow && (!contracts || loan.ratePercent != null) && <Text type="supporting" color="secondary" className="block tabular-nums">{loanRate(loan)}</Text>}
         </>
       ),
     },
-    ...(!narrow ? [{
+    ...(!narrow && rated ? [{
       key: 'rate',
       header: header('rate', t('crowdfunding.rate')),
       align: 'end' as const,
       renderCell: ({ loan }: Row) => <Text hasTabularNumbers>{loanRate(loan)}</Text>,
-    }, {
+    }] : []),
+    ...(!narrow ? [{
       key: 'invested',
       header: header('invested', t('crowdfunding.invested')),
       align: 'end' as const,
@@ -122,7 +130,7 @@ export function FinishedLoansCard({ loans, showGrossNote = false, onSelect }: Fi
       renderCell: ({ loan }: Row) => amount(loan.capitalRepaidEur),
     }, {
       key: 'interest',
-      header: header('interest', t('crowdfunding.interest')),
+      header: header('interest', t(contracts ? 'crowdfunding.contract.revenue' : 'crowdfunding.interest')),
       align: 'end' as const,
       renderCell: ({ loan }: Row) => amount(loan.interestEur),
     }] : []),
@@ -141,7 +149,7 @@ export function FinishedLoansCard({ loans, showGrossNote = false, onSelect }: Fi
     <Card padding={5}>
       <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
         <div>
-          <Heading level={2}>{t('crowdfunding.finished.title')}</Heading>
+          <Heading level={2}>{t(contracts ? 'crowdfunding.contract.finished' : 'crowdfunding.finished.title')}</Heading>
           {showGrossNote && (
             <Text type="supporting" color="secondary" className="mt-1 block">{t('crowdfunding.grossNote')}</Text>
           )}

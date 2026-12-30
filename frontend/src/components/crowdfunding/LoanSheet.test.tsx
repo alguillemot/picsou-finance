@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { LoanSheet } from './LoanSheet'
 import type { CrowdfundingLoanDetail } from '@/types/api'
+import { POSITIVE_AMOUNT_CLASS } from '@/lib/money'
 import { toLocalIsoDate } from '@/lib/utils'
 
 let loan: CrowdfundingLoanDetail | undefined
@@ -247,6 +248,12 @@ describe('LoanSheet', () => {
     expect(screen.getByRole('heading', { name: 'crowdfunding.sheet.title' })).toBeInTheDocument()
   })
 
+  it("is titled by the line opened until it is read: a contract is not a loan", () => {
+    loan = undefined
+    render(<LoanSheet accountId={3} loanId={13} open line={{ name: 'Projet Beta', valueEur: 500, pnlEur: 0 }} onClose={vi.fn()} />)
+    expect(screen.getByRole('heading', { name: 'Projet Beta' })).toBeInTheDocument()
+  })
+
   it('is closed without a loan, or once closed', () => {
     loan = undefined
     const { rerender } = render(<LoanSheet accountId={3} loanId={null} open onClose={vi.fn()} />)
@@ -355,5 +362,55 @@ describe('LoanSheet', () => {
       expect(screen.queryByRole('button', { name: /crowdfunding\.manual\.mark/ })).not.toBeInTheDocument()
       expect(screen.queryByRole('button', { name: 'common.delete' })).not.toBeInTheDocument()
     })
+  })
+
+  it("shows a royalty at its line's value, with its revenue and revaluation, and no rate or end", () => {
+    loan = {
+      ...DETAIL, provider: 'BRICKS', product: 'ROYALTY', status: 'repayment-ongoing', ratePercent: undefined,
+      maturityOn: undefined, bonusEur: 0, late: false,
+      instalments: [
+        { status: 'PAID', paid: true, overdue: false, paidOn: '2026-01-10', amountEur: 55, capitalEur: 0, interestEur: 55, extended: false },
+        { status: 'PAID', paid: true, overdue: false, paidOn: '2026-02-01', amountEur: 400, capitalEur: 400, interestEur: 0, extended: false },
+      ],
+    }
+    render(<LoanSheet accountId={3} loanId={12} open line={{ valueEur: 700, pnlEur: 100 }} onClose={vi.fn()} />)
+
+    expect(screen.getByText('crowdfunding.contract.value').nextElementSibling).toHaveTextContent(/700\.00/)
+    // 55 of revenue and 100 of revaluation.
+    expect(screen.getByText(/\+.*155\.00/)).toBeInTheDocument()
+    expect(screen.getByText(/\+.*100\.00/)).toBeInTheDocument()
+    expect(screen.queryByText('crowdfunding.rate')).not.toBeInTheDocument()
+    expect(screen.queryByText('crowdfunding.sheet.maturityOn')).not.toBeInTheDocument()
+    expect(screen.getByText('crowdfunding.contract.oneRevenue')).toBeInTheDocument()
+    expect(screen.getAllByText('crowdfunding.capitalRepaid')).toHaveLength(2)
+  })
+
+  it('says a Bricks contract is in default', () => {
+    loan = { ...DETAIL, provider: 'BRICKS', product: 'BOND', status: 'repayment-default', state: 'LATE', instalments: [] }
+    render(<LoanSheet accountId={3} loanId={12} open line={{ valueEur: 600, pnlEur: 0 }} onClose={vi.fn()} />)
+
+    expect(screen.getAllByText('crowdfunding.state.DEFAULT').length).toBeGreaterThan(0)
+    expect(screen.getByText('crowdfunding.contract.defaultNote')).toBeInTheDocument()
+    expect(screen.getByText('crowdfunding.gain').nextElementSibling).not.toHaveClass(POSITIVE_AMOUNT_CLASS)
+    expect(screen.getByText('10.50%')).toBeInTheDocument()
+    expect(screen.getByText('crowdfunding.contract.noPayments')).toBeInTheDocument()
+  })
+
+  it("dates the figures of a contract Bricks no longer details, beside its line's current value", () => {
+    loan = { ...DETAIL, provider: 'BRICKS', product: 'ROYALTY', late: false, stale: true }
+    const { rerender } = render(<LoanSheet accountId={3} loanId={12} open line={{ valueEur: 500, pnlEur: 0 }} onClose={vi.fn()} />)
+    expect(screen.getByText(/^crowdfunding\.contract\.staleNote:.*2026/)).toBeInTheDocument()
+
+    loan = { ...loan, stale: false }
+    rerender(<LoanSheet accountId={3} loanId={12} open line={{ valueEur: 500, pnlEur: 0 }} onClose={vi.fn()} />)
+    expect(screen.queryByText(/staleNote/)).not.toBeInTheDocument()
+  })
+
+  it("shows neither a value nor a gain for a contract whose line is unknown", () => {
+    loan = { ...DETAIL, provider: 'BRICKS', product: 'ROYALTY', late: false }
+    render(<LoanSheet accountId={3} loanId={12} open onClose={vi.fn()} />)
+
+    expect(screen.getByText('crowdfunding.contract.value').nextElementSibling).toHaveTextContent('\u2014')
+    expect(screen.getByText('crowdfunding.gain').nextElementSibling).toHaveTextContent('\u2014')
   })
 })

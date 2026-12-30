@@ -37,6 +37,8 @@ from playwright.async_api import (
     Route,
 )
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+import wallet_operations
 from portfolio_parser import (
     NAME_MAX_LENGTH,
     PROPERTY_ID_MAX_LENGTH,
@@ -74,6 +76,7 @@ RESOURCE_CLOSE_TIMEOUT_SECONDS = 5
 # The backend connector waits 150 s for `/portfolio`. Opening the page can take 60 s
 # (navigation and challenge) and closing it 15 s: the reads, one per contract, get 60.
 PORTFOLIO_READ_BUDGET_SECONDS = 60
+WALLET_MARGIN_SECONDS = 5
 # One headful Camoufox read a portfolio at about 980 MiB of anonymous memory (measured
 # 2026-12-02), others reached 1.8 GiB (#1254): a second browser would get the 2 GiB
 # container OOM-killed.
@@ -119,6 +122,56 @@ class SessionResponse(BaseModel):
     sessionState: str
 
 
+class DatedAmount(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    at: str
+    valueEur: Decimal
+
+
+class MonthPrice(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    month: str
+    valueEur: Decimal
+
+
+class ContractDetails(BaseModel):
+    """What Bricks says of a contract beyond its value. None: not said, or not understood."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    contractType: str | None
+    status: str | None
+    investedAt: str | None
+    interestRate: Decimal | None
+    costEur: Decimal | None
+    capitalReturned: list[DatedAmount] | None
+    revenues: list[DatedAmount] | None
+    prices: list[MonthPrice] | None
+
+
+class WalletPart(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    propertyName: str
+    valueEur: Decimal
+
+
+class WalletOperation(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    kind: str
+    status: str
+    at: str
+    valueEur: Decimal
+    propertyId: str | None
+    propertyName: str | None
+    contractType: str | None
+    parts: list[WalletPart] | None
+
+
 class ContractPayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -126,6 +179,7 @@ class ContractPayload(BaseModel):
     name: str = Field(min_length=1, max_length=NAME_MAX_LENGTH)
     refunded: bool
     valueEur: Decimal = Field(ge=0)
+    details: ContractDetails
 
 
 class PortfolioPayload(BaseModel):
@@ -135,6 +189,9 @@ class PortfolioPayload(BaseModel):
     contracts: list[ContractPayload]
     contractsTotalEur: Decimal = Field(ge=0)
     walletEur: Decimal = Field(ge=0)
+    # None when this read could not get the whole history; the rest of the snapshot stands.
+    walletOperations: list[WalletOperation] | None
+    walletReconciled: bool | None
     snapshotComplete: bool
     sessionState: str
 
@@ -593,7 +650,28 @@ async def complete(req: CompleteRequest) -> dict:
             await _dispose_pending_state(state)
 
 
+async def _wallet_history(page: Page) -> list[dict[str, Any]]:
+    rows: list[Any] = []
+    for _ in range(wallet_operations.MAX_PAGES):
+        batch = wallet_operations.page_rows(await _get(page, wallet_operations.page_path(len(rows))))
+        if not batch:
+            return wallet_operations.operations(rows)
+        rows += batch
+    raise wallet_operations.Unreadable
+
+
+async def _wallet(page: Page, balances: Any, seconds: float) -> dict[str, Any]:
+    """The wallet's history, or nothing: failing to read it never costs the contracts."""
+    try:
+        read = await asyncio.wait_for(_wallet_history(page), timeout=max(seconds, 0))
+        return {"walletOperations": read, "walletReconciled": wallet_operations.reconciled(read, balances)}
+    except (wallet_operations.Unreadable, asyncio.TimeoutError, HTTPException, PlaywrightError) as exc:
+        log.warning("Bricks wallet history not read (%s)", getattr(exc, "detail", type(exc).__name__))
+        return {"walletOperations": None, "walletReconciled": None}
+
+
 async def _read_portfolio(page: Page) -> dict[str, Any]:
+    started = asyncio.get_running_loop().time()
     if not await _signed_in(page):
         raise HTTPException(status_code=401, detail="SESSION_EXPIRED")
     properties = await _get(page, PROPERTIES_PATH)
@@ -604,7 +682,10 @@ async def _read_portfolio(page: Page) -> dict[str, Any]:
         details[property_id] = await _get(page, PROPERTY_PATH.format(id=quote(property_id, safe="")))
     metrics = await _get(page, METRICS_PATH)
     balances = await _get(page, BALANCES_PATH)
-    return parse_snapshot(properties, details, metrics, balances)
+    snapshot = parse_snapshot(properties, details, metrics, balances)
+    # Last, on what is left of the budget, less a margin to answer in.
+    left = PORTFOLIO_READ_BUDGET_SECONDS - (asyncio.get_running_loop().time() - started)
+    return snapshot | await _wallet(page, balances, left - WALLET_MARGIN_SECONDS)
 
 
 @app.post("/portfolio", response_model=PortfolioPayload)

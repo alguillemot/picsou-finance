@@ -189,7 +189,7 @@ being "Running", "Late" (flagged as late badges are, and counted in the header) 
 the API's `state`, never LPB's own wording; a subscription still in collection (an `LPB-SUB-` line,
 which no loan carries yet) is a row of its own, "Collecting", with what was put in and dashes
 elsewhere; a line entered by hand stays in the holdings table under "Other lines"; a running loan is a position only while the account holds the line its `ticker` names (the lines
-make the account's value; a platform without lines, Bricks, shows every running loan); a loan whose
+make the account's value; a platform `loan-display.ts` does not list as having lines shows every running loan); a loan whose
 details are older than the account's last import (`stale`) is kept and marked "data of <date>"; the
 account's summary leaves out the generic gain (a loan's cost equals its value, so it reads 0) and
 the change since the period's start, which counted the money lent as a gain: in its place, what the

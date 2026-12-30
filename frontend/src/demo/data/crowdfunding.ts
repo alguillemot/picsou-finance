@@ -66,10 +66,10 @@ const SPECS: DemoLoanSpec[] = [
 /** A subscription still in collection: a line of the account, no loan yet. */
 const SUBSCRIPTION = { ticker: 'LPB-SUB-DEMO1', name: 'Les Jardins d’Abel', valueEur: 500 }
 
-const round2 = (n: number) => Math.round(n * 100) / 100
+export const round2 = (n: number) => Math.round(n * 100) / 100
 
 /** The `day` of the month `months` away from the current one, as `YYYY-MM-DD`. */
-function inMonth(months: number, day = DUE_DAY): string {
+export function inMonth(months: number, day = DUE_DAY): string {
   const now = new Date()
   return isoDate(new Date(now.getFullYear(), now.getMonth() + months, day))
 }
@@ -140,7 +140,7 @@ function schedule(spec: DemoLoanSpec): DemoLoan {
 
 const LOANS: DemoLoan[] = SPECS.map(schedule)
 
-const sum = (values: number[]) => round2(values.reduce((total, value) => total + value, 0))
+export const sum = (values: number[]) => round2(values.reduce((total, value) => total + value, 0))
 
 function summary({ spec, instalments, repaid, late }: DemoLoan): CrowdfundingLoan {
   const paid = instalments.filter(line => line.paid)
@@ -188,8 +188,13 @@ export function demoCrowdfundingLoans(): CrowdfundingLoan[] {
 
 /** What the loans paid back each month, as `GET /accounts/{id}/loans/repayments` sums it. */
 export function demoLoanRepayments(): LoanRepaymentMonth[] {
+  return repaymentMonths(LOANS.flatMap(loan => loan.instalments))
+}
+
+/** The paid instalments by month, as the API sums them. */
+export function repaymentMonths(instalments: CrowdfundingInstalment[]): LoanRepaymentMonth[] {
   const byMonth = new Map<string, LoanRepaymentMonth>()
-  for (const line of LOANS.flatMap(loan => loan.instalments)) {
+  for (const line of instalments) {
     const day = line.paidOn ?? line.dueOn
     if (!line.paid || !day) continue
     const month = day.slice(0, 7)
@@ -204,19 +209,19 @@ export function demoLoanRepayments(): LoanRepaymentMonth[] {
   return [...byMonth.values()].sort((a, b) => a.month.localeCompare(b.month))
 }
 
-function line(ticker: string, name: string, valueEur: number): HoldingResponse {
+/** A platform's line. A loan is worth the capital it still owes: what it cost, unless told. */
+export function crowdfundingLine(ticker: string, name: string, valueEur: number, costEur = valueEur): HoldingResponse {
   return {
     ticker,
     name,
     logoUrl: null,
     quantity: 1,
-    averageBuyIn: valueEur,
+    averageBuyIn: costEur,
     currentPrice: valueEur,
     currentValueEur: valueEur,
-    // A loan is worth the capital it still owes: what it cost.
-    costBasisEur: valueEur,
-    pnlEur: 0,
-    pnlPercent: 0,
+    costBasisEur: costEur,
+    pnlEur: round2(valueEur - costEur),
+    pnlPercent: costEur > 0 ? round2(((valueEur - costEur) * 100) / costEur) : 0,
     priceUpdatedAt: SYNCED_AT,
     priceAsOf: isoDate(new Date()),
     priceStale: false,
@@ -228,8 +233,8 @@ export function demoCrowdfundingLines(): HoldingResponse[] {
   return [
     ...demoCrowdfundingLoans()
       .filter(loan => !loan.repaid && loan.ticker)
-      .map(loan => line(loan.ticker!, loan.name, loan.remainingEur)),
-    line(SUBSCRIPTION.ticker, SUBSCRIPTION.name, SUBSCRIPTION.valueEur),
+      .map(loan => crowdfundingLine(loan.ticker!, loan.name, loan.remainingEur)),
+    crowdfundingLine(SUBSCRIPTION.ticker, SUBSCRIPTION.name, SUBSCRIPTION.valueEur),
   ]
 }
 

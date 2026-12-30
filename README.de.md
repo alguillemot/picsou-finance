@@ -79,7 +79,7 @@ Auf Deutsch, Englisch, Französisch und Spanisch, im hellen und dunklen Modus.
 | **Banken, direkt** (Sparkonten und Anlagen, die PSD2 auslässt) | American Express, Banque Populaire, BNP Paribas, BoursoBank, Caisse d’Epargne, CIC, Crédit Mutuel, Fortuneo, Hello bank!, La Banque Postale, Revolut, Wise und ab der nächsten Version Société Générale |
 | **Broker** | Bourse Direct, DEGIRO, Interactive Brokers, Trade Republic, Yomoni |
 | **Mitarbeitersparpläne** | Amundi, Crédit Mutuel und CIC, Natixis Interépargne |
-| **SCPI und Crowdfunding** | CORUM, La Première Brique, Louve Invest, Sofidy |
+| **SCPI und Crowdfunding** | Bricks, CORUM, La Première Brique, Louve Invest, Sofidy |
 | **Krypto** | Binance, Kraken, Meria, OKX sowie Bitcoin-, Solana- und Ethereum-kompatible Adressen |
 | **Importe** | Finary, Actual Budget, HomeBank, CSV-Dateien jedes Brokers |
 

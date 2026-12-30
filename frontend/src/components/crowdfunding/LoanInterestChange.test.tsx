@@ -37,6 +37,12 @@ describe('LoanInterestChange', () => {
     expect(screen.getByTestId('change')).toHaveTextContent('60.5|crowdfunding.history.interestSince:June 2025')
   })
 
+  it('says revenue for contracts', () => {
+    repayments = { data: ROWS, isLoading: false }
+    render(<LoanInterestChange accountId={3} period="3M" now={NOW} contracts />)
+    expect(screen.getByTestId('change')).toHaveTextContent('20.5|crowdfunding.contract.revenueSince:September 2026')
+  })
+
   it('gives no sum when an interest amount in the period is unknown, never a partial one', () => {
     repayments = { data: [...ROWS.slice(0, 2), { month: '2026-12', capitalEur: 0, gainEur: 12.5, gainPartial: true }], isLoading: false }
     render(<LoanInterestChange accountId={3} period="3M" now={NOW} />)

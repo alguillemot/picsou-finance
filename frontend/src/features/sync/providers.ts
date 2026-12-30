@@ -9,6 +9,7 @@ import {
   cicApi,
   cmesApi,
   natixisApi,
+  bricksApi,
   premiereBriqueApi,
   sgApi,
   corumApi,
@@ -293,6 +294,17 @@ export const sidecarProviders = {
     clear: () => sofidyApi.clearSession(),
   },
 
+  /** The panel's `login` field carries the e-mail address; the code comes by e-mail. */
+  bricks: {
+    queryKey: syncKeys.bricks(),
+    refreshOnSuccess: ACCOUNT_VIEWS,
+    getStatus: () => bricksApi.getStatus(),
+    initiate: ({ login, password }: LoginCredentials) => bricksApi.initiateAuth(login.trim(), password),
+    complete: ({ processId, code }: SecondFactor) => bricksApi.completeAuth(processId, code ?? ''),
+    sync: () => bricksApi.sync(),
+    clear: () => bricksApi.clearSession(),
+  },
+
   /**
    * La Première Brique asks for no second factor: the sign-in is one call that
    * answers with the session status, shaped as an auth-init result like CORUM's.
@@ -349,6 +361,7 @@ export const panelFields = {
   sofidy: { otp: [6, 6], loginDigits: 6 },
   amex: {},
   corum: {},
+  bricks: { otp: [4, 10] },
   premiereBrique: {},
   sg: { loginDigits: 8 },
 } satisfies Record<PanelProviderId, { otp?: [number, number]; loginDigits?: number }>

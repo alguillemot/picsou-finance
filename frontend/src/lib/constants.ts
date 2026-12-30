@@ -62,8 +62,8 @@ export const INVESTMENT_ACCOUNT_TYPES: AccountType[] = [
  * Account types whose value comes from `account_holding` lines rather than a stored
  * balance — `INVESTMENT_ACCOUNT_TYPES` plus `EMPLOYEE_SAVINGS`, whose FCPE lines arrive
  * from the Amundi sync rather than from manual BUY/SELL entry, and `CROWDFUNDING`, whose
- * loan lines arrive from the La Première Brique sync. A crowdfunding account without lines
- * still shows its balance.
+ * lines arrive from the La Première Brique and Bricks syncs. A crowdfunding account without
+ * lines still shows its balance.
  *
  * Lives here because three pages used to keep their own copy, so adding a type meant
  * three chances to forget one.

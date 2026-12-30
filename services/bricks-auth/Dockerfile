@@ -9,7 +9,7 @@ RUN groupadd -r bricks && useradd -r -g bricks -m -d /home/bricks bricks \
     && chown -R bricks:bricks /app
 USER bricks
 
-COPY --chown=bricks:bricks main.py portfolio_parser.py ./
+COPY --chown=bricks:bricks main.py portfolio_parser.py contract_details.py wallet_operations.py lenient.py ./
 
 ENV SIDECAR_PORT=8001 \
     XVFB_DISPLAY=:98 \

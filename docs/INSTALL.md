@@ -60,7 +60,7 @@ separated by commas:
 | Banque Populaire | `banque-populaire` | Chromium |
 | BNP Paribas, Hello bank! | `bnp` | Camoufox |
 | Bourse Direct | `bourse-direct` | Chromium |
-| Bricks (no screen in the app yet) | `bricks` | Camoufox |
+| Bricks | `bricks` | Camoufox |
 | Caisse d'Epargne | `caisse-epargne` | Chromium |
 | CORUM | `corum` | Chromium |
 | Crédit Agricole (not connected to the app yet) | `credit-agricole` | none |

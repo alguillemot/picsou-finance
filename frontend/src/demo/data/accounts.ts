@@ -1,5 +1,6 @@
 import type { Account } from '@/types/api'
 import { daysFromToday, hoursAgo, monthStartFromToday } from './dates'
+import { DEMO_BRICKS_ACCOUNT_ID, DEMO_BRICKS_WALLET_ID, demoBricksBalance } from './bricks'
 import { DEMO_CROWDFUNDING_ACCOUNT_ID, DEMO_CROWDFUNDING_WALLET_ID, demoCrowdfundingBalance } from './crowdfunding'
 import { holdingsValue } from './holdings'
 import { demoPeerLoan, demoPeerLoans } from './peer-loans'
@@ -477,6 +478,48 @@ export const mockAccounts: Account[] = [
     logoUrl: null,
     logoKey: null,
     createdAt: '2024-09-01T08:00:00Z',
+  },
+  {
+    // Invented Bricks contracts, a line each (`./bricks`), named as the connector names the account.
+    id: DEMO_BRICKS_ACCOUNT_ID,
+    externalAccountId: 'bricks_contracts',
+    hidden: false,
+    listPosition: null,
+    listCollapsed: false,
+    name: 'Bricks',
+    type: 'CROWDFUNDING',
+    provider: 'Bricks',
+    currency: 'EUR',
+    currentBalance: demoBricksBalance(),
+    currentBalanceEur: demoBricksBalance(),
+    lastSyncedAt: hoursAgo(4),
+    isManual: false,
+    color: '#f59e0b',
+    ticker: null,
+    logoUrl: null,
+    logoKey: null,
+    createdAt: '2025-01-01T08:00:00Z',
+  },
+  {
+    // Its wallet, where the revenues land.
+    id: DEMO_BRICKS_WALLET_ID,
+    externalAccountId: 'bricks_wallet',
+    hidden: false,
+    listPosition: null,
+    listCollapsed: false,
+    name: 'Bricks wallet',
+    type: 'CHECKING',
+    provider: 'Bricks',
+    currency: 'EUR',
+    currentBalance: 180,
+    currentBalanceEur: 180,
+    lastSyncedAt: hoursAgo(4),
+    isManual: false,
+    color: '#f59e0b',
+    ticker: null,
+    logoUrl: null,
+    logoKey: null,
+    createdAt: '2025-01-01T08:00:00Z',
   },
 ]
 

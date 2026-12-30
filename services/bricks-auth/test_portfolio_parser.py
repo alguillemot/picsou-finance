@@ -38,6 +38,8 @@ class ParseSnapshotTest(unittest.TestCase):
 
     def test_cents_become_euros_and_a_refunded_contract_is_worth_zero(self):
         result = snapshot()
+        for contract in result["contracts"]:
+            self.assertIsNone(contract.pop("details")["costEur"])
         self.assertEqual(result["contracts"], [
             {"propertyId": "p-1", "name": "Résidence A", "refunded": False, "valueEur": Decimal("450.00")},
             {"propertyId": "p-2", "name": "Immeuble B", "refunded": False, "valueEur": Decimal("162.34")},

@@ -79,7 +79,7 @@ In English, French, German and Spanish, in light and dark mode.
 | **Banks, directly** (savings and investments that PSD2 leaves out) | American Express, Banque Populaire, BNP Paribas, BoursoBank, Caisse d'Epargne, CIC, Crédit Mutuel, Fortuneo, Hello bank!, La Banque Postale, Revolut, Wise, and Société Générale from the next version |
 | **Brokers** | Bourse Direct, DEGIRO, Interactive Brokers, Trade Republic, Yomoni |
 | **Employee savings** | Amundi, Crédit Mutuel and CIC, Natixis Interépargne |
-| **SCPI and crowdfunding** | CORUM, La Première Brique, Louve Invest, Sofidy |
+| **SCPI and crowdfunding** | Bricks, CORUM, La Première Brique, Louve Invest, Sofidy |
 | **Crypto** | Binance, Kraken, Meria, OKX, and Bitcoin, Solana and Ethereum-compatible addresses |
 | **Imports** | Finary, Actual Budget, HomeBank, any broker's CSV |
 

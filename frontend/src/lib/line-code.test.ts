@@ -5,6 +5,7 @@ describe('line-code', () => {
   it('tells the key of an unlisted line from a code a market or an issuer gave', () => {
     expect(isInternalLineCode('UNLISTED-0A1B2C3D4E5F6071')).toBe(true)
     expect(isInternalLineCode(' unlisted-0a1b2c3d4e5f6071')).toBe(true)
+    expect(isInternalLineCode('BRICKS-0A1B2C3D4E5F6071')).toBe(true)
     expect(isInternalLineCode('FR0019990001')).toBe(false)
     expect(isInternalLineCode('UNLISTED')).toBe(false)
     expect(isInternalLineCode(null)).toBe(false)

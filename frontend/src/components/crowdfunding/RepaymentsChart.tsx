@@ -13,10 +13,12 @@ import { hasPayment, type RepaymentBar } from './repayment-series'
  * What the loans paid back each month, capital (deep) under gross gains (light), on the same chart
  * primitives as the account's other charts: container, axes, money tooltip, palette.
  */
-export function RepaymentsChart({ bars, lastPaidMonth }: {
+export function RepaymentsChart({ bars, lastPaidMonth, contracts = false }: {
   bars: RepaymentBar[]
   /** `YYYY-MM` of the last month anything was paid back, over the whole life; null when never. */
   lastPaidMonth: string | null
+  /** Bricks contracts: revenue is paid, not repaid. */
+  contracts?: boolean
 }) {
   const { t, i18n } = useTranslation()
   const money = useMoney()
@@ -36,8 +38,8 @@ export function RepaymentsChart({ bars, lastPaidMonth }: {
     return (
       <EmptyChartState
         title={lastPaidMonth
-          ? t('crowdfunding.history.emptySince', { month: monthLabel(lastPaidMonth, 'long') })
-          : t('crowdfunding.history.none')}
+          ? t(contracts ? 'crowdfunding.contract.noPaymentsSince' : 'crowdfunding.history.emptySince', { month: monthLabel(lastPaidMonth, 'long') })
+          : t(contracts ? 'crowdfunding.contract.noPayments' : 'crowdfunding.history.none')}
       />
     )
   }

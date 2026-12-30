@@ -1,11 +1,23 @@
 import '@testing-library/jest-dom/vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { PortfolioLine } from '@/features/accounts/hooks'
 import { NEGATIVE_AMOUNT_CLASS, POSITIVE_AMOUNT_CLASS } from '@/lib/money'
 import { StubImage } from '@/test/stubImage'
 
-const { sheetRender } = vi.hoisted(() => ({ sheetRender: vi.fn() }))
+const { sheetRender, contracts } = vi.hoisted(() => {
+  const contract = {
+    provider: 'BRICKS', repaid: false, late: false, status: 'repayment-ongoing',
+    investedEur: 1000, remainingEur: 1000, gainEur: 50, gainPercent: 5,
+  }
+  return {
+    sheetRender: vi.fn(),
+    contracts: [
+      { ...contract, id: 601, ticker: 'BRICKS-0A' },
+      { ...contract, id: 602, ticker: 'BRICKS-0B', late: true, status: 'repayment-default' },
+    ],
+  }
+})
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -18,14 +30,15 @@ vi.mock('react-i18next', () => ({
 }))
 vi.mock('@/features/accounts/hooks', () => ({
   usePortfolio: vi.fn(),
-  useCrowdfundingLoansByAccount: (ids: number[]) => new Map(ids.includes(20)
-    ? [[20, [{ id: 501, ticker: 'LPB-OPERATION-3F9A2C', repaid: false, gainPercent: 8.3 }]]] : []),
+  useCrowdfundingLoansByAccount: (ids: number[]) => new Map<number, object[]>(ids.includes(20)
+    ? [[20, [{ id: 501, ticker: 'LPB-OPERATION-3F9A2C', repaid: false, gainPercent: 8.3 }]]]
+    : ids.includes(30) ? [[30, contracts]] : []),
   useCrowdfundingLoans: (accountId: number, enabled: boolean) =>
-    ({ data: enabled && accountId === 20 ? [{ id: 501, ticker: 'LPB-OPERATION-3F9A2C', repaid: false }] : [], isLoading: false }),
+    ({ data: !enabled ? [] : accountId === 20 ? [{ id: 501, ticker: 'LPB-OPERATION-3F9A2C', repaid: false }] : accountId === 30 ? contracts : [], isLoading: false }),
 }))
 vi.mock('@/components/crowdfunding/LoanSheet', () => ({
-  LoanSheet: ({ loanId, open }: { loanId: number | null; open: boolean }) =>
-    open && loanId != null ? <div data-testid="loan-sheet">{loanId}</div> : null,
+  LoanSheet: ({ loanId, open, line }: { loanId: number | null; open: boolean; line?: { valueEur: number } }) =>
+    open && loanId != null ? <div data-testid="loan-sheet" data-value={line?.valueEur}>{loanId}</div> : null,
 }))
 vi.mock('@/hooks/use-money', () => ({
   useMoney: () => ({ amount: (value: number) => `amount(${value})`, quantity: (value: string) => value }),
@@ -289,6 +302,39 @@ describe('PositionsCard', () => {
     expect(loanRow).not.toHaveTextContent(/\+0[.,]0\s?%/)
     expect(handRow.querySelector('[data-position-what]')?.textContent).toBe('HAND1 · La Première Brique (prêts)')
     expect(handRow).toHaveTextContent('%')
+  })
+
+  describe('a Bricks contract', () => {
+    const line = (ticker: string, valueEur: number, pnlEur: number, accountId = 30): PortfolioLine => ({
+      ...holding, id: `${accountId}-${ticker}`, name: `Projet ${ticker}`, ticker, quantity: 1, accountId,
+      accountName: 'Bricks', accountType: 'CROWDFUNDING', valueEur, pnlEur, pnlPercent: valueEur === pnlEur ? null : 2,
+    })
+    const gain = (name: string) => within(screen.getByText(`Projet ${name}`).closest('li')!).getByText(/%$/)
+
+    it('adds its revaluation to its revenue, has no colour once in default, and its line gain without a sheet', () => {
+      setPortfolio([line('BRICKS-0A', 1100, 100), line('BRICKS-0B', 600, -400), line('BRICKS-0C', 300, 6)])
+      render(<PositionsCard accountIds={ids(30)} />)
+
+      expect(gain('BRICKS-0A')).toHaveTextContent(/\+15[.,]0\s?%/)
+      expect(gain('BRICKS-0A')).toHaveClass(POSITIVE_AMOUNT_CLASS)
+      expect(gain('BRICKS-0B')).toHaveTextContent(/\+5[.,]0\s?%/)
+      expect(gain('BRICKS-0B')).not.toHaveClass(POSITIVE_AMOUNT_CLASS)
+      expect(gain('BRICKS-0C')).toHaveTextContent(/\+2[.,]0\s?%/)
+    })
+
+    it('gives no gain while its contracts are not read', () => {
+      setPortfolio([line('BRICKS-0A', 1100, 100, 31)])
+      render(<PositionsCard accountIds={ids(31)} />)
+      expect(screen.queryByText(/%$/)).not.toBeInTheDocument()
+    })
+
+    it("opens its sheet at the line's value", () => {
+      setPortfolio([line('BRICKS-0A', 1100, 100)])
+      render(<PositionsCard accountIds={ids(30)} />)
+      fireEvent.click(screen.getByRole('button', { name: /BRICKS-0A/ }))
+      expect(screen.getByTestId('loan-sheet')).toHaveTextContent('601')
+      expect(screen.getByTestId('loan-sheet')).toHaveAttribute('data-value', '1100')
+    })
   })
 
   it('colours a gain or a loss by its sign and leaves zero plain', () => {

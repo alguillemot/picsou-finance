@@ -13,7 +13,7 @@ import { useUpcomingInstalments } from '@/features/accounts/hooks'
 import { formatDate, localeFromLanguage, toDate } from '@/lib/utils'
 import type { CrowdfundingLoan, UpcomingCrowdfundingInstalment } from '@/types/api'
 import { lateLoans } from './late-loans'
-import { isZeroInstalment, knownAmount, loanLogoUrl, platformName } from './loan-display'
+import { PRODUCT_LABEL_KEY, isZeroInstalment, knownAmount, loanLogoUrl, platformName } from './loan-display'
 
 /** Dozens of loans can be late at once: the late list shows five, the rest on demand. */
 const FIRST_ROWS = 5
@@ -40,11 +40,6 @@ function storePeriod(period: Period) {
   } catch {
     // A private window or blocked storage: the choice lasts for this page only.
   }
-}
-
-const PRODUCT_LABEL_KEY: Record<string, string> = {
-  OPERATION: 'crowdfunding.product.OPERATION',
-  RENTAL: 'crowdfunding.product.RENTAL',
 }
 
 interface UpcomingInstalmentsCardProps {

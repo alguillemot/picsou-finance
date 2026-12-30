@@ -1,14 +1,15 @@
 /**
- * The prefix of a line no market quotes (`providers::UNLISTED_LINE_PREFIX` in the backend). What
- * follows it is Picsou's own key for the line: it tells one line of an account from another, and
+ * The prefixes of a line no market quotes (`providers::UNLISTED_LINE_PREFIX` in the backend) and of
+ * a Bricks contract (`providers::BRICKS_LINE_PREFIX`). What follows is Picsou's own key for the line: it tells one line of an account from another, and
  * says nothing to a reader. It stays the line's key everywhere (routes, list keys, requests): only
  * what is printed changes. An ISIN or a ticker a source gave is printed as before.
  */
-const INTERNAL_LINE_PREFIX = 'UNLISTED-'
+const INTERNAL_LINE_PREFIXES = ['UNLISTED-', 'BRICKS-']
 
-/** Whether a ticker is Picsou's own key for an unlisted line, not a code a market or an issuer gave. */
+/** Whether a ticker is Picsou's own key for a line, not a code a market or an issuer gave. */
 export function isInternalLineCode(ticker: string | null | undefined): boolean {
-  return ticker?.trim().toUpperCase().startsWith(INTERNAL_LINE_PREFIX) ?? false
+  const code = ticker?.trim().toUpperCase() ?? ''
+  return INTERNAL_LINE_PREFIXES.some(prefix => code.startsWith(prefix))
 }
 
 /** The ticker to print beside a line's name: none when it is an internal key. */

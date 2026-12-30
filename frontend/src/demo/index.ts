@@ -61,6 +61,7 @@ import {
 } from './data/budget'
 import { mockUpcomingDividends } from './data/dividends'
 import type { CashflowPeriod, CategorizeRequest, GoalMonthEntry, RulePreviewRequest, Transaction } from '@/types/api'
+import { DEMO_BRICKS_ACCOUNT_ID, demoBricksContract, demoBricksContracts, demoBricksRepayments } from './data/bricks'
 import {
   DEMO_CROWDFUNDING_ACCOUNT_ID, demoCrowdfundingLoan, demoCrowdfundingLoans, demoLoanRepayments, demoUpcomingInstalments,
 } from './data/crowdfunding'
@@ -512,15 +513,16 @@ const demoExchangePositions = (() => {
 handlers.set(key('GET', '/accounts/6/positions'), () => demoExchangePositions)
 handlers.set(key('GET', '/accounts/:id/positions'), () => [])
 
-// Crowdfunding loans: only the La Première Brique account (`data/crowdfunding.ts`) has any.
+// Crowdfunding loans: only the La Première Brique and Bricks accounts have any.
 const isCrowdfundingAccount = (id: string) => Number(id) === DEMO_CROWDFUNDING_ACCOUNT_ID
+const isBricksAccount = (id: string) => Number(id) === DEMO_BRICKS_ACCOUNT_ID
 handlers.set(key('GET', '/accounts/:id/loans'), (_config, { id }) =>
-  isCrowdfundingAccount(id) ? demoCrowdfundingLoans() : [])
+  isCrowdfundingAccount(id) ? demoCrowdfundingLoans() : isBricksAccount(id) ? demoBricksContracts() : [])
 handlers.set(key('GET', '/accounts/:id/loans/repayments'), (_config, { id }) =>
-  isCrowdfundingAccount(id) ? demoLoanRepayments() : [])
-// A loan is found by its id alone: the demo has one loans account, and its ids are its own.
+  isCrowdfundingAccount(id) ? demoLoanRepayments() : isBricksAccount(id) ? demoBricksRepayments() : [])
+// A loan is found by its id alone: no two demo accounts share one.
 handlers.set(key('GET', '/accounts/:id/loans/:loanId'), (_config, { loanId }) => {
-  const loan = demoCrowdfundingLoan(Number(loanId))
+  const loan = demoCrowdfundingLoan(Number(loanId)) ?? demoBricksContract(Number(loanId))
   if (!loan) throw new Error('Loan not found')
   return loan
 })
@@ -2040,6 +2042,23 @@ handlers.set(key('POST', '/premiere-brique/sync'), () =>
   (demoPremiereBriqueStatus.isActive ? activateDemoPremiereBrique() : demoPremiereBriqueStatus))
 handlers.set(key('DELETE', '/premiere-brique/session'), () => {
   demoPremiereBriqueStatus = demoIdleSidecar
+  return null
+})
+// Bricks — the password, then any code: the sign-in ends on an active session.
+let demoBricksStatus: Record<string, unknown> = demoIdleSidecar
+const activateDemoBricks = () => {
+  const now = new Date().toISOString()
+  demoBricksStatus = {
+    ...demoIdleSidecar, isActive: true, syncStatus: 'SUCCESS', lastSyncStartedAt: now, lastSyncCompletedAt: now,
+  }
+  return demoBricksStatus
+}
+handlers.set(key('GET', '/bricks/status'), () => demoBricksStatus)
+handlers.set(key('POST', '/bricks/auth/initiate'), () => ({ processId: 'demo', mfaRequired: true, mfaType: 'OTP' }))
+handlers.set(key('POST', '/bricks/auth/complete'), activateDemoBricks)
+handlers.set(key('POST', '/bricks/sync'), () => (demoBricksStatus.isActive ? activateDemoBricks() : demoBricksStatus))
+handlers.set(key('DELETE', '/bricks/session'), () => {
+  demoBricksStatus = demoIdleSidecar
   return null
 })
 let demoSgStatus: Record<string, unknown> = demoIdleSidecar

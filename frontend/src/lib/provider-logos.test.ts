@@ -61,6 +61,10 @@ describe('bundledHoldingLogoUrl', () => {
     expect(bundledHoldingLogoUrl('LPB-RENTAL-77aa01')).toBe('/providers/la-premiere-brique.svg')
   })
 
+  it('resolves a Bricks contract line by its ticker prefix', () => {
+    expect(bundledHoldingLogoUrl('BRICKS-DEMO1')).toBe('/providers/bricks.svg')
+  })
+
   it('resolves known crypto, currencies, and major European ETF tickers', () => {
     expect(bundledHoldingLogoUrl('BTC')).toBe('/holdings/btc.svg')
     expect(bundledHoldingLogoUrl('EUR')).toBe('/holdings/eur.svg')
@@ -161,6 +165,10 @@ describe('providerLogoUrl', () => {
   // the provider of every SCPI account it creates.
   it('resolves the provider string the La Première Brique connector writes', () => {
     expect(providerLogoUrl('La Première Brique')).toBe('/providers/la-premiere-brique.svg')
+  })
+
+  it('resolves the provider string the Bricks connector writes', () => {
+    expect(providerLogoUrl('Bricks')).toBe('/providers/bricks.svg')
   })
 
   it('resolves the provider string the Louve Invest connector writes', () => {

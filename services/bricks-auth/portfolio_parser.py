@@ -10,6 +10,8 @@ refunded contract is worth 0. The wallet is separate from that total.
 from decimal import Decimal
 from typing import Any
 
+from contract_details import details as contract_details
+
 NAME_MAX_LENGTH = 200
 PROPERTY_ID_MAX_LENGTH = 100
 
@@ -65,7 +67,7 @@ def contracts(properties: Any) -> tuple[list[dict[str, Any]], list[dict[str, Any
             raise PortfolioFormatError("UPSTREAM_FORMAT_CHANGED")
         property_id = _property_id(entry.get("propertyId"))
         if property_id in seen:
-            # One account per contract: the same id twice would write it from two reads.
+            # One line per contract: the same id twice would write it from two reads.
             raise PortfolioFormatError("UPSTREAM_FORMAT_CHANGED")
         seen.add(property_id)
     return ongoing, refunded
@@ -105,6 +107,7 @@ def parse_snapshot(
             "name": _name(entry.get("propertyName")),
             "refunded": False,
             "valueEur": _eur(value),
+            "details": contract_details(entry, detail),
         })
     for entry in refunded:
         lines.append({
@@ -112,6 +115,7 @@ def parse_snapshot(
             "name": _name(entry.get("propertyName")),
             "refunded": True,
             "valueEur": Decimal("0.00"),
+            "details": contract_details(entry, None),
         })
 
     if computed != declared or listed != declared:
