@@ -4,6 +4,7 @@
 //! account), and stores the refreshed browser state. Fail closed: nothing is written unless the contracts
 //! add up to Bricks' own total.
 
+mod finished;
 mod sheets;
 mod wallet;
 
@@ -282,6 +283,7 @@ struct Contract {
     value_eur: Decimal,
     /// What the bricks held cost; their value when Bricks does not say enough.
     cost_eur: Decimal,
+    contract_type: Option<String>,
     sheet: Option<sheets::Sheet>,
 }
 
@@ -367,6 +369,7 @@ fn prepare(raw: RawPortfolio) -> Result<Prepared, SyncError> {
                 .and_then(RawDetails::cost)
                 .unwrap_or(value_eur),
             sheet: raw.details.as_ref().and_then(sheets::Sheet::read),
+            contract_type: raw.details.and_then(|d| d.contract_type),
         });
     }
     let total = amount(raw.contracts_total_eur)?;
@@ -485,8 +488,19 @@ async fn write_contracts(
         );
         return Ok(());
     }
-    // With no contract held, an account is emptied but never created.
-    let unsaid = held.iter().all(|c| c.sheet.is_none());
+    let operations = prepared
+        .wallet_operations
+        .as_deref()
+        .filter(|_| prepared.wallet_reconciled);
+    let stored = match &existing {
+        Some(account) => crowdfunding_loans::find_by_account(&mut *conn, account.id).await?,
+        None => Vec::new(),
+    };
+    let finished = operations.map_or_else(Vec::new, |operations| {
+        finished::records(&prepared.contracts, &kept, operations, &stored)
+    });
+    // With no contract held nor finished, an account is emptied but never created.
+    let unsaid = finished.is_empty() && held.iter().all(|c| c.sheet.is_none());
     if lines.is_empty() && unsaid && existing.is_none() {
         return Ok(());
     }
@@ -501,7 +515,26 @@ async fn write_contracts(
     else {
         return Ok(());
     };
-    let records: Vec<LoanRecord> = held.into_iter().filter_map(sheets::record).collect();
+    for sheet in &stored {
+        let gone = match held.iter().find(|c| c.property_id == sheet.project_key) {
+            // Closed, then bought again: that sheet is not about what is held now.
+            Some(contract) => sheet.repaid && contract.sheet.is_none(),
+            None => {
+                // The member's now, in an account of their own.
+                kept.contains(&sheet.project_key)
+                    || !sheet.repaid
+                        && operations.is_some_and(|o| finished::called_off(&sheet.project_key, o))
+            }
+        };
+        if gone {
+            crowdfunding_loans::delete(conn, sheet.id).await?;
+        }
+    }
+    let mut records: Vec<LoanRecord> = held
+        .into_iter()
+        .filter_map(|c| sheets::record(c, operations))
+        .collect();
+    records.extend(finished);
     crowdfunding_loans::write(conn, account.id, Provider::Bricks, &records, synced_at).await?;
     Ok(())
 }
@@ -613,6 +646,7 @@ mod tests {
                 refunded: false,
                 value_eur: Decimal::new(45_000, 2),
                 cost_eur: Decimal::new(45_000, 2),
+                contract_type: None,
                 sheet: None,
             }
         );
@@ -739,6 +773,7 @@ mod tests {
             refunded: false,
             value_eur: Decimal::new(45_000, 2),
             cost_eur: Decimal::new(40_000, 2),
+            contract_type: None,
             sheet: None,
         };
         let now = DateTime::<Utc>::UNIX_EPOCH;

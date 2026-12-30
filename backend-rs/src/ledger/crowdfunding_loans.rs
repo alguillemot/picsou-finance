@@ -388,15 +388,21 @@ pub async fn delete_manual(
     let Some(id) = found else {
         return Ok(false);
     };
+    delete(conn, id).await?;
+    Ok(true)
+}
+
+/// Removes a loan and its schedule.
+pub async fn delete(conn: &mut DbHandle<'_>, loan_id: i64) -> sqlx::Result<()> {
     db::query("DELETE FROM crowdfunding_instalment WHERE loan_id = $1")
-        .bind(id)
+        .bind(loan_id)
         .execute(&mut *conn)
         .await?;
     db::query("DELETE FROM crowdfunding_loan WHERE id = $1")
-        .bind(id)
+        .bind(loan_id)
         .execute(&mut *conn)
         .await?;
-    Ok(true)
+    Ok(())
 }
 
 /// Whether the account holds a loan another provider than `Manual` wrote (a connector's import).

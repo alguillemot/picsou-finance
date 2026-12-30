@@ -19,7 +19,8 @@ HISTORY = [
         {"id": "s-2", "kind": "recurring_revenue", "status": "confirmed", "propertyName": "Projet B", "value": 40},
     ]),
     row("o-3", "obligation_principal_repayment_partial", 2_000, propertyId="p-1", propertyName="Projet A"),
-    row("o-2", "primary_purchase_with_refund", -5_000, "canceled", propertyId="p-2", propertyName="Projet B"),
+    row("o-2", "primary_purchase_with_refund", -5_000, "canceled", propertyId="p-2", propertyName="Projet B",
+        contractType="royalty"),
     row("o-1", "topup_wire", 10_000),
 ]
 
@@ -29,6 +30,7 @@ class WalletOperationsTest(unittest.TestCase):
         read = {operation["id"]: operation for operation in operations(HISTORY)}
         self.assertEqual(read["o-5"]["valueEur"], Decimal("-0.30"))
         self.assertEqual(read["o-3"]["propertyId"], "p-1")
+        self.assertEqual((read["o-2"]["contractType"], read["o-3"]["contractType"]), ("royalty", None))
         self.assertEqual(read["o-4"]["parts"], [
             {"propertyName": "Projet A", "valueEur": Decimal("0.60")},
             {"propertyName": "Projet B", "valueEur": Decimal("0.40")},

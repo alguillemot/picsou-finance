@@ -10,7 +10,8 @@
 use chrono::{DateTime, FixedOffset, NaiveDate};
 use rust_decimal::Decimal;
 
-use super::{Contract, ROYALTY, RawAmount};
+use super::wallet::{Hint, Operation};
+use super::{Contract, ROYALTY};
 use crate::ledger::crowdfunding_loans::{InstalmentRecord, LoanRecord, Product};
 use crate::ledger::crowdfunding_schedule::PAID;
 
@@ -29,16 +30,26 @@ pub(super) struct Sheet {
     payments: Vec<InstalmentRecord>,
 }
 
-fn paris(at: DateTime<FixedOffset>) -> NaiveDate {
+pub(super) fn paris(at: DateTime<FixedOffset>) -> NaiveDate {
     at.with_timezone(&chrono_tz::Europe::Paris).date_naive()
 }
 
-fn payment(row: &RawAmount, capital: Decimal, interest: Decimal) -> InstalmentRecord {
+/// The contract Bricks calls `kind`. It sells two: one that is not a royalty lends money, whatever
+/// its name.
+pub(super) fn product_named(kind: Option<&str>) -> Option<Product> {
+    Some(if kind? == ROYALTY {
+        Product::Royalty
+    } else {
+        Product::Bond
+    })
+}
+
+pub(super) fn payment(day: NaiveDate, capital: Decimal, interest: Decimal) -> InstalmentRecord {
     InstalmentRecord {
         status: PAID.to_owned(),
         paid: true,
-        paid_on: Some(paris(row.at)),
-        amount_eur: Some(row.value_eur),
+        paid_on: Some(day),
+        amount_eur: Some(capital + interest),
         capital_eur: Some(capital),
         interest_eur: Some(interest),
         ..InstalmentRecord::default()
@@ -49,12 +60,7 @@ impl Sheet {
     /// None when the type, the amount paid, the revenues or the capital returned are unknown. The
     /// first is for a contract partly sold: its value would pass for what was put in.
     pub(super) fn read(details: &super::RawDetails) -> Option<Self> {
-        // Bricks sells two contracts. One that is not a royalty lends money, whatever it is called.
-        let product = if details.contract_type.as_deref()? == ROYALTY {
-            Product::Royalty
-        } else {
-            Product::Bond
-        };
+        let product = product_named(details.contract_type.as_deref())?;
         let (revenues, returned) = (
             details.revenues.as_ref()?,
             details.capital_returned.as_ref()?,
@@ -62,11 +68,11 @@ impl Sheet {
         let paid_eur = details.cost_eur?;
         let mut payments: Vec<InstalmentRecord> = revenues
             .iter()
-            .map(|r| payment(r, Decimal::ZERO, r.value_eur))
+            .map(|r| payment(paris(r.at), Decimal::ZERO, r.value_eur))
             .chain(
                 returned
                     .iter()
-                    .map(|r| payment(r, r.value_eur, Decimal::ZERO)),
+                    .map(|r| payment(paris(r.at), r.value_eur, Decimal::ZERO)),
             )
             .collect();
         payments.sort_by_key(|p| p.paid_on);
@@ -84,12 +90,25 @@ impl Sheet {
 
 /// The sheet of a contract, its line's cost being what is still in it: what was paid less that is
 /// the capital that came back. Not once it defaults: a bond's cost is its value, and one Bricks
-/// marks down gave nothing back, so only the capital Bricks lists as returned counts.
-pub(super) fn record(contract: &Contract) -> Option<LoanRecord> {
+/// marks down gave nothing back, so only the capital seen coming back counts. What a bond repays is
+/// in no page, only in the wallet's `operations`.
+pub(super) fn record(contract: &Contract, operations: Option<&[Operation]>) -> Option<LoanRecord> {
     let sheet = contract.sheet.as_ref()?;
+    let mut payments = sheet.payments.clone();
+    if let Some(operations) = operations.filter(|_| sheet.product == Product::Bond) {
+        payments.retain(|p| p.capital_eur.is_none_or(|capital| capital.is_zero()));
+        payments.extend(
+            operations
+                .iter()
+                .filter(|o| o.is_confirmed() && o.hint() == Some(Hint::Return))
+                .filter(|o| o.property_id.as_ref() == Some(&contract.property_id))
+                .map(|o| payment(o.day(), o.value_eur, Decimal::ZERO)),
+        );
+        payments.sort_by_key(|p| p.paid_on);
+    }
     let invested = sheet.paid_eur.max(contract.cost_eur);
     let capital_repaid = if sheet.status.as_deref() == Some(DEFAULT) {
-        let returned: Decimal = sheet.payments.iter().filter_map(|p| p.capital_eur).sum();
+        let returned: Decimal = payments.iter().filter_map(|p| p.capital_eur).sum();
         returned.min(invested)
     } else {
         invested - contract.cost_eur
@@ -106,6 +125,6 @@ pub(super) fn record(contract: &Contract) -> Option<LoanRecord> {
         capital_repaid_eur: capital_repaid,
         repaid: false,
         late: sheet.status.as_deref().is_some_and(|s| LATE.contains(&s)),
-        instalments: sheet.payments.clone(),
+        instalments: payments,
     })
 }

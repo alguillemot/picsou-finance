@@ -14,6 +14,7 @@ use rust_decimal::Decimal;
 use serde::Deserialize;
 
 use super::WALLET_ID;
+use super::sheets::paris;
 use crate::AppState;
 use crate::connectors::sidecar::JobResult;
 use crate::db::DbHandle;
@@ -23,6 +24,7 @@ use crate::ledger::sidecar_import::{self, SidecarProvider};
 use crate::ledger::{accounts, categorize, reconstruct, transactions};
 
 const CONFIRMED: &str = "confirmed";
+const WAITING: &str = "waiting";
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -31,16 +33,61 @@ pub(super) struct Operation {
     kind: String,
     status: String,
     at: DateTime<FixedOffset>,
-    value_eur: Decimal,
-    property_name: Option<String>,
-    parts: Option<Vec<Part>>,
+    pub(super) value_eur: Decimal,
+    pub(super) property_id: Option<String>,
+    pub(super) property_name: Option<String>,
+    pub(super) contract_type: Option<String>,
+    pub(super) parts: Option<Vec<Part>>,
+}
+
+/// What an operation is to the contract it names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Hint {
+    /// A purchase, or the refund of one called off.
+    Purchase,
+    /// Capital that comes back.
+    Return,
+    Payout,
+    /// A tax, a fee, or a gain of the wallet's own.
+    Aside,
+}
+
+impl Operation {
+    pub(super) fn is_confirmed(&self) -> bool {
+        self.status == CONFIRMED
+    }
+
+    pub(super) fn is_waiting(&self) -> bool {
+        self.status == WAITING
+    }
+
+    /// The day in Paris.
+    pub(super) fn day(&self) -> NaiveDate {
+        paris(self.at)
+    }
+
+    /// None for a kind we do not know.
+    pub(super) fn hint(&self) -> Option<Hint> {
+        let (_, filed) = known(&self.kind)?;
+        Some(match (self.kind.as_str(), filed) {
+            ("primary_purchase_refund" | "primary_refund_property_not_financed", _) => {
+                Hint::Purchase
+            }
+            (_, Some("LOAN")) if self.value_eur.is_sign_negative() => Hint::Purchase,
+            (_, Some("LOAN")) => Hint::Return,
+            ("boosted_balance_gain", _) => Hint::Aside,
+            (_, Some("INCOME")) => Hint::Payout,
+            _ => Hint::Aside,
+        })
+    }
 }
 
 /// A contract's share of a payout.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Part {
-    property_name: String,
+pub(super) struct Part {
+    pub(super) property_name: String,
+    pub(super) value_eur: Decimal,
 }
 
 /// What a kind is called, in Bricks' own words where its export has them, and the hint the shared
@@ -96,10 +143,10 @@ fn describe(operation: &Operation) -> String {
 fn rows(operations: &[Operation]) -> Vec<SidecarTransaction> {
     operations
         .iter()
-        .filter(|o| o.status == CONFIRMED)
+        .filter(|o| o.is_confirmed())
         .map(|o| SidecarTransaction {
             external_id: Some(o.id.clone()),
-            date: Some(o.at.with_timezone(&chrono_tz::Europe::Paris).date_naive()),
+            date: Some(o.day()),
             description: Some(describe(o)),
             amount: Some(o.value_eur),
             counterparty: None,
@@ -169,7 +216,7 @@ async fn remove_called_off(
 ) -> JobResult<usize> {
     let called_off: Vec<String> = operations
         .iter()
-        .filter(|o| o.status != CONFIRMED)
+        .filter(|o| !o.is_confirmed())
         .map(|o| o.id.clone())
         .collect();
     if called_off.is_empty() {

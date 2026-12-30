@@ -60,6 +60,8 @@ def _operation(row: Any) -> dict[str, Any]:
         "valueEur": value,
         "propertyId": lenient.text(row.get("propertyId"), ID_MAX_LENGTH),
         "propertyName": lenient.text(row.get("propertyName"), NAME_MAX_LENGTH),
+        # Bricks gives it on a purchase from a project, not on the marketplace's operations.
+        "contractType": lenient.text(row.get("contractType"), WORD_MAX_LENGTH),
         "parts": _parts(row, value),
     }
 

@@ -65,8 +65,9 @@ Each sync writes, under the provider `Bricks`:
   quantity 1) per contract still held, replaced wholesale at each import. A line is valued at
   `investedCurrentValue`, the figure Bricks shows, and named after the property. Its ticker is
   `BRICKS-` and a hash of the `propertyId`, so a renamed contract keeps its line, and the prefix
-  keeps it away from market quotes and security profiles. A contract at 0 (refunded) or no longer
-  listed (resold) has no line. The account is only created once a contract is held;
+  keeps it away from market quotes and security profiles. A contract at 0 or no longer
+  listed (resold) has no line; one still running at 0 keeps its sheet. The account is only created once a contract is
+  held or a finished one has its sheet;
 - one `CHECKING` account, `bricks_wallet`, at the wallet's `totalBalance`. Interest and refunds land
   there.
 
@@ -93,7 +94,7 @@ written; one stored earlier that Bricks has called off since is deleted.
 | Marketplace fees, referral bonuses, any unknown kind | a plain line, for the member's rules |
 
 A payout covering several contracts is one line, not one per contract. A resale is
-written for what it brought in, so what it earned shows neither in the budget nor, yet, anywhere else.
+written for what it brought in, so what it earned is not in the budget: the finished contract's sheet has it.
 The wallet's past is drawn from these transactions when they start from an empty wallet, make the
 balance and never go below zero.
 
@@ -106,11 +107,21 @@ paid instalment. Its current value is the line's: it is not stored twice.
   coming instalments, and the sheet has no end date.
 - A bond is late when Bricks says `repayment-delay` or `repayment-default`. The status is kept as
   Bricks writes it. One in default that Bricks values lower has repaid nothing for it: only the capital
-  Bricks lists as returned counts. A type other than `royalty` is read as a bond.
+  seen coming back counts. What a bond repays is read from the wallet, no page gives
+  it: a sync that cannot read the wallet leaves it out until the next one. A type other than `royalty` is read as a bond.
 - A contract whose type, amount paid, revenues or returned capital is unknown (one partly sold on the
   marketplace, for instance) has no sheet, or keeps the one it had, marked `stale` and as late as it was. One that has paid nothing yet is not stale.
-- A contract no longer held keeps its last sheet, still marked as running, without a line. Closing it
-  with what its sale brought in is not done yet.
+- A contract no longer held (sold, refunded) is closed from the wallet's operations
+  (`bricks/finished.rs`), since Bricks no longer shows its page: its purchases, its sales and returned
+  capital, and its share of each payout, which names it but gives no id. One sold before the first sync
+  gets its sheet too. Its result is the sales and the revenues less the purchases, fees and tax aside.
+- It is closed only when the history makes the balance and tells it in full. An unknown kind or a
+  pending operation on it, a payout without its shares or to a name no contract has, two contracts of
+  one name, or a type nobody gave
+  (bought on the marketplace, never synced while held) leaves it out, or as its last sheet had it.
+- The sheet goes when nothing was ever put in (a purchase called off or refunded), and when a contract
+  closed earlier is held again without Bricks saying enough for a new one, or is now the member's, in an
+  account of their own.
 
 Earlier versions wrote one account per contract (`bricks_property_<propertyId>`). No screen connects
 Bricks yet, so nothing migrates them: each import puts them at 0. Their past stays on them and goes if
@@ -126,7 +137,7 @@ deleted.
 - `services/bricks-auth/portfolio_parser.py` — pure checks and cents-to-euros conversion
 - `services/bricks-auth/contract_details.py`, `wallet_operations.py`, `lenient.py` — the optional readings
 - `backend-rs/src/connectors/bricks/mod.rs` — routes, sync strategy, account writes
-- `backend-rs/src/connectors/bricks/sheets.rs` — a sheet per contract held
+- `backend-rs/src/connectors/bricks/sheets.rs`, `finished.rs` — a sheet per contract, held or finished
 - `backend-rs/src/connectors/bricks/wallet.rs` — the wallet's operations as transactions, and its past
 - `backend-rs/migrations/V172__bricks_sidecar_session.sql`,
   `backend-rs/src/db/sqlite/migrations/V19__bricks_sidecar_session.sql` — `BRICKS` in

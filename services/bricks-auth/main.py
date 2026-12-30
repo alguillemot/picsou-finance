@@ -160,6 +160,7 @@ class WalletOperation(BaseModel):
     valueEur: Decimal
     propertyId: str | None
     propertyName: str | None
+    contractType: str | None
     parts: list[WalletPart] | None
 
 

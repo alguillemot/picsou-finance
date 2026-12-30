@@ -899,3 +899,242 @@ async fn each_contract_has_a_sheet_with_what_it_paid() {
     assert_eq!(rows[1]["stale"], true, "kept, with its age");
     assert_eq!(rows[1]["state"], "LATE", "unread is not on time");
 }
+
+#[tokio::test]
+async fn a_contract_sold_since_closes_its_sheet_with_what_it_earned() {
+    let sidecar = MockServer::start().await;
+    let on = |id: &str, kind: &str, at: &str, value: &str| {
+        let mut row = operation(id, kind, "confirmed", at, value);
+        row["propertyId"] = json!("p-1");
+        row["propertyName"] = json!("Projet p-1");
+        row
+    };
+    let bought = || {
+        vec![
+            operation("o-1", "topup_card", "confirmed", "2025-01-01", "1000.00"),
+            on("o-2", "primary_purchase", "2025-01-02", "-1000.00"),
+        ]
+    };
+    let mut held = contract("p-1", false, "1000.00");
+    held["details"] = details("royalty", "1000.00", json!([]), json!([]));
+    Mock::given(method("POST"))
+        .and(path("/portfolio"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(with_wallet(
+            portfolio(vec![held], "1000.00", "0", "s1"),
+            bought(),
+            true,
+        )))
+        .up_to_n_times(1)
+        .mount(&sidecar)
+        .await;
+    let mut payout = operation(
+        "o-3",
+        "recurring_revenue",
+        "confirmed",
+        "2025-02-01",
+        "20.00",
+    );
+    payout["parts"] = json!([{ "propertyName": "Projet p-1", "valueEur": "20.00" }]);
+    let mut operations = bought();
+    operations.push(payout);
+    operations.push(on("o-4", "selling_deal", "2025-03-01", "900.00"));
+    answer(
+        &sidecar,
+        "/portfolio",
+        with_wallet(portfolio(vec![], "0.00", "920.00", "s2"), operations, true),
+    )
+    .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    sync_stored(&app, &client, BANK, member_id, BASE).await;
+
+    assert_eq!(client.post("/api/bricks/sync").send().await.status, 202);
+    settle(&app).await;
+
+    let id: i64 = picsou::db::query_scalar(
+        "SELECT id FROM account WHERE external_account_id = 'bricks_contracts'",
+    )
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    let sheets: Value = client
+        .get(&format!("/api/accounts/{id}/loans"))
+        .send()
+        .await
+        .json();
+    let rows = sheets.as_array().unwrap();
+    assert_eq!(rows.len(), 1, "the same sheet, closed: {sheets}");
+    assert_eq!(rows[0]["state"], "FINISHED");
+    assert_eq!(rows[0]["ticker"], Value::Null);
+    assert_eq!(rows[0]["stale"], false);
+    for (field, value) in [
+        ("investedEur", 1000.0),
+        ("capitalRepaidEur", 900.0),
+        ("interestEur", 20.0),
+        ("realizedEur", -80.0),
+    ] {
+        assert_eq!(rows[0][field].as_f64(), Some(value), "{field}: {sheets}");
+    }
+}
+
+#[tokio::test]
+async fn contracts_all_sold_before_the_first_sync_still_have_their_sheets() {
+    let sidecar = MockServer::start().await;
+    let on = |id: &str, kind: &str, at: &str, value: &str| {
+        let mut row = operation(id, kind, "confirmed", at, value);
+        row["propertyId"] = json!("p-1");
+        row["propertyName"] = json!("Projet p-1");
+        row["contractType"] = json!("royalty");
+        row
+    };
+    let operations = vec![
+        operation("o-1", "topup_card", "confirmed", "2025-01-01", "1000.00"),
+        on("o-2", "primary_purchase", "2025-01-02", "-1000.00"),
+        on("o-3", "selling_deal", "2025-03-01", "900.00"),
+    ];
+    answer(
+        &sidecar,
+        "/portfolio",
+        with_wallet(portfolio(vec![], "0.00", "900.00", "s1"), operations, true),
+    )
+    .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+
+    sync_stored(&app, &client, BANK, member_id, BASE).await;
+
+    assert_eq!(
+        balances(&app).await,
+        vec![
+            ("bricks_contracts".into(), "CROWDFUNDING".into(), d("0")),
+            ("bricks_wallet".into(), "CHECKING".into(), d("900.00")),
+        ]
+    );
+    assert_eq!(
+        count(
+            &app,
+            "SELECT count(*) FROM crowdfunding_loan WHERE repaid = TRUE"
+        )
+        .await,
+        1
+    );
+}
+
+#[tokio::test]
+async fn a_sheet_follows_what_the_wallet_says_of_a_contract() {
+    let sidecar = MockServer::start().await;
+    let on = |id: &str, contract: &str, kind: &str, at: &str, value: &str| {
+        let mut row = operation(id, kind, "confirmed", at, value);
+        row["propertyId"] = json!(contract);
+        row["propertyName"] = json!(format!("Projet {contract}"));
+        row["contractType"] = json!("obligation");
+        row
+    };
+    // p-1 repays 300, p-2 is called off after the first sync, p-3 was sold and is bought again.
+    let history = vec![
+        operation("o-1", "topup_card", "confirmed", "2025-01-01", "3000.00"),
+        on("o-2", "p-1", "primary_purchase", "2025-01-02", "-1000.00"),
+        on(
+            "o-3",
+            "p-1",
+            "obligation_principal_repayment_partial",
+            "2025-02-01",
+            "300.00",
+        ),
+        on("o-4", "p-2", "primary_purchase", "2025-01-03", "-500.00"),
+        on("o-5", "p-3", "primary_purchase", "2025-01-03", "-200.00"),
+        on("o-6", "p-3", "selling_deal", "2025-01-04", "200.00"),
+    ];
+    let held = |id: &str, value: &str, paid: &str, status: &str| {
+        let mut row = contract(id, false, value);
+        row["details"] = details("obligation", paid, json!([]), json!([]));
+        row["details"]["status"] = json!(status);
+        row
+    };
+    Mock::given(method("POST"))
+        .and(path("/portfolio"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(with_wallet(
+            portfolio(
+                vec![
+                    held("p-1", "700.00", "1000.00", "repayment-ongoing"),
+                    held("p-2", "500.00", "500.00", "repayment-ongoing"),
+                    held("p-4", "0.00", "50.00", "repayment-default"),
+                ],
+                "1200.00",
+                "1800.00",
+                "s1",
+            ),
+            history.clone(),
+            true,
+        )))
+        .up_to_n_times(1)
+        .mount(&sidecar)
+        .await;
+    let mut later = history;
+    later[3]["status"] = json!("canceled");
+    later.push(on("o-7", "p-3", "buying_deal", "2025-03-01", "-100.00"));
+    let mut again = held("p-3", "100.00", "0", "repayment-ongoing");
+    again["details"]["costEur"] = json!(null);
+    answer(
+        &sidecar,
+        "/portfolio",
+        with_wallet(
+            portfolio(
+                vec![
+                    held("p-1", "700.00", "1000.00", "repayment-default"),
+                    again,
+                    held("p-4", "0.00", "50.00", "repayment-default"),
+                ],
+                "800.00",
+                "2200.00",
+                "s2",
+            ),
+            later,
+            true,
+        ),
+    )
+    .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    let sheets = async || -> Vec<(String, Decimal, bool)> {
+        picsou::db::query_as(
+            "SELECT project_key, capital_repaid_eur, repaid FROM crowdfunding_loan ORDER BY project_key",
+        )
+        .fetch_all(&app.state.db)
+        .await
+        .unwrap()
+    };
+
+    sync_stored(&app, &client, BANK, member_id, BASE).await;
+    assert_eq!(
+        sheets().await,
+        vec![
+            ("p-1".to_owned(), d("300"), false),
+            ("p-2".to_owned(), d("0"), false),
+            ("p-3".to_owned(), d("200"), true),
+            ("p-4".to_owned(), d("0"), false),
+        ]
+    );
+    let capital: Vec<Decimal> = picsou::db::query_scalar(
+        "SELECT capital_eur FROM crowdfunding_instalment ORDER BY paid_on",
+    )
+    .fetch_all(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        capital,
+        vec![d("200"), d("300")],
+        "what the bond repaid is among its payments"
+    );
+    // The member takes p-4 over.
+    let theirs = "bricks_property_p-4";
+    existing_account(&app, member_id, theirs, AccountType::PeerLoan, true, "50").await;
+
+    assert_eq!(client.post("/api/bricks/sync").send().await.status, 202);
+    settle(&app).await;
+    assert_eq!(
+        sheets().await,
+        vec![("p-1".to_owned(), d("300"), false)],
+        "what it repaid before its default stays"
+    );
+}
