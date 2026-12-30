@@ -116,6 +116,9 @@ pub async fn write(
     loans: &[LoanRecord],
     synced_at: DateTime<Utc>,
 ) -> sqlx::Result<()> {
+    // Bricks has no schedule: a contract that has paid nothing yet has no instalment, and its import
+    // writes only the contracts whose payments it read. Elsewhere, none means none was read.
+    let unread = |loan: &LoanRecord| provider != Provider::Bricks && loan.instalments.is_empty();
     let mut written: Vec<i64> = Vec::with_capacity(loans.len());
     for loan in loans {
         let loan_id: i64 = db::query_scalar(
@@ -151,7 +154,7 @@ pub async fn write(
         .bind(loan.repaid)
         .bind(loan.late)
         .bind(synced_at)
-        .bind(loan.instalments.is_empty())
+        .bind(unread(loan))
         .fetch_one(&mut *conn)
         .await?;
         written.push(loan_id);
@@ -159,7 +162,7 @@ pub async fn write(
         // without instalments: its stored schedule, paid history included, its late flag (unless
         // it is repaid) and its sync time stay, so the read side shows it stale; a repaid loan
         // never turns running again on such a read.
-        if loan.instalments.is_empty() {
+        if unread(loan) {
             continue;
         }
         db::query("DELETE FROM crowdfunding_instalment WHERE loan_id = $1")
@@ -194,7 +197,9 @@ pub async fn write(
     // nothing scheduled is left to be late on. A read that lists no loan, or brings no schedule
     // row at all, is far more likely a short export than a portfolio gone: it leaves the loans it
     // did not list as they were.
-    if loans.iter().all(|loan| loan.instalments.is_empty()) {
+    // Nor does Bricks schedule anything, and it says itself which contract is late: one it could not
+    // read this time stays as it was.
+    if provider == Provider::Bricks || loans.iter().all(unread) {
         return Ok(());
     }
     let stored: Vec<i64> =

@@ -724,3 +724,178 @@ async fn a_royalty_contract_gains_what_bricks_revalued_it_by() {
     .unwrap();
     assert_eq!(invested, d("1000.00"));
 }
+
+fn details(kind: &str, paid: &str, returned: Value, revenues: Value) -> Value {
+    json!({
+        "contractType": kind, "status": null, "investedAt": "2025-01-01T10:00:00+00:00",
+        "interestRate": 10, "costEur": paid, "capitalReturned": returned, "revenues": revenues
+    })
+}
+
+#[tokio::test]
+async fn a_defaulted_bond_worth_less_has_not_repaid_the_difference() {
+    let sidecar = MockServer::start().await;
+    let mut bond = contract("p-1", false, "600.00");
+    bond["details"] = details("obligation", "1000.00", json!([]), json!([]));
+    bond["details"]["status"] = json!("repayment-default");
+    // Worth nothing: no line, but it must not vanish.
+    let mut worthless = bond.clone();
+    worthless["propertyId"] = json!("p-2");
+    worthless["valueEur"] = json!("0.00");
+    answer(
+        &sidecar,
+        "/portfolio",
+        portfolio(vec![bond, worthless], "600.00", "0", "s1"),
+    )
+    .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+
+    let status = sync_stored(&app, &client, BANK, member_id, BASE).await;
+
+    assert_eq!(status["syncStatus"], "SUCCESS", "{status}");
+    assert_eq!(lines(&app).await.len(), 1);
+    let sheets: Vec<(Decimal, Decimal, bool)> = picsou::db::query_as(
+        "SELECT invested_eur, capital_repaid_eur, late FROM crowdfunding_loan",
+    )
+    .fetch_all(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(sheets, vec![(d("1000.00"), d("0"), true); 2]);
+}
+
+#[tokio::test]
+async fn a_contract_worth_nothing_at_the_first_sync_still_has_its_sheet() {
+    let sidecar = MockServer::start().await;
+    let mut royalty = contract("p-1", false, "0.00");
+    royalty["details"] = details("royalty", "1000.00", json!([]), json!([]));
+    answer(
+        &sidecar,
+        "/portfolio",
+        portfolio(vec![royalty], "0.00", "0", "s1"),
+    )
+    .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+
+    sync_stored(&app, &client, BANK, member_id, BASE).await;
+
+    assert!(lines(&app).await.is_empty());
+    assert_eq!(
+        count(&app, "SELECT count(*) FROM crowdfunding_loan").await,
+        1
+    );
+    let invested: Decimal = picsou::db::query_scalar(
+        "SELECT s.invested_amount FROM balance_snapshot s JOIN account a ON a.id = s.account_id \
+         WHERE a.external_account_id = 'bricks_contracts'",
+    )
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(invested, d("1000"), "the loss shows");
+}
+
+#[tokio::test]
+async fn each_contract_has_a_sheet_with_what_it_paid() {
+    let sidecar = MockServer::start().await;
+    let amount = |day: &str, value: &str| json!({ "at": format!("{day}T10:00:00+00:00"), "valueEur": value });
+    let answered = |revenues: Value| {
+        let mut royalty = contract("p-1", false, "450.00");
+        royalty["details"] = details(
+            "royalty",
+            "500.00",
+            json!([amount("2025-03-01", "100.00")]),
+            json!([amount("2025-02-01", "10.00"), amount("2025-04-01", "20.00")]),
+        );
+        let mut bond = contract("p-2", false, "300.00");
+        bond["details"] = details("obligation", "1000.00", json!([]), revenues);
+        bond["details"]["status"] = json!("repayment-delay");
+        // Too little is known of this one: a line, no sheet.
+        let unknown = contract("p-3", false, "50.00");
+        // Partly sold: what was put in is unknown.
+        let mut partly = contract("p-4", false, "70.00");
+        partly["details"] = details("royalty", "0", json!([]), json!([]));
+        partly["details"]["costEur"] = json!(null);
+        // All it cost is back, and it is still worth something.
+        let mut paid_back = contract("p-5", false, "30.00");
+        let returned = json!([amount("2025-03-01", "100.00")]);
+        paid_back["details"] = details("royalty", "100.00", returned, json!([]));
+        portfolio(
+            vec![royalty, bond, unknown, partly, paid_back],
+            "900.00",
+            "0",
+            "s1",
+        )
+    };
+    Mock::given(method("POST"))
+        .and(path("/portfolio"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(answered(json!([]))))
+        .up_to_n_times(1)
+        .mount(&sidecar)
+        .await;
+    // The bond's revenues cannot be read any more.
+    answer(&sidecar, "/portfolio", answered(json!(null))).await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    app.clock.set("2026-01-16T11:00:00Z".parse().unwrap());
+    let (client, member_id) = admin(&app).await;
+
+    let status = sync_stored(&app, &client, BANK, member_id, BASE).await;
+
+    assert_eq!(status["syncStatus"], "SUCCESS", "{status}");
+    let id: i64 = picsou::db::query_scalar(
+        "SELECT id FROM account WHERE external_account_id = 'bricks_contracts'",
+    )
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    let url = format!("/api/accounts/{id}/loans");
+    let sheets: Value = client.get(&url).send().await.json();
+    let tickers: Vec<String> = picsou::db::query_scalar("SELECT ticker FROM account_holding")
+        .fetch_all(&app.state.db)
+        .await
+        .unwrap();
+    let rows = sheets.as_array().unwrap();
+    assert_eq!(rows.len(), 3, "{sheets}");
+    let (royalty, bond) = (&rows[0], &rows[1]);
+    assert_eq!(royalty["provider"], "BRICKS");
+    assert_eq!(royalty["product"], "ROYALTY");
+    assert_eq!(royalty["state"], "ONGOING");
+    assert_eq!(royalty["ratePercent"], Value::Null, "no rate is promised");
+    assert_eq!(royalty["collectedOn"], "2025-01-01");
+    for (field, value) in [
+        ("investedEur", 500.0),
+        ("capitalRepaidEur", 100.0),
+        ("remainingEur", 400.0),
+        ("interestEur", 30.0),
+    ] {
+        assert_eq!(royalty[field].as_f64(), Some(value), "{field}: {royalty}");
+    }
+    assert_eq!(bond["product"], "BOND");
+    assert_eq!(bond["state"], "LATE");
+    assert_eq!(bond["status"], "repayment-delay");
+    assert_eq!(bond["ratePercent"].as_f64(), Some(10.0));
+    assert_eq!(bond["capitalRepaidEur"].as_f64(), Some(700.0));
+    assert_eq!(bond["remainingEur"].as_f64(), Some(300.0));
+    for sheet in rows {
+        assert_eq!(
+            sheet["stale"], false,
+            "one that paid nothing yet is read too"
+        );
+        assert!(
+            tickers.iter().any(|t| sheet["ticker"] == t.as_str()),
+            "{sheet}"
+        );
+    }
+
+    app.clock.set("2026-01-16T11:05:00Z".parse().unwrap());
+    assert_eq!(client.post("/api/bricks/sync").send().await.status, 202);
+    settle(&app).await;
+
+    let sheets: Value = client.get(&url).send().await.json();
+    let rows = sheets.as_array().unwrap();
+    assert_eq!(rows.len(), 3, "{sheets}");
+    assert_eq!(rows[0]["stale"], false);
+    assert_eq!(rows[0]["interestEur"].as_f64(), Some(30.0), "never doubled");
+    assert_eq!(rows[1]["stale"], true, "kept, with its age");
+    assert_eq!(rows[1]["state"], "LATE", "unread is not on time");
+}

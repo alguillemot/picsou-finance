@@ -4,6 +4,7 @@
 //! account), and stores the refreshed browser state. Fail closed: nothing is written unless the contracts
 //! add up to Bricks' own total.
 
+mod sheets;
 mod wallet;
 
 use std::collections::HashSet;
@@ -16,7 +17,7 @@ use axum::Json as AxumJson;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, FixedOffset, Utc};
 use regex::Regex;
 use rust_decimal::Decimal;
 use serde::Deserialize;
@@ -38,6 +39,7 @@ use crate::http::client_ip::ClientIp;
 use crate::http::json::{Errors, Json, Validate};
 use crate::http::rate_limit::policies;
 use crate::ledger::accounts;
+use crate::ledger::crowdfunding_loans::{self, LoanRecord, Provider};
 use crate::ledger::members;
 use crate::ledger::model::{AccountType, HoldingDraft};
 use crate::ledger::providers::{BRICKS as PROVIDER, BRICKS_LINE_PREFIX};
@@ -225,13 +227,18 @@ struct RawContract {
 #[serde(rename_all = "camelCase")]
 struct RawDetails {
     contract_type: Option<String>,
+    status: Option<String>,
+    invested_at: Option<DateTime<FixedOffset>>,
+    interest_rate: Option<Decimal>,
     cost_eur: Option<Decimal>,
     capital_returned: Option<Vec<RawAmount>>,
+    revenues: Option<Vec<RawAmount>>,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct RawAmount {
+    at: DateTime<FixedOffset>,
     value_eur: Decimal,
 }
 
@@ -275,6 +282,7 @@ struct Contract {
     value_eur: Decimal,
     /// What the bricks held cost; their value when Bricks does not say enough.
     cost_eur: Decimal,
+    sheet: Option<sheets::Sheet>,
 }
 
 pub struct Prepared {
@@ -358,6 +366,7 @@ fn prepare(raw: RawPortfolio) -> Result<Prepared, SyncError> {
                 .as_ref()
                 .and_then(RawDetails::cost)
                 .unwrap_or(value_eur),
+            sheet: raw.details.as_ref().and_then(sheets::Sheet::read),
         });
     }
     let total = amount(raw.contracts_total_eur)?;
@@ -377,7 +386,7 @@ fn prepare(raw: RawPortfolio) -> Result<Prepared, SyncError> {
 }
 
 /// `BRICKS-<hash of the property id>`: a contract keeps its line whatever Bricks calls it.
-fn line_ticker(property_id: &str) -> String {
+pub fn line_ticker(property_id: &str) -> String {
     let digest = hex::encode(Sha256::digest(property_id.as_bytes()));
     format!("{BRICKS_LINE_PREFIX}{}", digest[..16].to_uppercase())
 }
@@ -448,10 +457,15 @@ async fn write_contracts(
         let emptied = crowdfunding(external_id, &old.name, Decimal::ZERO);
         portfolio::write(state, conn, member_id, &emptied, &[], synced_at).await?;
     }
-    let lines: Vec<HoldingDraft> = prepared
+    let held: Vec<&Contract> = prepared
         .contracts
         .iter()
-        .filter(|c| !c.value_eur.is_zero() && !kept.contains(&c.property_id))
+        .filter(|c| !c.refunded && !kept.contains(&c.property_id))
+        .collect();
+    // One Bricks values at 0 has no line, but its sheet still says that it is late or in default.
+    let lines: Vec<HoldingDraft> = held
+        .iter()
+        .filter(|c| !c.value_eur.is_zero())
         .map(|c| line(c, synced_at))
         .collect();
     // Locked until the import ends: a member who makes it manual meanwhile waits for it, or the
@@ -472,16 +486,23 @@ async fn write_contracts(
         return Ok(());
     }
     // With no contract held, an account is emptied but never created.
-    if lines.is_empty() && existing.is_none() {
+    let unsaid = held.iter().all(|c| c.sheet.is_none());
+    if lines.is_empty() && unsaid && existing.is_none() {
         return Ok(());
     }
     let value: Decimal = lines.iter().filter_map(|l| l.provider_value_eur).sum();
-    let cost: Decimal = lines.iter().filter_map(|l| l.average_buy_in).sum();
+    let cost: Decimal = held.iter().map(|c| c.cost_eur).sum();
     let account = PortfolioAccount {
         invested_eur: cost,
         ..crowdfunding(CONTRACTS_ID, CONTRACTS_NAME, value)
     };
-    portfolio::write(state, conn, member_id, &account, &lines, synced_at).await?;
+    let Some(account) =
+        portfolio::write(state, conn, member_id, &account, &lines, synced_at).await?
+    else {
+        return Ok(());
+    };
+    let records: Vec<LoanRecord> = held.into_iter().filter_map(sheets::record).collect();
+    crowdfunding_loans::write(conn, account.id, Provider::Bricks, &records, synced_at).await?;
     Ok(())
 }
 
@@ -592,6 +613,7 @@ mod tests {
                 refunded: false,
                 value_eur: Decimal::new(45_000, 2),
                 cost_eur: Decimal::new(45_000, 2),
+                sheet: None,
             }
         );
         assert!(prepared.contracts[1].refunded);
@@ -717,6 +739,7 @@ mod tests {
             refunded: false,
             value_eur: Decimal::new(45_000, 2),
             cost_eur: Decimal::new(40_000, 2),
+            sheet: None,
         };
         let now = DateTime::<Utc>::UNIX_EPOCH;
         let first = line(&contract("Projet Alpha"), now);

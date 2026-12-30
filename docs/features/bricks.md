@@ -40,8 +40,7 @@ endpoints the app calls, as same-origin-with-credentials `fetch`es:
    `/wallet-transactions` (50 per page, `cursor` an offset, until an empty page), and
    `walletReconciled` says whether it makes the balance to the cent: the `confirmed` operations, plus
    the debits still `waiting`, which Bricks has already taken. A payout is one operation, with its
-   share per contract in `parts`. The backend reads the type, the
-   cost and the capital that came back; the rest waits for the contracts' sheets.
+   share per contract in `parts`.
 
    None of this can fail a sync. A figure the sidecar cannot read is null; an unknown status, type or
    kind is passed on as Bricks writes it; a history it cannot read whole, or that does not fit in what
@@ -98,6 +97,21 @@ written for what it brought in, so what it earned shows neither in the budget no
 The wallet's past is drawn from these transactions when they start from an empty wallet, make the
 balance and never go below zero.
 
+**Each contract held has a sheet** (`bricks/sheets.rs`), a row of `crowdfunding_loan` like La Première
+Brique's loans, product `BOND` or `ROYALTY`, tied to its line by `ticker`. What is left in it is the
+line's cost, what came back is what was paid less that, and each revenue or return of capital is a
+paid instalment. Its current value is the line's: it is not stored twice.
+
+- Nothing is scheduled: Bricks names the month of the next revenue, never the day. So nothing is in the
+  coming instalments, and the sheet has no end date.
+- A bond is late when Bricks says `repayment-delay` or `repayment-default`. The status is kept as
+  Bricks writes it. One in default that Bricks values lower has repaid nothing for it: only the capital
+  Bricks lists as returned counts. A type other than `royalty` is read as a bond.
+- A contract whose type, amount paid, revenues or returned capital is unknown (one partly sold on the
+  marketplace, for instance) has no sheet, or keeps the one it had, marked `stale` and as late as it was. One that has paid nothing yet is not stale.
+- A contract no longer held keeps its last sheet, still marked as running, without a line. Closing it
+  with what its sale brought in is not done yet.
+
 Earlier versions wrote one account per contract (`bricks_property_<propertyId>`). No screen connects
 Bricks yet, so nothing migrates them: each import puts them at 0. Their past stays on them and goes if
 the member deletes them, and their goals have to be linked to the new account. One
@@ -112,6 +126,7 @@ deleted.
 - `services/bricks-auth/portfolio_parser.py` — pure checks and cents-to-euros conversion
 - `services/bricks-auth/contract_details.py`, `wallet_operations.py`, `lenient.py` — the optional readings
 - `backend-rs/src/connectors/bricks/mod.rs` — routes, sync strategy, account writes
+- `backend-rs/src/connectors/bricks/sheets.rs` — a sheet per contract held
 - `backend-rs/src/connectors/bricks/wallet.rs` — the wallet's operations as transactions, and its past
 - `backend-rs/migrations/V172__bricks_sidecar_session.sql`,
   `backend-rs/src/db/sqlite/migrations/V19__bricks_sidecar_session.sql` — `BRICKS` in

@@ -244,15 +244,19 @@ string_enum!(
     /// `MANUAL`: recorded by the member in an account no connector imports into.
     LoanProvider {
         PremiereBrique = "PREMIERE_BRIQUE",
+        Bricks = "BRICKS",
         Manual = "MANUAL",
     }
 );
 
 string_enum!(
-    /// A crowdfunding loan's product (`crowdfunding_loan.product`, no CHECK).
+    /// A crowdfunding loan's product (`crowdfunding_loan.product`, no CHECK). Bricks' own: `BOND`, a
+    /// loan to the project at a rate, and `ROYALTY`, a share of its rents and resale at none.
     LoanProduct {
         Operation = "OPERATION",
         Rental = "RENTAL",
+        Bond = "BOND",
+        Royalty = "ROYALTY",
     }
 );
 

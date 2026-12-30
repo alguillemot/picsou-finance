@@ -103,5 +103,5 @@ opens (`/investor/portfolio/properties/{id}`): the amount invested, the capital 
 scheduled instalment, hence no coming instalment and no `lateSince` from the schedule.
 
 **Update, 2026-12-29:** Bricks now writes one `CROWDFUNDING` account, `bricks_contracts`, with a line
-per contract, like La Première Brique ([its note](../features/bricks.md)). Its loans would be the
-rows of that one account.
+per contract, like La Première Brique ([its note](../features/bricks.md)). Its contracts are
+the rows of that one account, with no schema change: their current value is their line's.

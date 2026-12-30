@@ -1862,7 +1862,7 @@ quantity`. The per-line figures therefore still add up to the holding's own cost
 - **Auth:** Required
 
 The loans of a crowdfunding account, running and finished, as its platform last reported them
-(La Première Brique only, for now). **Empty** for an account with none. Every figure is gross of
+(La Première Brique and Bricks). **Empty** for an account with none. Every figure is gross of
 tax and computed on read from the stored loan and its schedule.
 
 **`interestEur` is always the total**, in every response of these three routes, for a loan as for
@@ -1897,10 +1897,14 @@ repaid loan only and when at least one of its paid instalments was read, is repa
 list of late loans has it: on that day, an instalment still scheduled was past due and the loan had
 gone into extension. On a late loan, `lateSince` is the due date of its oldest overdue instalment
 or, with none, of its first instalment in extension already due (else its oldest instalment past
-due): never a date to come, and `overdueCount` how many instalments are
+due): never a date to come (absent for Bricks, which gives no schedule), and `overdueCount` how many instalments are
 overdue; a loan that is not late has no `lateSince` and an `overdueCount` of 0. `nextDueOn` is the
 earliest instalment still to be paid: scheduled from today on, or overdue on a late loan, never a
 zero one.
+
+A Bricks contract's `product` is `BOND` or `ROYALTY`. What a royalty is worth now can differ from its
+`remainingEur`, what is left of the amount paid: read it on the line its `ticker` names. That
+`ticker` is given until the contract is finished, even with nothing left to come back.
 
 #### `GET /api/accounts/{id}/loans/repayments`
 

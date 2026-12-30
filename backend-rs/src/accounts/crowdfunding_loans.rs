@@ -12,7 +12,7 @@ use serde::Serialize;
 use crate::AppState;
 use crate::accounts::query::Params;
 use crate::auth::Auth;
-use crate::connectors::premiere_brique;
+use crate::connectors::{bricks, premiere_brique};
 use crate::error::{AppError, AppResult};
 use crate::http::json::Path;
 use crate::ledger::accounts;
@@ -193,6 +193,7 @@ fn line_ticker(provider: Provider, product: Product, project_key: &str) -> Optio
         Provider::PremiereBrique => {
             Some(premiere_brique::line_ticker(product.as_str(), project_key))
         }
+        Provider::Bricks => Some(bricks::line_ticker(project_key)),
         Provider::Manual => None,
     }
 }
@@ -430,6 +431,11 @@ fn summarize(loan: StoredLoan, schedule: &[&InstalmentRecord], today: NaiveDate)
                     .min()
             })
     });
+    // A Bricks contract still held keeps its line once its cost is all back: it is worth its bricks.
+    let has_line = match loan.provider {
+        Provider::Bricks => !loan.repaid,
+        _ => remaining > Decimal::ZERO,
+    };
     LoanSummary {
         // Unknown, not 0, when no payment of the loan was read: its interest is not established.
         realized_eur: (loan.repaid && schedule.iter().any(|line| line.paid))
@@ -440,7 +446,7 @@ fn summarize(loan: StoredLoan, schedule: &[&InstalmentRecord], today: NaiveDate)
         id: loan.id,
         state: LoanState::of(&loan),
         accrued_interest_eur: accrued_interest(&loan, schedule, remaining, today),
-        ticker: (remaining > Decimal::ZERO)
+        ticker: has_line
             .then(|| line_ticker(loan.provider, loan.product, &loan.project_key))
             .flatten(),
         provider: loan.provider,
