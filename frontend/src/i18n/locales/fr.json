@@ -4441,14 +4441,38 @@
       "capitalized": "Intérêts capitalisés",
       "charts": "Graphiques du prêt"
     },
+    "contract": {
+      "finished": "Contrats terminés",
+      "lateCount_one": "{{count}} en retard",
+      "lateCount_other": "{{count}} en retard",
+      "defaultCount_one": "{{count}} en défaut",
+      "defaultCount_other": "{{count}} en défaut",
+      "defaultNote": "Valeur non garantie : ce projet est en défaut.",
+      "value": "Valeur actuelle",
+      "revenue": "Revenus reçus",
+      "oneRevenue": "Revenu",
+      "revenueSince": "de revenus depuis {{month}}",
+      "revaluation": "Revalorisation",
+      "investedOn": "Investi le",
+      "capitalCurve": "Capital investi",
+      "payments": "Versements",
+      "noPayments": "Aucun versement pour l'instant.",
+      "noPaymentsSince": "Aucun versement sur la période · dernier en {{month}}",
+      "staleNote": "Coût, revenus et versements au {{date}}.",
+      "paymentsError": "Impossible de lire les versements.",
+      "charts": "Graphiques du contrat"
+    },
     "product": {
       "OPERATION": "Opération",
-      "RENTAL": "Locatif"
+      "RENTAL": "Locatif",
+      "BOND": "Obligation",
+      "ROYALTY": "Royalties"
     },
     "state": {
       "COLLECTING": "En collecte",
       "ONGOING": "En cours",
       "LATE": "En retard",
+      "DEFAULT": "En défaut",
       "FINISHED": "Terminé"
     },
     "instalment": {

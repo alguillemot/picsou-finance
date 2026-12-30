@@ -32,4 +32,10 @@ describe('LoanRepaymentsView', () => {
     expect(screen.getByText('crowdfunding.history.error')).toBeInTheDocument()
     expect(screen.queryByTestId('repayments-chart')).not.toBeInTheDocument()
   })
+
+  it("names a contract's payments when they could not be read", () => {
+    repayments = { data: undefined, isLoading: false, isError: true }
+    render(<LoanRepaymentsView accountId={3} period="1Y" now={NOW} contracts />)
+    expect(screen.getByText('crowdfunding.contract.paymentsError')).toBeInTheDocument()
+  })
 })

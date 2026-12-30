@@ -14,14 +14,15 @@ import { SortHeader } from '@/components/shared/SortHeader'
 import { useManualLoanMutations } from '@/features/accounts/hooks'
 import { useAriaSort, useTableSort, type SortColumns } from '@/hooks/use-table-sort'
 import { useWidthTier } from '@/hooks/use-width-tier'
-import { signedAmountClass } from '@/lib/money'
 import { cn, formatPercent, localeFromLanguage, toDate } from '@/lib/utils'
 import type { CrowdfundingLoan } from '@/types/api'
 import { FinishedLoansCard } from './FinishedLoansCard'
 import { LoanSheet } from './LoanSheet'
 import { ManualLoanDialog } from './ManualLoanDialog'
 import { UpcomingInstalmentsCard } from './UpcomingInstalmentsCard'
-import { LOAN_STATE_KEY, isPosition, loanLogoUrl, loanRate, loanState, platformName, type LoanState } from './loan-display'
+import {
+  LOAN_STATE_KEY, PRODUCT_LABEL_KEY, gainClass, isContract, isPosition, loanLogoUrl, loanRate, loanState, platformName, shownValue, type LoanState, type ValuedLoan,
+} from './loan-display'
 import { providerLogoUrl } from '@/lib/provider-logos'
 
 /** A subscription line is the platform's own: La Première Brique, the only one writing them. */
@@ -47,17 +48,19 @@ type PositionRow = {
   invested: number
   rate: number | null
   repaid: number | null
+  /** What it still owes; a contract's line value, null when unknown. */
   remaining: number | null
   interest: number | null
   gain: number | null
   gainPercent: number | null
 }
 
-function loanRow(loan: CrowdfundingLoan): PositionRow {
+function loanRow(loan: ValuedLoan): PositionRow {
+  const value = shownValue(loan)
   return {
     key: `loan-${loan.id}`, loan, name: loan.name, state: loanState(loan), invested: loan.investedEur,
-    rate: loan.ratePercent ?? null, repaid: loan.capitalRepaidEur, remaining: loan.remainingEur,
-    interest: loan.interestEur, gain: loan.gainEur, gainPercent: loan.gainPercent ?? null,
+    rate: loan.ratePercent ?? null, repaid: loan.capitalRepaidEur, remaining: value,
+    interest: loan.interestEur, gain: value != null ? loan.gainEur : null, gainPercent: value != null ? loan.gainPercent ?? null : null,
   }
 }
 
@@ -69,7 +72,7 @@ function collectingRow(line: CollectingLine): PositionRow {
 }
 
 /** The order the states read in, for the status column's sort. */
-const STATE_ORDER: Record<LoanState, number> = { LATE: 0, ONGOING: 1, COLLECTING: 2, FINISHED: 3 }
+const STATE_ORDER: Record<LoanState, number> = { DEFAULT: 0, LATE: 1, ONGOING: 2, COLLECTING: 3, FINISHED: 4 }
 
 /** Module scope keeps the map identity-stable for the sort memo. */
 const POSITION_COLUMNS: SortColumns<PositionRow, LoanSortKey> = {
@@ -92,8 +95,8 @@ const NAME_MIN = 120
 
 interface CrowdfundingLoansSectionProps {
   accountId: number
-  /** Every loan of the account, running and finished. */
-  loans: CrowdfundingLoan[]
+  /** Every loan of the account, running and finished; the contracts at their lines' value. */
+  loans: ValuedLoan[]
   /** The account's subscriptions still in collection, shown among the positions. */
   collecting?: CollectingLine[]
   /** The tickers of the account's lines, upper-cased; undefined until they are read. */
@@ -124,6 +127,7 @@ export function CrowdfundingLoansSection({ accountId, loans, collecting = [], li
   // A running loan is a position when the account holds its line: the lines make the value.
   const running = loans.filter(loan => isPosition(loan, lineTickers))
   const finished = loans.filter(loan => loan.repaid)
+  const shown = loans.find(loan => loan.id === selected)
   const onAdd = canRecord ? () => setAdding(true) : undefined
   return (
     <>
@@ -139,10 +143,11 @@ export function CrowdfundingLoansSection({ accountId, loans, collecting = [], li
           </div>
         </Card>
       )}
-      {running.length > 0 && <UpcomingInstalmentsCard accountId={accountId} loans={running} onSelectLoan={select} platform={platform} />}
+      {/* Bricks gives no payment date: nothing to list as coming. */}
+      {running.some(loan => !isContract(loan)) && <UpcomingInstalmentsCard accountId={accountId} loans={running} onSelectLoan={select} platform={platform} />}
       {/* Every figure is gross: the note is written once, on the first card shown. */}
       <FinishedLoansCard loans={finished} showGrossNote={running.length + collecting.length === 0} onSelect={select} />
-      <LoanSheet accountId={accountId} loanId={selected} open={sheetOpen} onClose={() => setSheetOpen(false)} platform={platform} canRecord={canRecord} />
+      <LoanSheet accountId={accountId} loanId={selected} open={sheetOpen} line={{ name: shown?.name, valueEur: shown?.valueEur, pnlEur: shown?.revaluationEur }} onClose={() => setSheetOpen(false)} platform={platform} canRecord={canRecord} />
       {canRecord && (
         <ManualLoanDialog
           open={adding}
@@ -186,19 +191,24 @@ function RunningLoansCard({ rows: positions, onSelect, onAdd, platform }: { rows
       },
     } satisfies TablePlugin<PositionRow>,
   }), [ariaSort, onSelect])
+  // One connector writes an account, so its loans are all contracts or none.
+  const contracts = positions.some(row => row.loan && isContract(row.loan))
+  // Royalties have no rate: no column of dashes when nothing else is held.
+  const rated = !contracts || positions.some(row => row.rate != null)
   const lateCount = positions.filter(row => row.state === 'LATE').length
+  const defaultCount = positions.filter(row => row.state === 'DEFAULT').length
   const amount = (value: number | null) =>
     value != null ? <span className="whitespace-nowrap"><CurrencyDisplay value={value} /></span> : '\u2014'
   const header = (key: LoanSortKey, label: string) => <SortHeader sortKey={key} sort={sort} onSort={toggle}>{label}</SortHeader>
   // Late is the state itself, flagged as the late badges are.
-  const stateOf = (row: PositionRow) => row.state === 'LATE'
-    ? <Badge variant="error" label={t(LOAN_STATE_KEY.LATE)} />
+  const stateOf = (row: PositionRow) => row.state === 'LATE' || row.state === 'DEFAULT'
+    ? <Badge variant="error" label={t(LOAN_STATE_KEY[row.state])} />
     : <Text>{t(LOAN_STATE_KEY[row.state])}</Text>
   const gainOf = (row: PositionRow) => row.gain != null
-    ? <span className={cn('whitespace-nowrap', signedAmountClass(row.gain))}><CurrencyDisplay value={row.gain} showSign /></span>
+    ? <span className={cn('whitespace-nowrap', gainClass(row.state, row.gain))}><CurrencyDisplay value={row.gain} showSign /></span>
     : '\u2014'
   const percentOf = (row: PositionRow) => row.gainPercent != null
-    ? <span className={cn('whitespace-nowrap tabular-nums', signedAmountClass(row.gainPercent))}>{formatPercent(row.gainPercent, { signed: true })}</span>
+    ? <span className={cn('whitespace-nowrap tabular-nums', gainClass(row.state, row.gainPercent))}>{formatPercent(row.gainPercent, { signed: true })}</span>
     : '\u2014'
 
   // Wide, every column. Beside a sidebar or on a tablet, what was invested, repaid and received
@@ -212,8 +222,9 @@ function RunningLoansCard({ rows: positions, onSelect, onAdd, platform }: { rows
       renderCell: row => {
         const loan = row.loan
         const sub = [
+          contracts && loan && PRODUCT_LABEL_KEY[loan.product] ? t(PRODUCT_LABEL_KEY[loan.product]) : null,
           loan?.stale ? t('crowdfunding.staleSince', { date: dayMonth(loan.lastSyncedAt) }) : null,
-          narrow && loan ? loanRate(loan) : null,
+          narrow && loan && (!contracts || loan.ratePercent != null) ? loanRate(loan) : null,
         ].filter(Boolean)
         return (
           <div className="flex min-w-0 items-center gap-3">
@@ -246,7 +257,8 @@ function RunningLoansCard({ rows: positions, onSelect, onAdd, platform }: { rows
       key: 'status',
       header: header('status', t('crowdfunding.status')),
       renderCell: (row: PositionRow) => stateOf(row),
-    }, {
+    }] : []),
+    ...(!narrow && rated ? [{
       key: 'rate',
       header: header('rate', t('crowdfunding.rate')),
       align: 'end' as const,
@@ -267,7 +279,7 @@ function RunningLoansCard({ rows: positions, onSelect, onAdd, platform }: { rows
     }] : []),
     {
       key: 'remaining',
-      header: header('remaining', t('crowdfunding.remaining')),
+      header: header('remaining', t(contracts ? 'crowdfunding.contract.value' : 'crowdfunding.remaining')),
       width: narrow ? pixel(120) : proportional(1, { minWidth: FIGURE_MIN }),
       align: 'end',
       renderCell: row => (
@@ -284,7 +296,7 @@ function RunningLoansCard({ rows: positions, onSelect, onAdd, platform }: { rows
     },
     ...(wide ? [{
       key: 'interest',
-      header: header('interest', t('crowdfunding.interest')),
+      header: header('interest', t(contracts ? 'crowdfunding.contract.revenue' : 'crowdfunding.interest')),
       width: proportional(1, { minWidth: FIGURE_MIN }),
       align: 'end' as const,
       renderCell: (row: PositionRow) => amount(row.interest),
@@ -309,8 +321,9 @@ function RunningLoansCard({ rows: positions, onSelect, onAdd, platform }: { rows
           <Heading level={2}>{t('crowdfunding.positions.title')}</Heading>
           <Text type="supporting" color="secondary" className="mt-1 block">{t('crowdfunding.grossNote')}</Text>
         </div>
-        <div className="flex items-center gap-2">
-          {lateCount > 0 && <Badge variant="error" label={t('crowdfunding.lateCount', { count: lateCount })} />}
+        <div className="flex flex-wrap items-center gap-2">
+          {defaultCount > 0 && <Badge variant="error" label={t('crowdfunding.contract.defaultCount', { count: defaultCount })} />}
+          {lateCount > 0 && <Badge variant="error" label={t(contracts ? 'crowdfunding.contract.lateCount' : 'crowdfunding.lateCount', { count: lateCount })} />}
           {onAdd && (
             // "Add" beside the title says enough; the accessible name says what is added.
             <Button label={t('crowdfunding.manual.add')} variant="primary" size="sm" icon={<Icon icon={Plus} />} onClick={onAdd}>

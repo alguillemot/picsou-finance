@@ -9,7 +9,6 @@ import { TextInput } from '@astryxdesign/core/TextInput'
 import { MagnifyingGlass, PiggyBank, Warning } from '@phosphor-icons/react'
 import { useCrowdfundingLoansByAccount, usePortfolio, type PortfolioLine } from '@/features/accounts/hooks'
 import { useMoney } from '@/hooks/use-money'
-import { signedAmountClass } from '@/lib/money'
 import { cn, FRESHNESS_TEXT_CLASS, formatDate, formatPercent, formatQuantity } from '@/lib/utils'
 import { formatApiError } from '@/lib/errors'
 import { ErrorState } from '@/components/shared/ErrorState'
@@ -18,9 +17,11 @@ import { HoldingLogo } from '@/components/shared/HoldingLogo'
 import { ASSET_GROUP_OF } from '@/features/accounts/asset-groups'
 import { GROUP_ICON } from '@/components/shared/AccountMark'
 import { PlatformLoanSheet } from '@/components/crowdfunding/PlatformLoanSheet'
+import { gainClass, loanState, withLineValue, type LoanState } from '@/components/crowdfunding/loan-display'
 import { isCollectingLine, isPlatformLoanLine, linePlatformName, loanForLine } from '@/components/crowdfunding/platform-line'
 import { bundledHoldingLogoUrl } from '@/lib/provider-logos'
 import { shownTicker } from '@/lib/line-code'
+import type { CrowdfundingLoan } from '@/types/api'
 
 /** Past a phone screen of rows, a search earns its place; below it, it is one more control. */
 const SEARCH_FROM = 9
@@ -132,14 +133,19 @@ export function PositionsCard({ accountIds }: PositionsCardProps) {
           </div>
         }
       >
-        {shown.map((line) => (
-          <PositionRow
-            key={line.id}
-            line={line}
-            onOpen={line.isCash ? undefined : open}
-            loanGainPercent={isPlatformLoanLine(line) ? loanForLine(loansByAccount.get(line.accountId), line)?.gainPercent ?? null : undefined}
-          />
-        ))}
+        {shown.map((line) => {
+          const loans = loansByAccount.get(line.accountId)
+          const loan = isPlatformLoanLine(line) ? loanForLine(loans, line) : undefined
+          return (
+            <PositionRow
+              key={line.id}
+              line={line}
+              onOpen={line.isCash ? undefined : open}
+              loanGainPercent={isPlatformLoanLine(line) ? (loans ? loanGainPercent(loan, line) : null) : undefined}
+              state={loan && loanState(loan)}
+            />
+          )
+        })}
       </List>
       {shown.length === 0 && (
         <Text type="supporting" color="secondary" className="block py-4 text-center">
@@ -159,6 +165,15 @@ export function PositionsCard({ accountIds }: PositionsCardProps) {
       ))}
     </Card>
   )
+}
+
+/**
+ * A loan's own gain. A contract's counts what Bricks revalued it by too, its line's gain; one without
+ * a sheet (partly resold) has its line's alone.
+ */
+function loanGainPercent(loan: CrowdfundingLoan | undefined, line: PortfolioLine): number | null {
+  if (!loan) return line.ticker?.toUpperCase().startsWith('BRICKS-') ? line.pnlPercent : null
+  return withLineValue(loan, line).gainPercent ?? null
 }
 
 /**
@@ -198,11 +213,13 @@ function PositionMark({ line, name }: { line: PortfolioLine; name: string }) {
  * three read as a chain: it is in the position's sheet. A coin's count is its name in its own
  * unit, so it stays. A euro fund has no ticker, quantity or detail sheet.
  */
-function PositionRow({ line, onOpen, loanGainPercent }: {
+function PositionRow({ line, onOpen, loanGainPercent, state = 'ONGOING' }: {
   line: PortfolioLine
   onOpen?: (line: PortfolioLine) => void
   /** A platform's loan: its own gain, null while unknown; undefined for any other line. */
   loanGainPercent?: number | null
+  /** That loan's state, which its gain's colour depends on. */
+  state?: LoanState
 }) {
   const { t } = useTranslation()
   const money = useMoney()
@@ -251,7 +268,7 @@ function PositionRow({ line, onOpen, loanGainPercent }: {
             <Text type="supporting" hasTabularNumbers>
               {/* The header names it for the eye; a screen reader reaches the row on its own. */}
               <span className="sr-only">{t('accounts.unrealisedGain')} </span>
-              <span className={signedAmountClass(gainPercent)}>
+              <span className={gainClass(state, gainPercent)}>
                 {formatPercent(gainPercent, { signed: true })}
               </span>
             </Text>

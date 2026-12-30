@@ -18,22 +18,18 @@ import { useCrowdfundingLoan, useManualLoanMutations } from '@/features/accounts
 import { useIsMobile } from '@/hooks/use-mobile'
 import { useMoney } from '@/hooks/use-money'
 import { formatApiError } from '@/lib/errors'
-import { signedAmountClass } from '@/lib/money'
 import { cn, formatDate, formatPercent, localeFromLanguage, toDate, toLocalIsoDate } from '@/lib/utils'
 import type { CrowdfundingInstalment } from '@/types/api'
 import { capitalCurve, curveForRange, type LoanRange } from './loan-capital'
 import { ManualLoanDialog } from './ManualLoanDialog'
 import { RepaymentsChart } from './RepaymentsChart'
 import { lastPaidMonth, loanRepaymentMonths, repaymentSeries } from './repayment-series'
-import { LOAN_STATE_KEY, isCapitalizedInterest, knownAmount, loanLogoUrl, loanRate, loanState, platformName } from './loan-display'
+import {
+  LOAN_STATE_KEY, PRODUCT_LABEL_KEY, gainClass, isCapitalizedInterest, isContract, knownAmount, loanLogoUrl, loanRate, loanState, platformName, shownValue, withLineValue, type ContractLine,
+} from './loan-display'
 
 /** The account's periods but the day; a loan's sheet opens on its whole life (most last under two years). */
 const RANGES: readonly LoanRange[] = ['7D', '1M', '3M', 'YTD', '1Y', 'ALL']
-
-const PRODUCT_LABEL_KEY: Record<string, string> = {
-  OPERATION: 'crowdfunding.product.OPERATION',
-  RENTAL: 'crowdfunding.product.RENTAL',
-}
 
 interface LoanSheetProps {
   accountId: number
@@ -41,6 +37,8 @@ interface LoanSheetProps {
   loanId: number | null
   open: boolean
   onClose: () => void
+  /** The line opened: its name until the loan is read, a contract's value and gain. */
+  line?: ContractLine & { name?: string | null }
   /** The account's platform, named on a loan entered by hand. */
   platform?: string | null
   /** The member may write the account's loans: its owner, and no connector imports into it. */
@@ -52,7 +50,7 @@ interface LoanSheetProps {
  * it has owed over a period, its facts (rate, state, dates, what went in and came back), and the
  * whole schedule.
  */
-export function LoanSheet({ accountId, loanId, open, onClose, platform, canRecord = false }: LoanSheetProps) {
+export function LoanSheet({ accountId, loanId, open, onClose, line, platform, canRecord = false }: LoanSheetProps) {
   const { t, i18n } = useTranslation()
   const money = useMoney()
   const locale = localeFromLanguage(i18n.resolvedLanguage ?? i18n.language)
@@ -69,6 +67,13 @@ export function LoanSheet({ accountId, loanId, open, onClose, platform, canRecor
   const { data: loan, isError } = useCrowdfundingLoan(accountId, loanId)
   // A previous loan's data must not show under the next one's id while it loads.
   const current = loan && loan.id === loanId && Array.isArray(loan.instalments) ? loan : undefined
+  const contract = current != null && isContract(current)
+  const state = current && loanState(current)
+  const valued = current && withLineValue(current, line)
+  // Null for a contract whose line is unknown: neither a value nor the gain it is part of.
+  const value = valued ? shownValue(valued) : null
+  // What Bricks revalued it by: part of the gain above, never paid.
+  const revaluation = valued?.revaluationEur ?? 0
   // The capital the loan has owed so far, ending today: the schedule below lists what is to come.
   const history = current
     ? capitalCurve(current, current.instalments, todayMs).map(point => ({
@@ -93,14 +98,15 @@ export function LoanSheet({ accountId, loanId, open, onClose, platform, canRecor
   // A repaid loan made its realized amount (a loss after a default), as the finished loans say;
   // a running one, so far, its interest. A repaid loan without a realized amount is unknown, not
   // its interest.
-  const result = current ? (current.repaid ? current.realizedEur ?? null : current.gainEur) : null
+  const result = current ? (current.repaid ? current.realizedEur ?? null : value != null ? valued!.gainEur : null) : null
   const resultPercent = current
     ? (current.repaid
       ? (current.realizedEur != null && current.investedEur > 0 ? current.realizedEur / current.investedEur * 100 : null)
-      : current.gainPercent ?? null)
+      : value != null ? valued!.gainPercent ?? null : null)
     : null
   const rangeLabel = (r: LoanRange) =>
     r === 'YTD' ? String(toDate(today).getFullYear()) : t(isPhone ? `holdings.rangesShort.${r}` : `holdings.ranges.${r}`)
+  const capitalKey = contract ? 'crowdfunding.contract.capitalCurve' : 'crowdfunding.sheet.capitalCurve'
   const productKey = current ? PRODUCT_LABEL_KEY[current.product] : undefined
   // A loan entered by hand: the member edits it, deletes it and marks its instalments paid.
   // Entered by hand, and still the member's to change: the server refuses the rest.
@@ -132,7 +138,7 @@ export function LoanSheet({ accountId, loanId, open, onClose, platform, canRecor
     <DetailPanel
       isOpen={open && loanId != null}
       onClose={onClose}
-      title={current?.name ?? t('crowdfunding.sheet.title')}
+      title={current?.name ?? line?.name ?? t('crowdfunding.sheet.title')}
       subtitle={current
         ? [productKey ? t(productKey) : null, platformName(current, platform)].filter(Boolean).join(' · ')
         : undefined}
@@ -157,13 +163,13 @@ export function LoanSheet({ accountId, loanId, open, onClose, platform, canRecor
                 className="size-11 [&_[data-slot=avatar-fallback]]:text-sm"
               />
               <div className="flex min-w-0 flex-col gap-1">
-                <Text type="label" color="secondary">{t('crowdfunding.remaining')}</Text>
-                <Text type="display-3" weight="semibold" hasTabularNumbers>{money.amount(current.remainingEur)}</Text>
+                <Text type="label" color="secondary">{t(contract ? 'crowdfunding.contract.value' : 'crowdfunding.remaining')}</Text>
+                <Text type="display-3" weight="semibold" hasTabularNumbers>{value != null ? money.amount(value) : '\u2014'}</Text>
               </div>
             </div>
             <div className="flex flex-col items-end gap-1">
               <Text type="label" color="secondary">{t(current.repaid ? 'crowdfunding.finished.realized' : 'crowdfunding.gain')}</Text>
-              <span className={cn('flex flex-col items-end font-medium tabular-nums', result != null && signedAmountClass(result))}>
+              <span className={cn('flex flex-col items-end font-medium tabular-nums', result != null && state && gainClass(state, result))}>
                 {result != null ? <CurrencyDisplay value={result} showSign /> : '\u2014'}
                 {resultPercent != null && (
                   <span className="text-sm">{formatPercent(resultPercent, { signed: true })}</span>
@@ -172,19 +178,31 @@ export function LoanSheet({ accountId, loanId, open, onClose, platform, canRecor
             </div>
           </div>
 
-          {current.late && <div><Badge variant="error" label={t('crowdfunding.late')} /></div>}
+          {current.late && (
+            <div className="flex flex-col items-start gap-2">
+              <Badge variant="error" label={t(state === 'DEFAULT' ? LOAN_STATE_KEY.DEFAULT : 'crowdfunding.late')} />
+              {state === 'DEFAULT' && <Text type="supporting" color="secondary">{t('crowdfunding.contract.defaultNote')}</Text>}
+            </div>
+          )}
+
+          {/* Its value is today's, from its line: the rest is as old as the last sheet Bricks gave. */}
+          {contract && current.stale && !current.repaid && (
+            <Text type="supporting" color="secondary">
+              {t('crowdfunding.contract.staleNote', { date: formatDate(current.lastSyncedAt, locale) })}
+            </Text>
+          )}
 
           {(history.length >= 2 || repaidMonths.length > 0) && (
             <div className="flex flex-col gap-4">
               {/* The account card's toggle: what the loan paid back, or what it still owes. */}
               <SegmentedControl
-                label={t('crowdfunding.sheet.charts')}
+                label={t(contract ? 'crowdfunding.contract.charts' : 'crowdfunding.sheet.charts')}
                 value={chartView}
                 onChange={(v) => setChartView(v as 'repayments' | 'owed')}
                 layout="fill"
               >
-                <SegmentedControlItem value="repayments" label={t('crowdfunding.history.repayments')} />
-                <SegmentedControlItem value="owed" label={t('crowdfunding.sheet.capitalCurve')} />
+                <SegmentedControlItem value="repayments" label={t(contract ? 'crowdfunding.contract.payments' : 'crowdfunding.history.repayments')} />
+                <SegmentedControlItem value="owed" label={t(capitalKey)} />
               </SegmentedControl>
               <SegmentedControl
                 label={t('dashboard.period')}
@@ -201,27 +219,28 @@ export function LoanSheet({ accountId, loanId, open, onClose, platform, canRecor
                 <RepaymentsChart
                   bars={repaymentSeries(repaidMonths, range, toDate(today))}
                   lastPaidMonth={lastPaidMonth(repaidMonths)}
+                  contracts={contract}
                 />
               ) : points.length < 2 ? (
                 <div className="flex h-[220px] items-center justify-center">
                   <Text color="secondary">{t('dashboard.noHistoryForRange')}</Text>
                 </div>
               ) : (
-                <ValueChart points={points} label={t('crowdfunding.sheet.capitalCurve')} stepped />
+                <ValueChart points={points} label={t(capitalKey)} stepped />
               )}
             </div>
           )}
 
           <FactTable>
-            <FactRow label={t('crowdfunding.rate')} value={loanRate(current)} />
+            {(!contract || current.ratePercent != null) && <FactRow label={t('crowdfunding.rate')} value={loanRate(current)} />}
             <FactRow label={t('crowdfunding.status')} value={t(LOAN_STATE_KEY[loanState(current)])} />
-            <FactRow label={t('crowdfunding.sheet.collectedOn')} value={formatDate(current.collectedOn, locale)} />
-            <FactRow label={t('crowdfunding.sheet.maturityOn')} value={formatDate(current.maturityOn, locale)} />
+            <FactRow label={t(contract ? 'crowdfunding.contract.investedOn' : 'crowdfunding.sheet.collectedOn')} value={formatDate(current.collectedOn, locale)} />
+            {!contract && <FactRow label={t('crowdfunding.sheet.maturityOn')} value={formatDate(current.maturityOn, locale)} />}
             <FactRow label={t('crowdfunding.invested')} value={money.amount(current.investedEur)} />
             <FactRow label={t('crowdfunding.capitalRepaid')} value={money.amount(current.capitalRepaidEur)} />
             {/* interestEur already counts the bonus and the penalty: shown apart, never added again. */}
             <FactRow
-              label={t('crowdfunding.interest')}
+              label={t(contract ? 'crowdfunding.contract.revenue' : 'crowdfunding.interest')}
               value={money.amount(current.interestEur)}
               detail={(current.bonusEur !== 0 || current.penaltyEur !== 0) && (
                 <span className="flex flex-col tabular-nums">
@@ -230,6 +249,7 @@ export function LoanSheet({ accountId, loanId, open, onClose, platform, canRecor
                 </span>
               )}
             />
+            {revaluation !== 0 && <FactRow label={t('crowdfunding.contract.revaluation')} value={<CurrencyDisplay value={revaluation} showSign />} />}
             {current.accruedInterestEur != null && (
               <FactRow
                 label={t('crowdfunding.manual.accrued')}
@@ -241,9 +261,9 @@ export function LoanSheet({ accountId, loanId, open, onClose, platform, canRecor
           <Text type="supporting" color="secondary">{t('crowdfunding.grossNote')}</Text>
 
           <section aria-labelledby="loan-schedule-heading">
-            <Text id="loan-schedule-heading" weight="semibold" className="block">{t('crowdfunding.sheet.schedule')}</Text>
+            <Text id="loan-schedule-heading" weight="semibold" className="block">{t(contract ? 'crowdfunding.contract.payments' : 'crowdfunding.sheet.schedule')}</Text>
             {current.instalments.length === 0 ? (
-              <Text type="supporting" color="secondary" className="mt-2 block">{t('crowdfunding.sheet.noSchedule')}</Text>
+              <Text type="supporting" color="secondary" className="mt-2 block">{t(contract ? 'crowdfunding.contract.noPayments' : 'crowdfunding.sheet.noSchedule')}</Text>
             ) : (
               <List density="compact" edge="outset" hasDividers className="mt-1">
                 {current.instalments.map((line, i) => (
@@ -251,6 +271,7 @@ export function LoanSheet({ accountId, loanId, open, onClose, platform, canRecor
                     key={`${i}-${line.number}-${line.dueOn}`}
                     line={line}
                     locale={locale}
+                    contract={contract}
                     capitalized={isCapitalizedInterest(line, today)}
                     onToggle={manual && (i === firstOwed || (i === lastPaid && line.dueOn != null && line.dueOn > tomorrow)) ? () => toggle(line) : undefined}
                     toggling={mutations.setPaid.isPending}
@@ -303,9 +324,11 @@ export function LoanSheet({ accountId, loanId, open, onClose, platform, canRecor
   )
 }
 
-function ScheduleRow({ line, locale, capitalized, onToggle, toggling }: {
+function ScheduleRow({ line, locale, contract, capitalized, onToggle, toggling }: {
   line: CrowdfundingInstalment
   locale: string
+  /** A contract's payment is revenue or capital, never both: named for what it is, not split. */
+  contract: boolean
   capitalized: boolean
   /** A loan entered by hand: marks this instalment paid, or back to owed. */
   onToggle?: () => void
@@ -320,7 +343,8 @@ function ScheduleRow({ line, locale, capitalized, onToggle, toggling }: {
   const status = line.status.trim()
   // "SCHEDULED" is a loan entered by hand's, as the API reads it beside LPB's word.
   const scheduled = ['programmée', 'scheduled'].includes(status.toLowerCase())
-  const word = line.paid ? t('crowdfunding.instalment.paid')
+  const word = contract ? t((line.capitalEur ?? 0) !== 0 ? 'crowdfunding.capitalRepaid' : 'crowdfunding.contract.oneRevenue')
+    : line.paid ? t('crowdfunding.instalment.paid')
     : scheduled && capitalized ? t('crowdfunding.sheet.capitalized')
       : scheduled || status === '' ? t('crowdfunding.instalment.scheduled') : status
   return (
@@ -355,7 +379,7 @@ function ScheduleRow({ line, locale, capitalized, onToggle, toggling }: {
           {/* No amount given: due, its sum unknown, never a 0 € payment. */}
           <Text weight={line.paid ? 'medium' : undefined} hasTabularNumbers>{knownAmount(line) != null ? money.amount(knownAmount(line)!) : '\u2014'}</Text>
           {/* Each part as given: one the platform left out is unknown, never 0. */}
-          {(line.capitalEur != null || line.interestEur != null) && (
+          {!contract && (line.capitalEur != null || line.interestEur != null) && (
             <Text type="supporting" color="secondary" hasTabularNumbers>
               {line.capitalEur != null ? money.amount(line.capitalEur) : '\u2014'} {t('crowdfunding.upcoming.capital')}
               {' · '}

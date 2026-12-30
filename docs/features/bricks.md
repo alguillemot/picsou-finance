@@ -79,7 +79,7 @@ contracts adding up to `contractsTotalEur`) and writes nothing when one fails. T
 came back (a lot of the project resold): its gain is what Bricks revalued it by. A bond is worth the
 capital still lent, and costs the same, as La Première Brique's loans do: counted against the amount
 first lent, each repayment would read as a loss. When Bricks does not say enough, the cost is the
-value. What a contract pays is in the wallet's transactions, never in its gain.
+value. What a contract pays is in the wallet's transactions and on its sheet, never in its line's gain.
 
 **The wallet's operations are its transactions** (`bricks/wallet.rs`), one each, keyed by Bricks' own
 id. They are imported only when the sidecar says they make the balance. Only `confirmed` ones are
@@ -103,6 +103,13 @@ Brique's loans, product `BOND` or `ROYALTY`, tied to its line by `ticker`. What 
 line's cost, what came back is what was paid less that, and each revenue or return of capital is a
 paid instalment. Its current value is the line's: it is not stored twice.
 
+- The screens are La Première Brique's (`components/crowdfunding`), with a contract's own words. A
+  contract is shown at its line's value, and its gain is its revenue plus what Bricks revalued it by
+  (`withLineValue`, from the line's own gain). The account's summary shows the revenue alone.
+  `repayment-default` reads "in default", counted apart from late: Bricks still gives a value, so
+  its gain is what it paid, without a colour, with a note that nothing guarantees the value, and no
+  loss is worked out. A contract still running without a line (valued at 0, or sold in a way the
+  wallet does not show) stays listed, its value and its gain a dash.
 - Nothing is scheduled: Bricks names the month of the next revenue, never the day. So nothing is in the
   coming instalments, and the sheet has no end date.
 - A bond is late when Bricks says `repayment-delay` or `repayment-default`. The status is kept as

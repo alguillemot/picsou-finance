@@ -5,7 +5,7 @@ import { loanForLine } from './platform-line'
 
 interface PlatformLoanSheetProps {
   /** A platform's loan line, from any list of positions; null when none is open. */
-  line: { accountId: number; ticker: string | null } | null
+  line: { accountId: number; ticker: string | null; name?: string | null; valueEur: number; pnlEur: number | null } | null
   onClose: () => void
   /** What opens when no loan stands for the line (its loans not reported, or a line of another kind). */
   fallback: ReactNode
@@ -22,5 +22,5 @@ export function PlatformLoanSheet({ line, onClose, fallback }: PlatformLoanSheet
   const loans = Array.isArray(loansQuery.data) ? loansQuery.data : []
   const loan = line ? loanForLine(loans, line) : undefined
   if (line && !loansQuery.isLoading && !loan) return fallback
-  return <LoanSheet accountId={line?.accountId ?? 0} loanId={loan?.id ?? null} open={line != null} onClose={onClose} />
+  return <LoanSheet accountId={line?.accountId ?? 0} loanId={loan?.id ?? null} open={line != null} line={line ?? undefined} onClose={onClose} />
 }

@@ -76,15 +76,17 @@ vi.mock('@/components/shared/RealizedPnlSection', () => ({
   RealizedPnlSection: () => <div data-testid="realized-pnl" />,
 }))
 vi.mock('@/components/crowdfunding/CrowdfundingLoansSection', () => ({
-  CrowdfundingLoansSection: ({ collecting = [] }: { collecting?: { ticker: string }[] }) => (
-    <div data-testid="crowdfunding-loans">{collecting.map(line => line.ticker).join(',')}</div>
+  CrowdfundingLoansSection: ({ collecting = [], loans }: { collecting?: { ticker: string }[]; loans: { valueEur?: number }[] }) => (
+    <div data-testid="crowdfunding-loans" data-values={loans.map(loan => loan.valueEur ?? '-').join(',')}>{collecting.map(line => line.ticker).join(',')}</div>
   ),
 }))
 vi.mock('@/components/crowdfunding/LoanInterestChange', () => ({
   LoanInterestChange: ({ period }: { period: string }) => <div data-testid="loan-interest">{period}</div>,
 }))
 vi.mock('@/components/crowdfunding/LoanRepaymentsView', () => ({
-  LoanRepaymentsView: ({ period }: { period: string }) => <div data-testid="loan-repayments">{period}</div>,
+  LoanRepaymentsView: ({ period, contracts }: { period: string; contracts?: boolean }) => (
+    <div data-testid="loan-repayments" data-contracts={String(contracts)}>{period}</div>
+  ),
 }))
 vi.mock('@/components/shared/ImportTransactionsModal', () => ({ ImportTransactionsModal: () => null }))
 vi.mock('@/components/shared/AddTransactionModal', () => ({ AddTransactionModal: () => null }))
@@ -223,6 +225,22 @@ describe('AccountDetailPage holdings (#231)', () => {
     expect(screen.getByTestId('loan-repayments')).toHaveTextContent('1Y')
     // In place of the change since the start, which counted the money lent as a gain: the interest.
     expect(screen.getByTestId('loan-interest')).toHaveTextContent('1Y')
+  })
+
+  it("values each Bricks contract at its line, and speaks of payments", () => {
+    account.mockReturnValue(investmentAccount({ type: 'CROWDFUNDING' }))
+    history.mockReturnValue([{ date: '2026-12-01', value: 700, invested: 600, pnl: 100 }])
+    holdingsData.mockReturnValue([{ ticker: 'BRICKS-0A', name: 'Projet Alpha', quantity: 1, currentValueEur: 700, pnlEur: 100 } as HoldingResponse])
+    const contract = { id: 1, provider: 'BRICKS', name: 'Projet Alpha', repaid: false, investedEur: 600, remainingEur: 600, gainEur: 0 }
+    loans.mockReturnValue({ data: [
+      { ...contract, ticker: 'BRICKS-0A' } as CrowdfundingLoan,
+      { ...contract, id: 2, ticker: 'BRICKS-0B' } as CrowdfundingLoan,
+    ], isLoading: false })
+    render(<AccountDetailPage />)
+
+    expect(screen.getByTestId('crowdfunding-loans').dataset.values).toBe('700,-')
+    fireEvent.click(screen.getByRole('radio', { name: 'crowdfunding.contract.payments' }))
+    expect(screen.getByTestId('loan-repayments').dataset.contracts).toBe('true')
   })
 
   it('keeps listing the lines no loan stands for, under the loans', () => {

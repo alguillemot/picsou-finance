@@ -4441,14 +4441,38 @@
       "capitalized": "Capitalised interest",
       "charts": "Loan charts"
     },
+    "contract": {
+      "finished": "Finished contracts",
+      "lateCount_one": "{{count}} late",
+      "lateCount_other": "{{count}} late",
+      "defaultCount_one": "{{count}} in default",
+      "defaultCount_other": "{{count}} in default",
+      "defaultNote": "Value not guaranteed: this project is in default.",
+      "value": "Current value",
+      "revenue": "Revenue received",
+      "oneRevenue": "Revenue",
+      "revenueSince": "in revenue since {{month}}",
+      "revaluation": "Revaluation",
+      "investedOn": "Invested on",
+      "capitalCurve": "Capital invested",
+      "payments": "Payments",
+      "noPayments": "No payment yet.",
+      "noPaymentsSince": "No payment over the period · last in {{month}}",
+      "staleNote": "Cost, revenue and payments as of {{date}}.",
+      "paymentsError": "Could not read the payments.",
+      "charts": "Contract charts"
+    },
     "product": {
       "OPERATION": "Operation",
-      "RENTAL": "Rental"
+      "RENTAL": "Rental",
+      "BOND": "Bond",
+      "ROYALTY": "Royalties"
     },
     "state": {
       "COLLECTING": "Collecting",
       "ONGOING": "Running",
       "LATE": "Late",
+      "DEFAULT": "In default",
       "FINISHED": "Finished"
     },
     "instalment": {

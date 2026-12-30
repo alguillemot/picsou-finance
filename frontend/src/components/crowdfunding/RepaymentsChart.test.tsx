@@ -20,4 +20,11 @@ describe('RepaymentsChart', () => {
     render(<RepaymentsChart bars={quiet} lastPaidMonth="2025-04" />)
     expect(screen.getByText('crowdfunding.history.emptySince')).toBeInTheDocument()
   })
+
+  it('speaks of payments for contracts, which repay nothing', () => {
+    const { rerender } = render(<RepaymentsChart bars={quiet} lastPaidMonth="2025-04" contracts />)
+    expect(screen.getByText('crowdfunding.contract.noPaymentsSince')).toBeInTheDocument()
+    rerender(<RepaymentsChart bars={quiet} lastPaidMonth={null} contracts />)
+    expect(screen.getByText('crowdfunding.contract.noPayments')).toBeInTheDocument()
+  })
 })

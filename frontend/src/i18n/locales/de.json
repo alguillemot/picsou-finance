@@ -3982,14 +3982,38 @@
       "capitalized": "Kapitalisierte Zinsen",
       "charts": "Diagramme des Darlehens"
     },
+    "contract": {
+      "finished": "Beendete Verträge",
+      "lateCount_one": "{{count}} im Verzug",
+      "lateCount_other": "{{count}} im Verzug",
+      "defaultCount_one": "{{count}} ausgefallen",
+      "defaultCount_other": "{{count}} ausgefallen",
+      "defaultNote": "Wert nicht garantiert: Dieses Projekt ist ausgefallen.",
+      "value": "Aktueller Wert",
+      "revenue": "Erhaltene Erträge",
+      "oneRevenue": "Ertrag",
+      "revenueSince": "Erträge seit {{month}}",
+      "revaluation": "Neubewertung",
+      "investedOn": "Investiert am",
+      "capitalCurve": "Investiertes Kapital",
+      "payments": "Zahlungen",
+      "noPayments": "Noch keine Zahlung.",
+      "noPaymentsSince": "Keine Zahlung im Zeitraum · zuletzt im {{month}}",
+      "staleNote": "Kosten, Erträge und Zahlungen: Stand {{date}}.",
+      "paymentsError": "Die Zahlungen konnten nicht gelesen werden.",
+      "charts": "Diagramme des Vertrags"
+    },
     "product": {
       "OPERATION": "Projekt",
-      "RENTAL": "Vermietung"
+      "RENTAL": "Vermietung",
+      "BOND": "Anleihe",
+      "ROYALTY": "Royalties"
     },
     "state": {
       "COLLECTING": "In Finanzierung",
       "ONGOING": "Laufend",
       "LATE": "Im Verzug",
+      "DEFAULT": "Ausgefallen",
       "FINISHED": "Beendet"
     },
     "instalment": {

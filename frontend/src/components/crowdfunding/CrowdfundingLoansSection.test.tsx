@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { CrowdfundingLoansSection } from './CrowdfundingLoansSection'
 import { NEGATIVE_AMOUNT_CLASS, POSITIVE_AMOUNT_CLASS } from '@/lib/money'
+import type { ValuedLoan } from './loan-display'
 import type { CrowdfundingLoan } from '@/types/api'
 
 vi.mock('react-i18next', () => ({
@@ -249,5 +250,37 @@ describe('CrowdfundingLoansSection', () => {
     render(<CrowdfundingLoansSection accountId={3} loans={[loan({})]} />)
     expect(screen.queryByRole('button', { name: 'crowdfunding.manual.add' })).not.toBeInTheDocument()
     expect(screen.queryByTestId('manual-loan-dialog')).not.toBeInTheDocument()
+  })
+
+  it('lists Bricks contracts at their value, by kind, without a schedule or a rate nobody has', () => {
+    const contract = (partial: Partial<ValuedLoan>): ValuedLoan =>
+      ({ ...loan({ provider: 'BRICKS', product: 'ROYALTY', ratePercent: undefined, ...partial }) })
+    render(<CrowdfundingLoansSection accountId={3} loans={[
+      contract({ valueEur: 700 }),
+      contract({ id: 2, name: 'Projet Beta', product: 'BOND', late: true, status: 'repayment-default', valueEur: 600 }),
+      contract({ id: 4, name: 'Projet Delta', late: true, status: 'repayment-delay' }),
+      contract({ id: 3, name: 'Projet Gamma', product: 'BOND', ratePercent: 8.4, repaid: true, realizedEur: 40 }),
+    ]} />)
+
+    const running = within(screen.getAllByRole('table')[0])
+    const row = within(running.getByText('Projet Alpha').closest('tr')!)
+    expect(row.getByText('crowdfunding.product.ROYALTY')).toBeInTheDocument()
+    expect(row.getByText(/700\.00/)).toBeInTheDocument()
+    expect(running.getByText('crowdfunding.contract.value')).toBeInTheDocument()
+    expect(running.queryByText('crowdfunding.rate')).not.toBeInTheDocument()
+    expect(within(running.getByText('Projet Beta').closest('tr')!).getByText('crowdfunding.state.DEFAULT')).toBeInTheDocument()
+    // Its line is gone (valued at 0): still listed, without a value or a gain.
+    expect(within(running.getByText('Projet Delta').closest('tr')!).queryByText(/%$/)).not.toBeInTheDocument()
+    // Late and in default are counted apart.
+    expect(screen.getByText('crowdfunding.contract.defaultCount:1')).toBeInTheDocument()
+    expect(screen.getByText('crowdfunding.contract.lateCount:1')).toBeInTheDocument()
+    // A defaulted contract's gain is neither green nor red.
+    const gainOf = (name: string) => within(running.getByText(name).closest('tr')!).getAllByText(/^\+.*%$/)[0]
+    expect(gainOf('Projet Alpha')).toHaveClass(POSITIVE_AMOUNT_CLASS)
+    expect(gainOf('Projet Beta')).not.toHaveClass(POSITIVE_AMOUNT_CLASS)
+    expect(screen.getByText('crowdfunding.contract.finished')).toBeInTheDocument()
+    // A finished bond keeps its rate; the running ones here have none.
+    expect(within(screen.getAllByRole('table')[1]).getByText('8.40%')).toBeInTheDocument()
+    expect(screen.queryByText('upcoming')).not.toBeInTheDocument()
   })
 })

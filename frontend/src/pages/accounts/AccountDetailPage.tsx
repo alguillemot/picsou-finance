@@ -20,6 +20,7 @@ import { HistoryGapsNotice } from '@/components/shared/HistoryGapsNotice'
 import { CrowdfundingLoansSection } from '@/components/crowdfunding/CrowdfundingLoansSection'
 import { LoanInterestChange } from '@/components/crowdfunding/LoanInterestChange'
 import { LoanRepaymentsView } from '@/components/crowdfunding/LoanRepaymentsView'
+import { isContract, withLineValue } from '@/components/crowdfunding/loan-display'
 import { isCollectingLine, loanForLine } from '@/components/crowdfunding/platform-line'
 import { TransactionsList } from '@/components/shared/TransactionsList'
 import { AddTransactionModal } from '@/components/shared/AddTransactionModal'
@@ -125,6 +126,12 @@ export function AccountDetailPage() {
   const collecting = unmatched.filter(isCollectingLine)
     .map(h => ({ ticker: h.ticker, name: h.name ?? h.ticker, valueEur: h.currentValueEur ?? 0 }))
   const otherHoldings = unmatched.filter(h => !isCollectingLine(h))
+  // A Bricks contract is worth its line, which can differ from what it cost.
+  const contracts = loans.some(isContract)
+  const valuedLoans = loans.map((loan) => {
+    const line = holdings?.find(h => loanForLine([loan], h))
+    return withLineValue(loan, line && { valueEur: line.currentValueEur, pnlEur: line.pnlEur })
+  })
   const lineTickers = useMemo(
     () => (holdings ? new Set(holdings.map(h => h.ticker.trim().toUpperCase())) : undefined),
     [holdings],
@@ -375,7 +382,8 @@ export function AccountDetailPage() {
   // basis apart from its value: anything else, an SCPI included, is its own basis, and a gain of
   // zero would be a figure that says nothing.
   const pnlLatest = pnlData && pnlData.length > 0 ? pnlData[pnlData.length - 1] : null
-  // A loan's cost equals its value, so its gain reads zero: the loans' own gain is in their card.
+  // A loan's cost equals its value, so its gain reads zero: the loans' own gain is in their card. So
+  // is a contract's, revenue included, which this one leaves out.
   const position = showGenericHoldings && pnlLatest && pnlLatest.invested != null && pnlLatest.invested > 0 && pnlLatest.pnl != null
     ? { invested: pnlLatest.invested, gain: pnlLatest.pnl }
     : null
@@ -582,14 +590,14 @@ export function AccountDetailPage() {
           // Its value moves with the money lent, not with a gain: what its loans earned instead, and
           // nothing while they load or when they cannot be read, decided on the type.
           renderChange={isCrowdfunding
-            ? (loans.length > 0 ? (period) => <LoanInterestChange accountId={accountId} period={period} now={now} /> : () => null)
+            ? (loans.length > 0 ? (period) => <LoanInterestChange accountId={accountId} period={period} now={now} contracts={contracts} /> : () => null)
             : undefined}
           // A loan account's value barely moves (a loan is worth the capital it still owes): beside
           // its curve, what its loans paid back each month, over the same period.
           secondView={showLoans && loans.length > 0 ? {
-            label: t('crowdfunding.history.repayments'),
+            label: t(contracts ? 'crowdfunding.contract.payments' : 'crowdfunding.history.repayments'),
             curveLabel: t('portfolio.value'),
-            render: (period) => <LoanRepaymentsView accountId={accountId} period={period} now={now} />,
+            render: (period) => <LoanRepaymentsView accountId={accountId} period={period} now={now} contracts={contracts} />,
           } : undefined}
         />
       ) : null}
@@ -630,7 +638,7 @@ export function AccountDetailPage() {
           the key a sort chosen on one portfolio would silently carry over to the next. The prefix
           keeps it distinct from the realized P&L section's key: both are siblings here. */}
       {(showLoans || canRecordLoans) && (loans.length > 0 || canRecordLoans ? (
-        <CrowdfundingLoansSection key={`loans-${accountId}`} accountId={accountId} loans={loans} collecting={collecting} lineTickers={lineTickers} canRecord={canRecordLoans} platform={account?.provider} />
+        <CrowdfundingLoansSection key={`loans-${accountId}`} accountId={accountId} loans={valuedLoans} collecting={collecting} lineTickers={lineTickers} canRecord={canRecordLoans} platform={account?.provider} />
       ) : (
         <Card padding={5}>
           <Skeleton height={128} />

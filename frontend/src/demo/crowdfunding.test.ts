@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { AxiosHeaders } from 'axios'
 import { createDemoAdapter } from './index'
+import { DEMO_BRICKS_ACCOUNT_ID } from './data/bricks'
 import { DEMO_CROWDFUNDING_ACCOUNT_ID } from './data/crowdfunding'
 import { daysFromToday } from './data/dates'
 import type {
@@ -102,5 +103,39 @@ describe('La Première Brique demo loans', () => {
     expect(twelve.every(line => line.amountEur !== 0 && !line.paid)).toBe(true)
     const repaid = new Set(loans.filter(loan => loan.repaid).map(loan => loan.id))
     expect(twelve.some(line => repaid.has(line.loanId))).toBe(false)
+  })
+})
+
+describe('Bricks demo contracts', () => {
+  const bricks = DEMO_BRICKS_ACCOUNT_ID
+
+  it('covers a royalty, a bond, a late one, a defaulted one, a partial resale and sold ones', async () => {
+    const [accounts, contracts, lines] = await Promise.all([
+      get<Account[]>('/accounts'),
+      get<CrowdfundingLoan[]>(`/accounts/${bricks}/loans`),
+      get<HoldingResponse[]>(`/accounts/${bricks}/holdings`),
+    ])
+    const held = contracts.filter(contract => !contract.repaid)
+    expect(new Set(held.map(contract => contract.product))).toEqual(new Set(['BOND', 'ROYALTY']))
+    expect(held.filter(contract => contract.late).map(contract => contract.status)).toEqual(['repayment-delay', 'repayment-default'])
+    expect(held.some(contract => contract.capitalRepaidEur > 0)).toBe(true)
+    expect(contracts.filter(contract => contract.repaid)).toHaveLength(2)
+    // Every contract held has its line; one line, partly resold, has no sheet.
+    const tickers = held.map(contract => contract.ticker)
+    expect(lines.filter(line => !tickers.includes(line.ticker))).toHaveLength(1)
+    expect(lines).toHaveLength(held.length + 1)
+    for (const contract of held) {
+      expect(lines.find(line => line.ticker === contract.ticker)!.costBasisEur, contract.name).toBe(contract.remainingEur)
+    }
+    expect(accounts.find(a => a.id === bricks)!.currentBalanceEur).toBeCloseTo(total(lines.map(l => l.currentValueEur ?? 0)), 2)
+  })
+
+  it('adds up to what the contracts report, month by month', async () => {
+    const [contracts, months] = await Promise.all([
+      get<CrowdfundingLoan[]>(`/accounts/${bricks}/loans`),
+      get<LoanRepaymentMonth[]>(`/accounts/${bricks}/loans/repayments`),
+    ])
+    expect(total(months.map(m => m.capitalEur))).toBeCloseTo(total(contracts.map(c => c.capitalRepaidEur)), 2)
+    expect(total(months.map(m => m.gainEur))).toBeCloseTo(total(contracts.map(c => c.interestEur)), 2)
   })
 })
