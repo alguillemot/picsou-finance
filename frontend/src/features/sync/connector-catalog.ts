@@ -1,5 +1,5 @@
 import type { ComponentType } from 'react'
-import { Bank, Buildings, Eye, HouseLine, PencilSimpleLine } from '@phosphor-icons/react'
+import { Bank, Buildings, Eye, HouseLine, PencilSimpleLine, Wall } from '@phosphor-icons/react'
 import {
   ActualBudgetLogo,
   AmexLogo,
@@ -51,13 +51,13 @@ export const ADD_ACCOUNT_GROUPS: AddAccountGroup[] = ['banks', 'investing', 'cry
 export type SyncConnectorId =
   | 'banks' | 'sg' | 'bnp' | 'bourso' | 'fortuneo' | 'lbp' | 'caisse-epargne' | 'banque-populaire' | 'cic'
   | 'revolut' | 'amex' | 'wise' | 'simplefin' | 'tr' | 'bourse-direct' | 'degiro' | 'ibkr' | 'amundi'
-  | 'cmes' | 'natixis' | 'exchanges' | 'wallets' | 'corum' | 'sofidy' | 'premiere-brique' | 'louve' | 'finary' | 'actual'
+  | 'cmes' | 'natixis' | 'exchanges' | 'wallets' | 'corum' | 'sofidy' | 'premiere-brique' | 'bricks' | 'louve' | 'finary' | 'actual'
   | 'homebank' | 'visibility' | 'yomoni'
 
 export type AddAccountSourceKey =
   | 'banks' | 'sg' | 'bnp' | 'bourso' | 'fortuneo' | 'lbp' | 'caisseEpargne' | 'banquePopulaire' | 'revolut'
   | 'amex' | 'wise' | 'simplefin' | 'yomoni' | 'tr' | 'bourseDirect' | 'degiro' | 'ibkr' | 'amundi' | 'natixis'
-  | 'corum' | 'sofidy' | 'premiereBrique' | 'louve' | 'exchanges' | 'wallets' | 'finary' | 'property' | 'manual'
+  | 'corum' | 'sofidy' | 'premiereBrique' | 'bricks' | 'louve' | 'exchanges' | 'wallets' | 'finary' | 'property' | 'manual'
 
 /** A connector's own page on the Connections page. */
 export function connectorPath(id: SyncConnectorId): string {
@@ -131,6 +131,7 @@ export const CONNECTOR_CATALOG: SyncConnectorEntry[] = [
   { id: 'corum', syncCategory: 'cryptoAndWealth', labelKey: 'sync.corum.title', descKey: 'addAccount.desc.corum', icon: CorumLogo, keywords: 'corum scpi assurance vie', addAccount: { key: 'corum' } },
   { id: 'sofidy', syncCategory: 'cryptoAndWealth', labelKey: 'sync.sofidy.title', descKey: 'addAccount.desc.sofidy', icon: SofidyLogo, keywords: 'sofidy scpi immobilier', addAccount: { key: 'sofidy' } },
   { id: 'premiere-brique', syncCategory: 'investing', labelKey: 'sync.premiereBrique.title', descKey: 'addAccount.desc.premiereBrique', icon: PremiereBriqueLogo, keywords: 'la premiere brique lpb crowdfunding crowdlending immobilier pret', addAccount: { key: 'premiereBrique' } },
+  { id: 'bricks', syncCategory: 'investing', labelKey: 'sync.bricks.title', descKey: 'addAccount.desc.bricks', icon: Wall, keywords: 'bricks.co crowdfunding immobilier royalties obligations', addAccount: { key: 'bricks' } },
   { id: 'louve', syncCategory: 'cryptoAndWealth', labelKey: 'sync.louve.title', descKey: 'addAccount.desc.louve', icon: Buildings, keywords: 'louve invest scpi immobilier', addAccount: { key: 'louve' } },
   // A one-off move from another app, as the other imports, not a connector kept in sync.
   { id: 'finary', syncCategory: 'imports', labelKey: 'sync.finary.title', descKey: 'addAccount.desc.finary', icon: FinaryLogo, keywords: 'finary agregateur patrimoine', addAccount: { key: 'finary' } },

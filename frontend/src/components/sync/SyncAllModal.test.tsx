@@ -1079,6 +1079,19 @@ describe('SyncAllModal session providers', () => {
     },
   )
 
+  it('lists a Bricks row for a synced account, never for one kept by hand', async () => {
+    const bricks = { ...TR_ACCOUNT, id: 90, name: 'Contrats', type: 'CROWDFUNDING', provider: 'Bricks' }
+    accountsFixture = [TR_ACCOUNT, { ...bricks, isManual: true }]
+    const { unmount } = renderModal()
+    await screen.findByText('Trade Republic')
+    expect(screen.queryByText('Bricks')).not.toBeInTheDocument()
+    unmount()
+
+    accountsFixture = [TR_ACCOUNT, { ...bricks, externalAccountId: 'bricks_contracts' }]
+    renderModal()
+    expect(await screen.findByText('Bricks')).toBeInTheDocument()
+  })
+
   it('lists no Banque Populaire row for an account of another bank whose name merely mentions it', async () => {
     accountsFixture = [TR_ACCOUNT, { ...BANQUE_POPULAIRE_ACCOUNT, provider: 'Banque Populaire Imaginaire' }]
     renderModal()

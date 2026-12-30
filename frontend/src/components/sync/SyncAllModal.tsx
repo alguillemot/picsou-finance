@@ -166,6 +166,7 @@ const ProviderIcon: Record<SyncConnection['providerType'], React.ComponentType<{
   corum: Buildings,
   sofidy: Buildings,
   'premiere-brique': Buildings,
+  bricks: Buildings,
   louve: Buildings,
   'caisse-epargne': Bank,
   'banque-populaire': Bank,
@@ -416,6 +417,9 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
     useSidecarRow('corum', 'CORUM', 'CORUM', a => a.scpi?.corumFundCode != null),
     useSidecarRow('sofidy', 'Sofidy', 'Sofidy', a => a.scpi?.sofidyFundCode != null),
     useSidecarRow('premiereBrique', 'La Première Brique'),
+    // A Bricks account kept by hand is not a connection.
+    useSidecarRow('bricks', 'Bricks', null, a =>
+      !a.isManual && a.externalAccountId?.startsWith('bricks_') === true),
     {
       type: 'louve' as const, name: 'Louve Invest', provider: 'Louve Invest',
       ownsAccount: (a: Account) => a.scpi?.louveFundCode != null,

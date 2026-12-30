@@ -6,8 +6,8 @@
 
 Bricks.co sells fractional real-estate project bonds ("bricks"). It has no API for members, so a
 browser sidecar signs in as the member and reads the portfolio the web app shows; the backend
-connector (`backend-rs/src/connectors/bricks`) turns it into accounts (issue #902). The settings
-screen that starts the login is not there yet: until then the routes are API-only.
+connector (`backend-rs/src/connectors/bricks`) turns it into accounts (issue #902). The
+member signs in from the Connections page (`BricksPanel.tsx`, the shared `SidecarSessionPanel`).
 
 ## How it works
 
@@ -132,8 +132,8 @@ already stored is touched. Nothing is drawn when the operations do not make what
 a contract partly sold, nor while an account per contract of an earlier version is still there: it
 holds its own past, which would count twice.
 
-Earlier versions wrote one account per contract (`bricks_property_<propertyId>`). No screen connects
-Bricks yet, so nothing migrates them: each import puts them at 0. Their past stays on them and goes if
+Earlier versions wrote one account per contract (`bricks_property_<propertyId>`). No screen connected
+Bricks then, so nothing migrates them: each import puts them at 0. Their past stays on them and goes if
 the member deletes them, and their goals have to be linked to the new account. One
 the member made manual (converted to an SCPI or a peer loan) is theirs: it stays as it is, and its
 contract gets no line, so it is not counted twice. Deleting it hands the contract back to the sync. The
@@ -142,6 +142,7 @@ deleted.
 
 ### Key files
 
+- `frontend/src/components/sync/BricksPanel.tsx` — the sign-in
 - `services/bricks-auth/main.py` — endpoints, browser plumbing, request guard
 - `services/bricks-auth/portfolio_parser.py` — pure checks and cents-to-euros conversion
 - `services/bricks-auth/contract_details.py`, `wallet_operations.py`, `lenient.py` — the optional readings
@@ -161,7 +162,7 @@ deleted.
 |--------|-----|----------------------|
 | Camoufox, headful | Headless Chromium's sign-in POST was intermittently answered with Cloudflare's challenge | Chromium with the `corum-auth` settings |
 | Calling better-auth from the page | Same TLS session and cookies as the app, no dependency on its markup | Filling the login form |
-| One account, a line per contract | One investment with many contracts, as for La Première Brique ([ADR](../decisions/2026-12-14-premiere-brique-one-account.md)); done before the settings screen, so that no member who connects from it has accounts to migrate | An account per contract: a long account list, the resold ones left at 0 |
+| One account, a line per contract | One investment with many contracts, as for La Première Brique ([ADR](../decisions/2026-12-14-premiere-brique-one-account.md)); done before the sign-in screen, so that no member who connects from it has accounts to migrate | An account per contract: a long account list, the resold ones left at 0 |
 | Reconcile to the cent | The contracts must add up to `portfolioCurrentValue` and to the list's `total.value`, or nothing is written (`PORTFOLIO_INCOMPLETE`) | Writing whatever the list holds |
 
 ## Gotchas / Pitfalls

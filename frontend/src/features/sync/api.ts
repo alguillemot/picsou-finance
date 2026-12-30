@@ -58,6 +58,8 @@ import type {
   CmesAuthInitResponse,
   CmesBank,
   NatixisSessionStatus,
+  BricksAuthInitResponse,
+  BricksSessionStatus,
   PremiereBriqueSessionStatus,
   PremiereBriqueWebviewCancelResponse,
   PremiereBriqueWebviewStartResponse,
@@ -549,6 +551,14 @@ export const natixisApi = {
       '/natixis/auth/initiate',
       companyNumber !== undefined ? { email, password, companyNumber } : { email, password },
     ).then(r => r.data),
+}
+
+// --- Bricks.co (the login is an e-mail, sent as `email`; the code arrives by e-mail) ---
+
+export const bricksApi = {
+  ...sidecarApi<BricksSessionStatus, BricksAuthInitResponse>('/bricks'),
+  initiateAuth: (email: string, password: string) =>
+    api.post<BricksAuthInitResponse>('/bricks/auth/initiate', { email, password }).then(r => r.data),
 }
 
 // --- La Première Brique (one call with the e-mail and password; no second factor) ---

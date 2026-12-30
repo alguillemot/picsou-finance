@@ -6,6 +6,7 @@ import { BanquePopulairePanel } from './BanquePopulairePanel'
 import { BnpPanel } from './BnpPanel'
 import { BourseDirectPanel } from './BourseDirectPanel'
 import { BoursoPanel } from './BoursoPanel'
+import { BricksPanel } from './BricksPanel'
 import { CaisseEpargnePanel } from './CaisseEpargnePanel'
 import { CicPanel } from './CicPanel'
 import { CmesPanel } from './CmesPanel'
@@ -35,6 +36,7 @@ export const CONNECTOR_PANELS = {
   bnp: BnpPanel,
   'bourse-direct': BourseDirectPanel,
   bourso: BoursoPanel,
+  bricks: BricksPanel,
   'caisse-epargne': CaisseEpargnePanel,
   cic: CicPanel,
   cmes: CmesPanel,

@@ -2042,6 +2042,23 @@ handlers.set(key('DELETE', '/premiere-brique/session'), () => {
   demoPremiereBriqueStatus = demoIdleSidecar
   return null
 })
+// Bricks — the password, then any code: the sign-in ends on an active session.
+let demoBricksStatus: Record<string, unknown> = demoIdleSidecar
+const activateDemoBricks = () => {
+  const now = new Date().toISOString()
+  demoBricksStatus = {
+    ...demoIdleSidecar, isActive: true, syncStatus: 'SUCCESS', lastSyncStartedAt: now, lastSyncCompletedAt: now,
+  }
+  return demoBricksStatus
+}
+handlers.set(key('GET', '/bricks/status'), () => demoBricksStatus)
+handlers.set(key('POST', '/bricks/auth/initiate'), () => ({ processId: 'demo', mfaRequired: true, mfaType: 'OTP' }))
+handlers.set(key('POST', '/bricks/auth/complete'), activateDemoBricks)
+handlers.set(key('POST', '/bricks/sync'), () => (demoBricksStatus.isActive ? activateDemoBricks() : demoBricksStatus))
+handlers.set(key('DELETE', '/bricks/session'), () => {
+  demoBricksStatus = demoIdleSidecar
+  return null
+})
 let demoSgStatus: Record<string, unknown> = demoIdleSidecar
 const activateDemoSg = () => {
   const now = new Date().toISOString()

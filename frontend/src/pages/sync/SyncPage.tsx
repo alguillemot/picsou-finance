@@ -50,6 +50,7 @@ const PANELS: Record<Exclude<SyncConnectorId, 'banks'>, LazyExoticComponent<Comp
   corum: lazyWithRetry(() => import('./CorumTab').then((m) => ({ default: m.CorumTab }))),
   sofidy: lazyWithRetry(() => import('./SofidyTab').then((m) => ({ default: m.SofidyTab }))),
   'premiere-brique': lazyWithRetry(() => import('./PremiereBriqueTab').then((m) => ({ default: m.PremiereBriqueTab }))),
+  bricks: lazyWithRetry(() => import('./BricksTab').then((m) => ({ default: m.BricksTab }))),
   louve: lazyWithRetry(() => import('./LouveTab').then((m) => ({ default: m.LouveTab }))),
   bourso: lazyWithRetry(() => import('./BoursoTab').then((m) => ({ default: m.BoursoTab }))),
   'caisse-epargne': lazyWithRetry(() => import('./CaisseEpargneTab').then((m) => ({ default: m.CaisseEpargneTab }))),
@@ -67,7 +68,7 @@ const PANELS: Record<Exclude<SyncConnectorId, 'banks'>, LazyExoticComponent<Comp
  * dialog, and keeps a form's width. The other pages are lists that bring their own cards.
  */
 const SIGN_IN_PANELS = new Set<SyncConnectorId>([
-  'actual', 'amex', 'amundi', 'banque-populaire', 'bnp', 'bourse-direct', 'bourso', 'caisse-epargne', 'cic', 'cmes',
+  'actual', 'amex', 'amundi', 'banque-populaire', 'bnp', 'bourse-direct', 'bourso', 'bricks', 'caisse-epargne', 'cic', 'cmes',
   'corum', 'degiro', 'finary', 'fortuneo', 'homebank', 'ibkr', 'lbp', 'louve', 'natixis', 'premiere-brique', 'revolut',
   'simplefin', 'sg', 'sofidy', 'tr', 'wise', 'yomoni',
 ])

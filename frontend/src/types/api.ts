@@ -1644,6 +1644,26 @@ export type PremiereBriqueErrorCode =
   | 'INVALID_DATA'
   | 'INTERNAL_ERROR'
 
+export type BricksSessionStatus = SidecarSessionStatusOf<BricksErrorCode>
+
+export type BricksErrorCode =
+  | 'INVALID_CREDENTIALS'
+  | 'MFA_TYPE_UNSUPPORTED'
+  | 'INVALID_OTP'
+  | 'CAPTCHA_BLOCKED'
+  | 'RATE_LIMITED'
+  | 'AUTH_ATTEMPT_EXPIRED'
+  | 'SESSION_EXPIRED'
+  | 'INVALID_SESSION_STATE'
+  | 'PORTFOLIO_INCOMPLETE'
+  | 'UPSTREAM_FORMAT_CHANGED'
+  | 'UPSTREAM_UNAVAILABLE'
+  | 'INVALID_DATA'
+  | 'INTERNAL_ERROR'
+
+/** Bricks e-mails a code at every sign-in, except to an account without two-factor. */
+export type BricksAuthInitResponse = SidecarAuthInitResponse<'OTP'>
+
 export type CmesSessionStatus = SidecarSessionStatusOf<CmesErrorCode>
 
 export type CmesErrorCode =

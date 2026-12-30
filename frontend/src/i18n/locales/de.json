@@ -1354,6 +1354,7 @@
       "amex": "American Express Kreditkarte: Kontostand und Transaktionen",
       "corum": "CORUM-SCPI und CORUM-Life-Lebensversicherung: Anteile, Bewertung und Umsätze",
       "sofidy": "Sofidy-SCPI-Anteile zum Rücknahmepreis",
+      "bricks": "Verträge bei Bricks.co: Royalties, Anleihen und Geldbörse",
       "premiereBrique": "Immobilien-Crowdlending bei La Première Brique: Darlehen, Projekte in der Finanzierung und Geldbörse",
       "louve": "Über Louve Invest gekaufte SCPI-Anteile, nur lesend, zum Rücknahmepreis",
       "yomoni": "Suravenir-Lebensversicherung mit Vermögensverwaltung und Fondspositionen",
@@ -2520,6 +2521,40 @@
         "formatChanged": "Das Format der Website von La Première Brique hat sich geändert. Ihre vorhandenen Daten wurden behalten.",
         "invalidData": "La Première Brique hat inkonsistente Daten geliefert. Ihre vorhandenen Daten wurden behalten.",
         "serverError": "La Première Brique ist nicht erreichbar. Bitte erneut versuchen."
+      }
+    },
+    "bricks": {
+      "title": "Bricks",
+      "login": "E-Mail-Adresse",
+      "password": "Passwort",
+      "otpCode": "Bestätigungscode",
+      "otpPrompt": "Bricks hat Ihnen einen Code per E-Mail geschickt. Geben Sie ihn hier ein.",
+      "connect": "Verbinden",
+      "connecting": "Anmeldung läuft…",
+      "validate": "Code bestätigen",
+      "validating": "Wird bestätigt…",
+      "sync": "Synchronisieren",
+      "queued": "Synchronisierung vorgemerkt…",
+      "syncing": "Synchronisierung läuft…",
+      "syncSuccess": "Bricks-Verträge synchronisiert.",
+      "clearSession": "Trennen",
+      "noSession": "Keine aktive Sitzung",
+      "sessionActive": "Sitzung aktiv",
+      "scope": "Synchronisiert Ihre Verträge bei Bricks.co (Royalties und Anleihen, eine Position pro Projekt in einem einzigen Konto), Ihre Geldbörse und deren Buchungen. Bricks schickt bei jeder Anmeldung einen Code per E-Mail: Picsou speichert Ihr Passwort nicht, und nach Ablauf der Sitzung müssen Sie sich erneut verbinden.",
+      "errors": {
+        "tooManyAttempts": "Zu viele Versuche. Bitte warten.",
+        "invalidCredentials": "Falsche E-Mail-Adresse oder falsches Passwort für Bricks.",
+        "mfaTypeUnsupported": "Dieses Bricks-Konto verwendet eine Authentifizierungs-App, die Picsou nicht unterstützt: Nötig ist der Code per E-Mail.",
+        "captchaBlocked": "Die Anti-Bot-Prüfung von Bricks hat den Zugriff blockiert. Bitte später erneut versuchen.",
+        "invalidCode": "Falscher Bestätigungscode. Prüfen Sie ihn und geben Sie ihn erneut ein.",
+        "authAttemptExpired": "Der Anmeldeversuch ist abgelaufen. Bitte erneut beginnen.",
+        "sessionExpired": "Die Bricks-Sitzung ist abgelaufen. Bitte erneut verbinden.",
+        "invalidSessionState": "Die gespeicherte Bricks-Sitzung ist nicht mehr verwendbar. Bitte erneut verbinden.",
+        "portfolioIncomplete": "Bricks hat ein unvollständiges Portfolio geliefert. Ihre vorhandenen Daten wurden behalten.",
+        "formatChanged": "Das Format der Bricks-Website hat sich geändert. Ihre vorhandenen Daten wurden behalten.",
+        "invalidData": "Bricks hat inkonsistente Daten geliefert. Ihre vorhandenen Daten wurden behalten.",
+        "serverError": "Bricks ist nicht erreichbar. Versuchen Sie es später erneut.",
+        "signInUnavailable": "Bricks ist nicht erreichbar, oder eine Anmeldung wartet noch auf ihren Code. Versuchen Sie es in fünf Minuten erneut."
       }
     },
     "louve": {

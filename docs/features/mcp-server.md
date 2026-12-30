@@ -343,8 +343,7 @@ sessions/credentials as the documented side effect of deleting a connection's la
   "remember my credentials") log in again with their stored credentials (`reauthenticateAndFetch`).
   `corum`, `lbp`, `bnp` and `bricks` are part of `trigger_broker_sync`. La Banque Postale,
   BNP Paribas / Hello bank! and Bricks store no credentials, so an expired session reads as
-  `NEEDS_REAUTH`. The first two are renewed on their Sync-page tab; Bricks has no tab yet, so it is
-  renewed through `/api/bricks/auth/initiate` and `/api/bricks/auth/complete`. No source completes a
+  `NEEDS_REAUTH`. Each is renewed on its Sync-page tab. No source completes a
   new second factor: one that asks for it reads as `NEEDS_REAUTH`.
 - **SimpleFIN is a bank source.** `MemberSyncService` runs it right after IBKR. Full sync includes
   it once, and `trigger_bank_sync` runs it with Enable Banking. A revoked access (HTTP 403) is
