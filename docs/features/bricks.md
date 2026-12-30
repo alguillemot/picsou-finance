@@ -103,6 +103,8 @@ Brique's loans, product `BOND` or `ROYALTY`, tied to its line by `ticker`. What 
 line's cost, what came back is what was paid less that, and each revenue or return of capital is a
 paid instalment. Its current value is the line's: it is not stored twice.
 
+- Its account, its contracts (by their `BRICKS-` ticker) and its connection wear Bricks' own mark, see
+  [bank-logos.md](./bank-logos.md).
 - The screens are La Première Brique's (`components/crowdfunding`), with a contract's own words. A
   contract is shown at its line's value, and its gain is its revenue plus what Bricks revalued it by
   (`withLineValue`, from the line's own gain). The account's summary shows the revenue alone.

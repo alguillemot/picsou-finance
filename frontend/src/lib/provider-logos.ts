@@ -100,8 +100,10 @@ export function matchInsurerProviders(query: string): readonly ManualProviderOpt
  * its name inline in `TradeRepublicSyncService.upsertAccount`; both CORUM connectors (SCPI and
  * CORUM Life) write `ScpiProvider.CORUM.displayName()`, and Louve Invest writes
  * `ScpiProvider.LOUVE.displayName()`, La Première Brique writes `providers::PREMIERE_BRIQUE`
- * (its symbol, from lapremierebrique.fr's header, in its brick red), and Société Générale writes
- * `providers::SOCIETE_GENERALE` (its official square mark, from particuliers.sg.fr).
+ * (its symbol, from lapremierebrique.fr's header, in its brick red), Société Générale writes
+ * `providers::SOCIETE_GENERALE` (its official square mark, from particuliers.sg.fr), and Bricks writes
+ * `providers::BRICKS` (its site icon, from bricks.co, in a padded `viewBox` so the avatar keeps the
+ * square's four corners).
  * `provider-logos.test.ts` pins every literal so a rename on either side fails loudly instead of
  * silently dropping the logo.
  *
@@ -120,6 +122,7 @@ export const PROVIDER_LOGOS: Record<string, string> = {
   CORUM: '/providers/corum.svg',
   'LOUVE INVEST': '/providers/louve-invest.png',
   'LA PREMIÈRE BRIQUE': '/providers/la-premiere-brique.svg',
+  BRICKS: '/providers/bricks.svg',
   'BNP PARIBAS': '/providers/bnp-paribas.svg',
   REVOLUT: '/providers/revolut.svg',
   'AMERICAN EXPRESS': '/providers/american-express.svg',
@@ -146,6 +149,8 @@ export const HOLDING_PREFIX_LOGOS: Record<string, string> = {
   'NATIXIS-': '/providers/natixis-interepargne.svg',
   // `providers::PREMIERE_BRIQUE_LINE_PREFIX`: a loan's line (LPB-OPERATION-, LPB-RENTAL-, LPB-SUB-).
   'LPB-': '/providers/la-premiere-brique.svg',
+  // `providers::BRICKS_LINE_PREFIX`: a contract's line.
+  'BRICKS-': '/providers/bricks.svg',
 }
 
 /**

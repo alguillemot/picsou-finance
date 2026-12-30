@@ -1,5 +1,5 @@
 import type { ComponentType } from 'react'
-import { Bank, Buildings, Eye, HouseLine, PencilSimpleLine, Wall } from '@phosphor-icons/react'
+import { Bank, Buildings, Eye, HouseLine, PencilSimpleLine } from '@phosphor-icons/react'
 import {
   ActualBudgetLogo,
   AmexLogo,
@@ -9,6 +9,7 @@ import {
   BnpParibasLogo,
   BourseDirectLogo,
   BoursoBankLogo,
+  BricksLogo,
   CaisseEpargneLogo,
   CicLogo,
   CmesLogo,
@@ -131,7 +132,7 @@ export const CONNECTOR_CATALOG: SyncConnectorEntry[] = [
   { id: 'corum', syncCategory: 'cryptoAndWealth', labelKey: 'sync.corum.title', descKey: 'addAccount.desc.corum', icon: CorumLogo, keywords: 'corum scpi assurance vie', addAccount: { key: 'corum' } },
   { id: 'sofidy', syncCategory: 'cryptoAndWealth', labelKey: 'sync.sofidy.title', descKey: 'addAccount.desc.sofidy', icon: SofidyLogo, keywords: 'sofidy scpi immobilier', addAccount: { key: 'sofidy' } },
   { id: 'premiere-brique', syncCategory: 'investing', labelKey: 'sync.premiereBrique.title', descKey: 'addAccount.desc.premiereBrique', icon: PremiereBriqueLogo, keywords: 'la premiere brique lpb crowdfunding crowdlending immobilier pret', addAccount: { key: 'premiereBrique' } },
-  { id: 'bricks', syncCategory: 'investing', labelKey: 'sync.bricks.title', descKey: 'addAccount.desc.bricks', icon: Wall, keywords: 'bricks.co crowdfunding immobilier royalties obligations', addAccount: { key: 'bricks' } },
+  { id: 'bricks', syncCategory: 'investing', labelKey: 'sync.bricks.title', descKey: 'addAccount.desc.bricks', icon: BricksLogo, keywords: 'bricks.co crowdfunding immobilier royalties obligations', addAccount: { key: 'bricks' } },
   { id: 'louve', syncCategory: 'cryptoAndWealth', labelKey: 'sync.louve.title', descKey: 'addAccount.desc.louve', icon: Buildings, keywords: 'louve invest scpi immobilier', addAccount: { key: 'louve' } },
   // A one-off move from another app, as the other imports, not a connector kept in sync.
   { id: 'finary', syncCategory: 'imports', labelKey: 'sync.finary.title', descKey: 'addAccount.desc.finary', icon: FinaryLogo, keywords: 'finary agregateur patrimoine', addAccount: { key: 'finary' } },

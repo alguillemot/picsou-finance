@@ -5,9 +5,9 @@ import {
 import type { CrowdfundingLoan } from '@/types/api'
 
 describe('loan display', () => {
-  it("shows La Première Brique's mark on its loans, and nothing bundled for another platform", () => {
+  it("shows each platform's own mark on its loans and contracts", () => {
     expect(loanLogoUrl({ provider: 'PREMIERE_BRIQUE' })).toBe('/providers/la-premiere-brique.svg')
-    expect(loanLogoUrl({ provider: 'BRICKS' })).toBeNull()
+    expect(loanLogoUrl({ provider: 'BRICKS' })).toBe('/providers/bricks.svg')
   })
 
   it('counts as capitalised interest only a past unpaid line whose every amount is 0', () => {
