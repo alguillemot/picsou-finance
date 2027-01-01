@@ -1,4 +1,4 @@
-import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { memo, useCallback, useDeferredValue, useMemo, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router'
 import { Badge } from '@astryxdesign/core/Badge'
@@ -37,6 +37,7 @@ import {
   useCreatePeerLoanFromTransaction,
   useOpenPeerLoans,
 } from '@/features/peer-loans/hooks'
+import { useStuck } from '@/hooks/use-stuck'
 import { useWidthTier } from '@/hooks/use-width-tier'
 import { CASH_ACCOUNT_TYPES, isEuroTransaction } from '@/lib/constants'
 import { cn, localeFromLanguage } from '@/lib/utils'
@@ -70,34 +71,6 @@ type Row = { key: string; tx: Transaction }
  * the Table cannot window rows whose cells are rendered by the caller; the totals still cover all.
  */
 const PAGE = 200
-
-/** The nearest ancestor that scrolls: the app's content area, which a sticky line sticks to. */
-function scrollParent(el: HTMLElement): HTMLElement | null {
-  for (let node = el.parentElement; node; node = node.parentElement) {
-    if (/(auto|scroll)/.test(getComputedStyle(node).overflowY)) return node
-  }
-  return null
-}
-
-/**
- * Whether a sticky line has left its place, read from a marker where it rests: the line draws a
- * rule under itself only then, over the rows that pass beneath it.
- */
-function useStuck(active: boolean) {
-  const marker = useRef<HTMLDivElement>(null)
-  const [stuck, setStuck] = useState(false)
-  useEffect(() => {
-    const el = marker.current
-    if (!active || !el || typeof IntersectionObserver === 'undefined') return
-    const observer = new IntersectionObserver(
-      ([entry]) => setStuck(!entry.isIntersecting && entry.boundingClientRect.top < (entry.rootBounds?.top ?? 0)),
-      { root: scrollParent(el) },
-    )
-    observer.observe(el)
-    return () => observer.disconnect()
-  }, [active])
-  return [marker, active && stuck] as const
-}
 
 function todayIso(): string {
   const d = new Date()

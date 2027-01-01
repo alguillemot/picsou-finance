@@ -234,8 +234,9 @@ function allocationStock(accounts: Account[]): AllocationStock[] {
 }
 
 /** Transfers into the savings and investment accounts: YTD accumulates, CYCLE is this month's. */
-function allocationContributions(period: CashflowPeriod): AllocationContribution[] {
-  const factor = cyclesIn(period)
+function allocationContributions(period: CashflowPeriod, anchor?: string): AllocationContribution[] {
+  const factor = cyclesIn(period, anchor)
+  if (factor === 0) return []
   return [
     { accountId: 1, accountName: 'Livret A', assetClass: 'SAVINGS', color: '#22c55e', amount: 300 * factor },
     { accountId: 7, accountName: 'LEP', assetClass: 'SAVINGS', color: '#16a34a', amount: 150 * factor },
@@ -243,15 +244,14 @@ function allocationContributions(period: CashflowPeriod): AllocationContribution
   ]
 }
 
-export function mockAllocation(period: CashflowPeriod, accounts: Account[]): AllocationResponse {
+export function mockAllocation(period: CashflowPeriod, accounts: Account[], anchor?: string): AllocationResponse {
   const stock = allocationStock(accounts)
   const totalStock = r2(stock.reduce((a, s) => a + s.amount, 0))
-  const contributions = allocationContributions(period)
+  const contributions = allocationContributions(period, anchor)
   const totalContributions = contributions.reduce((a, c) => a + c.amount, 0)
   return {
     period,
-    from: period === 'YTD' ? isoDate(new Date(NOW.getFullYear(), 0, 1)) : isoDate(CYCLE_START),
-    to: isoDate(period === 'YTD' ? NOW : CYCLE_END),
+    ...periodRange(period, anchor),
     totalStock,
     stock,
     totalContributions,
@@ -361,15 +361,22 @@ const TX_COUNT_BY_CATEGORY: Record<number, number> = {
   11: 1, // Énergie — single monthly debit
 }
 
-function periodRange(period: CashflowPeriod): { from: string; to: string } {
-  return period === 'YTD'
-    ? { from: isoDate(new Date(NOW.getFullYear(), 0, 1)), to: isoDate(NOW) }
-    : { from: isoDate(CYCLE_START), to: isoDate(CYCLE_END) }
+/**
+ * The period around `anchor` (today without it), as the backend cuts it: its calendar month, or its
+ * year up to it.
+ */
+function periodRange(period: CashflowPeriod, anchor?: string): { from: string; to: string } {
+  const at = anchor ? new Date(`${anchor}T00:00:00`) : NOW
+  const [year, month] = [at.getFullYear(), at.getMonth()]
+  if (period === 'CYCLE') return { from: isoDate(new Date(year, month, 1)), to: isoDate(new Date(year, month + 1, 0)) }
+  return { from: isoDate(new Date(year, 0, 1)), to: isoDate(at) }
 }
 
-/** How many cycles a period spans: YTD holds every month since January. */
-function cyclesIn(period: CashflowPeriod): number {
-  return period === 'YTD' ? NOW.getMonth() + 1 : 1
+/** How many of the ledger's cycles a period spans: YTD holds every month since January. */
+function cyclesIn(period: CashflowPeriod, anchor?: string): number {
+  const { to } = periodRange(period, anchor)
+  if (Number(to.slice(0, 4)) !== NOW.getFullYear()) return 0
+  return period === 'YTD' ? Number(to.slice(5, 7)) : 1
 }
 
 /**
@@ -528,16 +535,16 @@ export function previewDemoRule(matchType: RuleMatchType, pattern: string): Rule
   }
 }
 
-function ledgerIn(period: CashflowPeriod): Transaction[] {
-  const { from, to } = periodRange(period)
+function ledgerIn(period: CashflowPeriod, anchor?: string): Transaction[] {
+  const { from, to } = periodRange(period, anchor)
   return mockLedger.filter((tx) => tx.date >= from && tx.date <= to)
 }
 
-export function mockFlow(period: CashflowPeriod): CashflowFlowResponse {
-  const { from, to } = periodRange(period)
-  const income = r2(ledgerIn(period).filter((tx) => !isTransfer(tx)).reduce((acc, tx) => (tx.amount > 0 ? acc + tx.amount : acc), 0))
+export function mockFlow(period: CashflowPeriod, anchor?: string): CashflowFlowResponse {
+  const { from, to } = periodRange(period, anchor)
+  const income = r2(ledgerIn(period, anchor).filter((tx) => !isTransfer(tx)).reduce((acc, tx) => (tx.amount > 0 ? acc + tx.amount : acc), 0))
 
-  const expenseItems = mockSpendingByCategory(period).categories.map((c) => ({
+  const expenseItems = mockSpendingByCategory(period, anchor).categories.map((c) => ({
     key: c.categoryId == null ? '__expense_uncat__' : `cat:${c.categoryId}`,
     label: c.name,
     color: c.color,
@@ -549,16 +556,20 @@ export function mockFlow(period: CashflowPeriod): CashflowFlowResponse {
 
   // Transfers into savings/investment accounts: the allocation demo's contributions, so the
   // Sankey and the allocation view agree (one SAVINGS sink per account, largest first).
-  const savings = allocationContributions(period).sort((a, b) => b.amount - a.amount)
+  const savings = allocationContributions(period, anchor).sort((a, b) => b.amount - a.amount)
   const saved = r2(savings.reduce((acc, s) => acc + s.amount, 0))
   // A small transfer to an account Picsou doesn't see, to showcase the TRANSFER_OUT sink.
-  const transferredOut = r2(50 * cyclesIn(period))
+  const transferredOut = r2(50 * cyclesIn(period, anchor))
   const out = r2(totalExpense + saved + transferredOut)
   const shortfall = out > income ? r2(out - income) : 0
   const unspent = income > out ? r2(income - out) : 0
 
   const nodes: FlowNode[] = []
   const links: FlowLink[] = []
+  // Before the ledger starts nothing moved, and the backend sends no graph either.
+  if (income === 0 && out === 0) {
+    return { period, from, to, income, expense: 0, net: 0, saved: 0, withdrawn: 0, transferredOut: 0, transferredIn: 0, nodes, links }
+  }
 
   // Sources (left): the salary, plus a shortfall source if spending + savings exceed it.
   nodes.push({ key: `cat:${mockCategories[0].id}`, label: mockCategories[0].name, color: mockCategories[0].color, type: 'INCOME' })
@@ -594,9 +605,9 @@ export function mockFlow(period: CashflowPeriod): CashflowFlowResponse {
   return { period, from, to, income, expense: totalExpense, net, saved, withdrawn: 0, transferredOut, transferredIn: 0, nodes, links }
 }
 
-export function mockSpendingByCategory(period: CashflowPeriod): SpendingByCategoryResponse {
-  const { from, to } = periodRange(period)
-  const expenses = ledgerIn(period).filter((tx) => tx.amount < 0 && !isTransfer(tx))
+export function mockSpendingByCategory(period: CashflowPeriod, anchor?: string): SpendingByCategoryResponse {
+  const { from, to } = periodRange(period, anchor)
+  const expenses = ledgerIn(period, anchor).filter((tx) => tx.amount < 0 && !isTransfer(tx))
   const grouped = new Map<number | null, Transaction[]>()
   for (const tx of expenses) {
     const categoryId = tx.categoryId ?? null
@@ -628,10 +639,10 @@ export function mockSpendingByCategory(period: CashflowPeriod): SpendingByCatego
   return { period, from, to, totalExpense, categories }
 }
 
-export function mockCategoryDetail(categoryId: number, period: CashflowPeriod): SpendingDetailResponse {
-  const { from, to } = periodRange(period)
+export function mockCategoryDetail(categoryId: number, period: CashflowPeriod, anchor?: string): SpendingDetailResponse {
+  const { from, to } = periodRange(period, anchor)
   const cat = categoryById(categoryId)
-  const ledger = ledgerIn(period)
+  const ledger = ledgerIn(period, anchor)
 
   // A drill spans the category's subtree, as CashflowFlowService.categoryDetail does: the rows
   // filed under it plus every (non-archived) child's, newest first as the ledger is. `children`

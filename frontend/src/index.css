@@ -377,6 +377,14 @@
   }
 }
 
+/* A page whose period bar sticks to its top (StickyPeriodBar): what takes the focus below the bar
+   stops under it instead of behind it; the bar gives its height, two lines on a narrow phone. A margin on what follows, not a `scroll-padding` on
+   the scroll area: that one counts the bar's own buttons as hidden, and focusing one scrolled the
+   page. */
+.picsou-sticky-period ~ * :is(a, button, input, [tabindex]) {
+  scroll-margin-top: calc(var(--picsou-period-bar-height, 3rem) + 0.5rem);
+}
+
 /* Astryx list rows keep the action on an inner link or button that wraps only the label. The
    row's padding, icon and trailing figure sit outside that control, so a click there misses it.
    Astryx follows a link row's padding on a coarse pointer, and leaves a mouse click there to a

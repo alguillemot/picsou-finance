@@ -82,3 +82,28 @@ describe.each(ZONES)('demo budget dates in %s', (tz) => {
     }
   })
 })
+
+describe('demo budget periods', () => {
+  it('follows the month and the year asked for, as the backend does', async () => {
+    const { mockFlow, mockSpendingByCategory, mockCategoryDetail } = await loadDemoBudgetAt('Europe/Paris', [2018, 6, 15, 12, 0])
+
+    expect(mockFlow('CYCLE')).toMatchObject({ from: '2018-06-01', to: '2018-06-30' })
+    const may = mockFlow('CYCLE', '2018-05-31')
+    expect(may).toMatchObject({ from: '2018-05-01', to: '2018-05-31' })
+    expect(may.expense).toBe(mockSpendingByCategory('CYCLE', '2018-05-31').totalExpense)
+    expect(may.expense).toBeGreaterThan(0)
+    const { transactions } = mockCategoryDetail(2, 'CYCLE', '2018-05-31')
+    expect(transactions.length).toBeGreaterThan(0)
+    expect(transactions.every((tx) => tx.date.startsWith('2018-05'))).toBe(true)
+
+    expect(mockFlow('YTD', '2018-05-31')).toMatchObject({ from: '2018-01-01', to: '2018-05-31' })
+    expect(mockFlow('YTD', '2017-05-31')).toMatchObject({ from: '2017-01-01', to: '2017-05-31' })
+  })
+
+  it('has nothing to show before its ledger starts', async () => {
+    const { mockAllocation, mockFlow } = await loadDemoBudgetAt('Europe/Paris', [2018, 1, 15, 12, 0])
+
+    expect(mockFlow('CYCLE', '2017-12-31')).toMatchObject({ income: 0, expense: 0, saved: 0, nodes: [], links: [] })
+    expect(mockAllocation('CYCLE', [], '2017-12-31').contributions).toEqual([])
+  })
+})

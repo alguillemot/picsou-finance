@@ -1,8 +1,10 @@
+import { useState } from 'react'
 import { CaretLeft, CaretRight } from '@phosphor-icons/react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@astryxdesign/core/Button'
 import { DropdownMenu, DropdownMenuRadioGroup, DropdownMenuRadioItem } from '@astryxdesign/core/DropdownMenu'
 import { Icon } from '@astryxdesign/core/Icon'
+import { VisuallyHidden } from '@astryxdesign/core/VisuallyHidden'
 import { useBudgetSettings } from '@/features/budget/hooks'
 import { getLocale } from '@/lib/utils'
 import type { CashflowPeriod } from '@/types/api'
@@ -28,6 +30,8 @@ export function PeriodNavigator({
   onAnchorChange: (anchorIso: string) => void
 }) {
   const { t } = useTranslation()
+  // The period on screen when the member last asked for another one.
+  const [left, setLeft] = useState<{ period: CashflowPeriod; label: string }>()
   const { data: settings } = useBudgetSettings()
   const cycleStartDay = settings?.cycleStartDay ?? 1
 
@@ -42,23 +46,34 @@ export function PeriodNavigator({
     return effective.slice(0, 4)
   })()
 
+  // Cycle and Year is another control's choice, which speaks for itself: forgotten for good, or
+  // coming back to the first one would speak.
+  if (left && left.period !== period) setLeft(undefined)
+  // Without `from` the label is only today's, not the period asked for (loading, or a failed read).
+  const spoken = from && left?.period === period && left.label !== label ? label : ''
+
   // ─── Next disabled: at or beyond the current period (or not yet resolved) ──
   const nextDisabled = !to || to >= todayIso
 
   // ─── Navigation handlers ───────────────────────────────────────────────────
+  function goTo(anchorIso: string) {
+    setLeft({ period, label })
+    onAnchorChange(anchorIso)
+  }
+
   function handlePrev() {
     if (period === 'CYCLE') {
-      onAnchorChange(addDays(effective, -1))
+      goTo(addDays(effective, -1))
     } else {
-      onAnchorChange(yearAnchor(yearOf(effective) - 1, currentYear, todayIso))
+      goTo(yearAnchor(yearOf(effective) - 1, currentYear, todayIso))
     }
   }
 
   function handleNext() {
     if (period === 'CYCLE') {
-      onAnchorChange(addDays(to ?? todayIso, 1))
+      goTo(addDays(to ?? todayIso, 1))
     } else {
-      onAnchorChange(yearAnchor(yearOf(effective) + 1, currentYear, todayIso))
+      goTo(yearAnchor(yearOf(effective) + 1, currentYear, todayIso))
     }
   }
 
@@ -107,7 +122,7 @@ export function PeriodNavigator({
           value={currentKey}
           onChange={(key) => {
             const item = jumpItems.find((candidate) => candidate.key === key)
-            if (item) onAnchorChange(item.anchor)
+            if (item) goTo(item.anchor)
           }}
         >
           {jumpItems.map((item) => (
@@ -124,6 +139,10 @@ export function PeriodNavigator({
         onClick={handleNext}
         isDisabled={nextDisabled}
       />
+
+      {/* The arrows keep the focus, so the period they lead to is spoken from here. Only a period
+          the member asked for: the one a page opens on would cut into its reading. */}
+      <VisuallyHidden><span aria-live="polite">{spoken}</span></VisuallyHidden>
     </div>
   )
 }

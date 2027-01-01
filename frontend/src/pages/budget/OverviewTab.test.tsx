@@ -24,9 +24,8 @@ vi.mock('react-i18next', () => ({
     i18n: { resolvedLanguage: 'fr', language: 'fr' },
   }),
 }))
-vi.mock('./PeriodNavigator', () => ({ PeriodNavigator: () => null }))
 vi.mock('./BudgetPeriodContext', () => ({
-  useBudgetPeriod: () => ({ anchor: undefined, setAnchor: vi.fn() }),
+  useBudgetPeriod: () => ({ anchor: undefined }),
 }))
 vi.mock('@/components/shared/CurrencyDisplay', async () => {
   const money = await import('@/lib/money')

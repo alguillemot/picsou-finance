@@ -20,7 +20,6 @@ import { cn, formatLocalDate, toLocalIsoDate } from '@/lib/utils'
 import type { Budget, RecurringOccurrence } from '@/types/api'
 import { TO_REVIEW_PATH, budgetPath } from './budget-nav'
 import { useMonthOutlook, type MonthOutlook } from './month-outlook'
-import { PeriodNavigator } from './PeriodNavigator'
 import { useBudgetPeriod } from './BudgetPeriodContext'
 
 /** Envelopes shown on the month: the most used ones, the rest are one tab away. */
@@ -254,15 +253,12 @@ function ToReviewNudge() {
  */
 export function OverviewTab() {
   const { t } = useTranslation()
-  const { anchor, setAnchor } = useBudgetPeriod()
+  const { anchor } = useBudgetPeriod()
   const outlookQ = useMonthOutlook(anchor)
   const outlook = outlookQ.data
 
   return (
     <div className="@container flex flex-col gap-4">
-      <div className="flex justify-end">
-        <PeriodNavigator period="CYCLE" from={outlook?.from} to={outlook?.to} onAnchorChange={setAnchor} />
-      </div>
       {outlookQ.isError && !outlook ? (
         <ErrorState message={t('budget.overview.error')} onRetry={outlookQ.refetch} />
       ) : !outlook ? (

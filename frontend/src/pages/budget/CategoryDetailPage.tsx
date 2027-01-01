@@ -12,8 +12,8 @@ import { TransactionsList } from '@/components/shared/TransactionsList'
 import { useCategoryDetail, useCategories, useMerchantLogoUrl } from '@/features/budget/hooks'
 import type { CashflowPeriod, SpendingDetailResponse, Transaction } from '@/types/api'
 import { PeriodToggle } from './budget-utils'
-import { PeriodNavigator } from './PeriodNavigator'
 import { ShareRow } from './ShareRow'
+import { StickyPeriodBar } from './StickyPeriodBar'
 import { useBudgetPeriod } from './BudgetPeriodContext'
 import { useFileOperations } from './useFileOperations'
 
@@ -140,18 +140,8 @@ export function CategoryDetailPage() {
   return (
     <div className="flex flex-col gap-4">
       {/* The way back keeps the start of the line; the month navigator keeps to the end, where it
-          sits on the month's page, and drops under it on a phone. */}
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-        {backLink}
-        <div className="ms-auto">
-          <PeriodNavigator
-            period={period}
-            from={data?.from}
-            to={data?.to}
-            onAnchorChange={setAnchor}
-          />
-        </div>
-      </div>
+          sits on the month's page. Both stay on screen while the page scrolls. */}
+      <StickyPeriodBar leading={backLink} period={period} from={data?.from} to={data?.to} />
 
       {isError && (
         <ErrorState message={t('budget.detail.error')} onRetry={() => void refetch()} />

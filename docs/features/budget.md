@@ -498,6 +498,8 @@ label and step size from them rather than recomputing on the client.
   current period; the user cannot navigate into the future.
 - **Cycle↔Year reset** — switching the Cycle / Year toggle resets the anchor to today so the
   user always lands on the current period after a mode change.
+- **Spoken** — the period an arrow or the menu leads to is announced once it is on screen (a polite
+  live region), since the focus stays on the control. The period a page opens on is not.
 - **`keepPreviousData`** — the prior period's data remains visible while the next one loads,
   eliminating blank-flash transitions during stepping.
 
@@ -515,6 +517,27 @@ unmount). Since M6 the anchor is **shared and persisted**:
 - On the This month tab one navigator, above the recap, moves the anchor for the whole page. The
   spending section's Cycle / Year choice reads the same anchor (Year means the year to date up to
   that cycle) and never resets it; a category page, which has its own navigator, still does.
+
+**The navigator stays on screen**
+
+On the This month tab and on a category page the navigator sits in `StickyPeriodBar`, a bar that
+sticks to the top of the content area while the page scrolls, so a card can be compared over two
+months without scrolling back up. On a category page the way back is in the bar too.
+
+- The bar is a direct child of the element that spans the whole page: a sticky box leaves with its
+  parent.
+- `useStuck` (`hooks/use-stuck.ts`) tells when it has left its place, and a rule is drawn under it
+  only then. The Transactions tab's line of ticked rows uses the same hook. That tab's own navigator
+  scrolls away with its filters, so two sticky lines never share a page.
+- Changing the period keeps the card being read at its height on screen (`useKeepPlace`,
+  `hooks/use-keep-place.ts`), although a past month has no envelopes nor dues above it. It holds
+  the card that shows most under the bar, through several changes in a row, and lets go as soon as
+  the member scrolls or uses a card. The browser's own scroll anchoring is switched off meanwhile: not every
+  browser has it, and both at once would correct the page twice.
+- `index.css` gives the controls after the bar a `scroll-margin-top`: what takes the keyboard focus
+  stops under the bar, whose height is measured (two lines at 320px), not behind it. Not a
+  `scroll-padding` on the scroll area, which counts the bar's own buttons as hidden and scrolled the
+  page when one took the focus.
 
 ### Sub-categories (the category tree)
 

@@ -288,3 +288,32 @@ describe('PeriodNavigator', () => {
     })
   })
 })
+
+describe('PeriodNavigator for a screen reader', () => {
+  it('speaks the period an arrow leads to, since the focus stays on the arrow', () => {
+    const props = { period: 'CYCLE' as const, onAnchorChange: cb(vi.fn()) }
+    const { container, rerender } = render(<PeriodNavigator {...props} from="2018-02-01" to="2018-02-28" />)
+    // The last one: Astryx's buttons bring an empty live region of their own.
+    const live = () => [...container.querySelectorAll('[aria-live="polite"]')].at(-1)
+    const spoken = live()
+    // Nothing on opening, nor until the new period is there.
+    expect(spoken).toBeEmptyDOMElement()
+    fireEvent.click(screen.getByRole('button', { name: 'budget.period.prev' }))
+    expect(spoken).toBeEmptyDOMElement()
+    rerender(<PeriodNavigator {...props} from="2018-01-01" to="2018-01-31" />)
+    expect(live()).toBe(spoken)
+    expect(spoken).toHaveTextContent('January 2018')
+    rerender(<PeriodNavigator {...props} period="YTD" from="2018-01-01" to="2018-12-31" />)
+    expect(spoken).toBeEmptyDOMElement()
+    rerender(<PeriodNavigator {...props} from="2018-06-01" to="2018-06-30" />)
+    expect(spoken).toBeEmptyDOMElement()
+  })
+
+  it('does not speak today\'s month for a period that failed to load', () => {
+    const props = { period: 'CYCLE' as const, onAnchorChange: cb(vi.fn()) }
+    const { container, rerender } = render(<PeriodNavigator {...props} from="2018-02-01" to="2018-02-28" />)
+    fireEvent.click(screen.getByRole('button', { name: 'budget.period.prev' }))
+    rerender(<PeriodNavigator {...props} />)
+    expect([...container.querySelectorAll('[aria-live="polite"]')].at(-1)).toBeEmptyDOMElement()
+  })
+})

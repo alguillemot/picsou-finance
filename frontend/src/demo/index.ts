@@ -2737,20 +2737,21 @@ handlers.set(key('PUT', '/budget/settings'), (config) => {
   return demoBudgetSettings
 })
 
-// Cashflow & allocation (period comes from the query string)
+// Cashflow & allocation (period and anchor come from the query string; no screen reads /cashflow,
+// whose buckets stay on the current period)
 handlers.set(key('GET', '/cashflow'), (config) =>
   mockCashflow(((config.params?.period as CashflowPeriod) ?? 'CYCLE')))
 handlers.set(key('GET', '/cashflow/flow'), (config) =>
-  mockFlow(((config.params?.period as CashflowPeriod) ?? 'CYCLE')))
+  mockFlow(((config.params?.period as CashflowPeriod) ?? 'CYCLE'), config.params?.anchor))
 handlers.set(key('GET', '/allocation'), (config) =>
-  mockAllocation(((config.params?.period as CashflowPeriod) ?? 'CYCLE'), _demoAccounts))
+  mockAllocation(((config.params?.period as CashflowPeriod) ?? 'CYCLE'), _demoAccounts, config.params?.anchor))
 
 // Spending breakdown & per-category drill (one handler per known category id)
 handlers.set(key('GET', '/spending/by-category'), (config) =>
-  mockSpendingByCategory(((config.params?.period as CashflowPeriod) ?? 'CYCLE')))
+  mockSpendingByCategory(((config.params?.period as CashflowPeriod) ?? 'CYCLE'), config.params?.anchor))
 for (const c of mockCategories) {
   handlers.set(key('GET', `/spending/category/${c.id}`), (config) =>
-    mockCategoryDetail(c.id, ((config.params?.period as CashflowPeriod) ?? 'CYCLE')))
+    mockCategoryDetail(c.id, ((config.params?.period as CashflowPeriod) ?? 'CYCLE'), config.params?.anchor))
 }
 
 // Recurring series
