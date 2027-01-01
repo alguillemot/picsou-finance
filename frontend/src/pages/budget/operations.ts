@@ -1,5 +1,5 @@
 import type { TFunction } from 'i18next'
-import type { SelectorOptionType } from '@astryxdesign/core/Selector'
+import type { SelectorOptionData, SelectorOptionType } from '@astryxdesign/core/Selector'
 import { transactionDescription } from '@/lib/transactions'
 import { getCachedDateTimeFormat } from '@/lib/utils'
 import type { Category, CategoryKind, Transaction } from '@/types/api'
@@ -54,6 +54,14 @@ export function categoryIdOf(tx: Transaction): number | null {
 }
 
 /**
+ * Whether an account's ledger shows a category on this row. The Budget leaves a neutral row out, so
+ * one without a category is not "to classify"; a category it does have is never hidden.
+ */
+export function hasBudgetCategoryCell(tx: Transaction): boolean {
+  return !tx.budgetNeutral || categoryIdOf(tx) != null
+}
+
+/**
  * The name of the row's Budget category, or null when it has none. The server sends it as
  * `categoryName` with `categoryId`; `category` is the bank's own text from the import and never
  * names the Budget category, even when it reads like one.
@@ -72,29 +80,52 @@ export const KIND_TITLE: Record<CategoryKind, string> = {
   TRANSFER: 'budget.categorize.transferGroup',
 }
 
+/** A category in a `CategorySelector`; `isNested` indents it under the parent listed above it. */
+export type CategoryOption = SelectorOptionData & { isNested?: boolean }
+
 /**
- * The categories a row can be filed under, for a `Selector`: one section per kind, spending first
- * as it is what most rows are, each parent followed by its sub-categories, which name their
- * parent under them so two "Autres" can be told apart. Archived categories are left out.
+ * The categories a row can be filed under, for a `CategorySelector`: one section per kind, spending
+ * first as it is what most rows are, each parent followed by its sub-categories, which name their
+ * parent so two "Autres" can be told apart. Archived categories are left out; a sub-category whose
+ * parent is one still names it, but has nothing to be indented under.
  */
 export function categoryOptions(categories: readonly Category[] | undefined, t: TFunction): SelectorOptionType[] {
   const active = (categories ?? []).filter((c) => !c.archived)
   const bySort = (a: Category, b: Category) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name)
-  const names = new Map(active.map((c) => [c.id, c.name]))
+  const names = new Map((categories ?? []).map((c) => [c.id, c.name]))
   const sections: SelectorOptionType[] = []
   for (const kind of KIND_ORDER) {
     const ofKind = active.filter((c) => c.kind === kind)
-    const parents = ofKind.filter((c) => c.parentId == null || !names.has(c.parentId)).sort(bySort)
-    const options = parents.flatMap((parent) => [
-      { value: String(parent.id), label: parent.name },
+    const ids = new Set(ofKind.map((c) => c.id))
+    const roots = ofKind.filter((c) => c.parentId == null || !ids.has(c.parentId)).sort(bySort)
+    const options = roots.flatMap((root): CategoryOption[] => [
+      {
+        value: String(root.id),
+        label: root.name,
+        ...(root.parentId != null && names.has(root.parentId) ? { description: names.get(root.parentId) } : {}),
+      },
       ...ofKind
-        .filter((c) => c.parentId === parent.id)
+        .filter((c) => c.parentId === root.id)
         .sort(bySort)
-        .map((child) => ({ value: String(child.id), label: child.name, description: parent.name })),
+        .map((child) => ({ value: String(child.id), label: child.name, description: root.name, isNested: true })),
     ])
     if (options.length > 0) sections.push({ type: 'section', title: t(KIND_TITLE[kind]), options })
   }
   return sections
+}
+
+/**
+ * An archived category that what is being edited still points at, to offer beside `categoryOptions`,
+ * which leaves it out. Null for an active one. It names its parent, as the others do.
+ */
+export function archivedOption(
+  categories: readonly Category[] | undefined,
+  id: number | null | undefined,
+): CategoryOption | null {
+  const category = categories?.find((c) => c.id === id && c.archived)
+  if (!category) return null
+  const parent = categories?.find((c) => c.id === category.parentId)
+  return { value: String(category.id), label: category.name, ...(parent ? { description: parent.name } : {}) }
 }
 
 export interface CurrencyTotals {

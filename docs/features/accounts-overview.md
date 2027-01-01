@@ -250,7 +250,8 @@ curves of the same estimate and listed an empty ledger and monthly statements un
   badges, two dates and a per-share amount each.
 - **Ledger.** `TransactionsList` with `singleAccount`: it opens on the latest month that has a
   transaction, named above its first day, and "Show November 2026" adds the month before that has
-  one; a search looks through every month. Rows leave the account name off. A current account's
+  one; a search looks through every month. Rows leave the account name off and, except on a phone,
+  show their Budget category, changed in place. A current account's
   whole history ran past 8,000px.
 - **Livrets.** The ledger and the rate settings are two Astryx tabs, "Transactions" and "Rate and
   interest" (`?tab=config`); under the first, the card leaves its own title to the tab.

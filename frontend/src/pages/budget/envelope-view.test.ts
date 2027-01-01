@@ -51,8 +51,18 @@ describe('envelopeCategoryOptions', () => {
   it('lists expense categories, each parent followed by its sub-categories, which name it', () => {
     const options = envelopeCategoryOptions(ALL, [], t)
     expect(options.map((o) => o.label)).toEqual(['Logement', 'Loyer', 'Énergie', 'Loisirs', 'Cinéma'])
-    expect(options.find((o) => o.label === 'Loyer')).toMatchObject({ value: '2', description: 'Logement' })
+    expect(options.find((o) => o.label === 'Loyer')).toMatchObject({ value: '2', description: 'Logement', isNested: true })
     expect(options.find((o) => o.label === 'Logement')?.description).toBeUndefined()
+  })
+
+  it('does not indent a sub-category whose parent is greyed out further down', () => {
+    const options = envelopeCategoryOptions(ALL, [budget(2, 'Loyer')], t)
+    expect(options.find((o) => o.label === 'Énergie')).toEqual({ value: '3', label: 'Énergie', description: 'Logement' })
+  })
+
+  it('names the archived parent of a sub-category, which then stands on its own', () => {
+    const options = envelopeCategoryOptions([ANCIENNE, category(8, 'Divers', { parentId: 7 })], [], t)
+    expect(options).toEqual([{ value: '8', label: 'Divers', description: 'Ancienne' }])
   })
 
   it('leaves out the categories that already have their envelope', () => {

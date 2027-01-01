@@ -2,7 +2,7 @@ import type { TFunction } from 'i18next'
 import type { SelectorOptionData, SelectorOptionType } from '@astryxdesign/core/Selector'
 import { capitalizeFirst } from '@/lib/utils'
 import type { CategorizationRule, Category, CategoryKind } from '@/types/api'
-import { categoryOptions } from './operations'
+import { archivedOption, categoryOptions } from './operations'
 
 /** The parent choice that keeps a category at the top: a Selector value cannot be empty. */
 export const NO_PARENT = 'none'
@@ -50,10 +50,8 @@ export function ruleCategoryChoices(
   t: TFunction,
 ): SelectorOptionType[] {
   const listed = categoryOptions(categories, t)
-  const archived = editing && (categories ?? []).some((c) => c.id === editing.categoryId && c.archived)
-    ? [{ value: String(editing.categoryId), label: editing.categoryName }, { type: 'divider' as const }]
-    : []
-  return [...archived, ...listed]
+  const archived = archivedOption(categories, editing?.categoryId)
+  return archived ? [archived, { type: 'divider' }, ...listed] : listed
 }
 
 /**

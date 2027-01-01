@@ -1,8 +1,8 @@
 import '@testing-library/jest-dom/vitest'
-import { beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { TransactionsList } from './TransactionsList'
-import type { Transaction } from '@/types/api'
+import type { Category, Transaction } from '@/types/api'
 
 // jsdom lacks matchMedia, which useIsMobile (TransactionDetailSheet) probes.
 beforeAll(() => {
@@ -251,5 +251,51 @@ describe("TransactionsList on one account's page", () => {
     expect(screen.getAllByRole('heading', { level: 2 }).length).toBeGreaterThan(0)
     expect(screen.queryByRole('heading', { level: 3 })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Add' })).toBeInTheDocument()
+  })
+})
+
+describe('TransactionsList category column', () => {
+  const categories = [
+    { id: 4, name: 'Food', kind: 'EXPENSE', parentId: null, sortOrder: 0, archived: false },
+    { id: 7, name: 'Leisure', kind: 'EXPENSE', parentId: null, sortOrder: 1, archived: false },
+  ] as Category[]
+  const filed = transaction({ id: 1, description: 'Groceries', categoryId: 4, categoryName: 'Food' })
+  const pickers = () => screen.queryAllByRole('button', { name: /budget\.operations\.categoryOf/ })
+
+  /** jsdom has no layout: gives every element this width. */
+  const layoutWidth = (width: number) =>
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ width } as DOMRect)
+
+  afterEach(() => vi.restoreAllMocks())
+
+  it("files an operation from its row on the account's page, without opening it", async () => {
+    const onCategorize = vi.fn()
+    render(<TransactionsList transactions={[filed]} singleAccount categories={categories} onCategorize={onCategorize} />)
+
+    fireEvent.click(pickers()[0])
+    fireEvent.click(await screen.findByRole('option', { name: 'Leisure' }))
+    expect(onCategorize).toHaveBeenCalledExactlyOnceWith(filed, 7)
+    expect(screen.queryByRole('dialog', { name: 'Groceries' })).not.toBeInTheDocument()
+  })
+
+  it.each([[375, 0], [576, 1], [1000, 1]])('at %ipx wide, draws %i category per row', (width, count) => {
+    layoutWidth(width)
+    render(<TransactionsList transactions={[filed]} singleAccount categories={categories} onCategorize={vi.fn()} />)
+    expect(pickers()).toHaveLength(count)
+    // Without the column, a phone's row stays the one button it was.
+    expect(!!row()).toBe(count === 0)
+  })
+
+  it('leaves the column out of a list spanning accounts, and of a ledger the Budget ignores whole', () => {
+    const { rerender } = render(<TransactionsList transactions={[filed]} categories={categories} onCategorize={vi.fn()} />)
+    expect(pickers()).toHaveLength(0)
+
+    const neutral = transaction({ id: 2, budgetNeutral: true })
+    rerender(<TransactionsList transactions={[neutral]} singleAccount categories={categories} onCategorize={vi.fn()} />)
+    expect(pickers()).toHaveLength(0)
+    rerender(<TransactionsList transactions={[{ ...neutral, categoryId: 4 }]} singleAccount categories={categories} onCategorize={vi.fn()} />)
+    expect(pickers()).toHaveLength(1)
+    rerender(<TransactionsList transactions={[neutral, filed]} singleAccount categories={categories} onCategorize={vi.fn()} />)
+    expect(pickers()).toHaveLength(1)
   })
 })

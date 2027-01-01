@@ -29,6 +29,8 @@ const importButton = () => screen.getByRole('button', { name: 'sync.actual.impor
 // The dialog's button is named Import too: it is found inside the dialog.
 const confirmButton = async () => within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'sync.actual.import' })
 const combobox = (name: string, index = 0) => () => screen.getAllByRole('combobox', { name })[index]
+/** The category to map to: a list with a search opens from a button. */
+const targetCategory = () => screen.getByRole('button', { name: /^sync\.actual\.targetCategory/ })
 
 /** The confirmation's parts, each found inside the dialog as a text of its own. */
 async function expectDialogTexts(...texts: string[]) {
@@ -238,6 +240,7 @@ describe('ActualBudgetTab', () => {
         { id: 41, name: 'Groceries', kind: 'EXPENSE', archived: false },
         { id: 42, name: 'Groceries', kind: 'INCOME', archived: false },
         { id: 43, name: 'Old groceries', kind: 'EXPENSE', archived: true },
+        { id: 45, name: 'Bakery', kind: 'EXPENSE', archived: false, parentId: 41 },
       ],
     })
 
@@ -245,8 +248,9 @@ describe('ActualBudgetTab', () => {
     await screen.findByRole('combobox', { name: 'sync.actual.targetAccount' })
     expect(combobox('sync.actual.targetAccount')()).toHaveTextContent('Everyday')
     expect(await selectorOptions(combobox('sync.actual.targetAccount'))).toHaveLength(1)
-    expect(combobox('sync.actual.targetCategory')()).toHaveTextContent('Groceries')
-    expect(await selectorOptions(combobox('sync.actual.targetCategory'))).toEqual(['Groceries'])
+    expect(targetCategory()).toHaveTextContent('Groceries')
+    // A sub-category names its parent.
+    expect(await selectorOptions(targetCategory)).toEqual(['Groceries', 'BakeryGroceries'])
 
     const [, request] = await confirmImport()
     expect(request.accountMappings).toEqual([{ sourceId: 'acc-1', action: 'MAP_EXISTING', targetAccountId: 31 }])

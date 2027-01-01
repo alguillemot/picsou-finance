@@ -1,6 +1,7 @@
 import type { TFunction } from 'i18next'
 import type { SelectorOptionData } from '@astryxdesign/core/Selector'
 import type { Budget, Category } from '@/types/api'
+import type { CategoryOption } from './operations'
 
 /**
  * Most used first, as on the month's card: an overspent envelope opens the list, and the four the
@@ -28,10 +29,11 @@ export function envelopeCategoryOptions(
   categories: readonly Category[] | undefined,
   budgets: readonly Budget[] | undefined,
   t: TFunction,
-): SelectorOptionData[] {
+): CategoryOption[] {
   const expense = (categories ?? []).filter((c) => c.kind === 'EXPENSE' && !c.archived)
   const budgeted = new Set((budgets ?? []).map((b) => b.categoryId))
-  const names = new Map(expense.map((c) => [c.id, c.name]))
+  const names = new Map((categories ?? []).map((c) => [c.id, c.name]))
+  const active = new Set(expense.map((c) => c.id))
   const bySort = (a: Category, b: Category) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name)
   const childrenOf = (id: number) => expense.filter((c) => c.parentId === id).sort(bySort)
 
@@ -49,12 +51,18 @@ export function envelopeCategoryOptions(
     return { value: String(c.id), label: c.name, ...(parentName ? { description: parentName } : {}) }
   }
 
-  const roots = expense.filter((c) => c.parentId == null || !names.has(c.parentId)).sort(bySort)
+  const roots = expense.filter((c) => c.parentId == null || !active.has(c.parentId)).sort(bySort)
   const listed = roots
     .flatMap((root) => [root, ...childrenOf(root.id)])
     .map(option)
     .filter((o): o is SelectorOptionData => o != null)
+  // Indented only where its parent is listed above it: one with its envelope is left out, and a
+  // greyed one goes to the end.
+  const pickable = new Set(listed.filter((o) => !o.disabled).map((o) => o.value))
+  const parentOf = new Map(expense.map((c) => [String(c.id), String(c.parentId)]))
+  const nested = (o: SelectorOptionData): CategoryOption =>
+    (pickable.has(parentOf.get(o.value) ?? '') ? { ...o, isNested: true } : o)
   // The ones that can be picked first; the greyed ones after them, still in order, rather than
   // between the member and the first choice.
-  return [...listed.filter((o) => !o.disabled), ...listed.filter((o) => o.disabled)]
+  return [...listed.filter((o) => !o.disabled).map(nested), ...listed.filter((o) => o.disabled)]
 }

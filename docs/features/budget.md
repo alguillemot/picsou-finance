@@ -1,6 +1,6 @@
 # Feature: Budget & Cashflow
 
-> Last updated: 2026-12-28
+> Last updated: 2027-01-01
 
 ## Context
 
@@ -177,7 +177,7 @@ navigator.
   words already say it. The most used come first (`sortEnvelopes`), as on This month.
 - **Adding and editing** (`EnvelopeForm`): a category and a cap; editing changes the cap only, the
   category being named in the title. The categories offered (`envelopeCategoryOptions`) are the
-  expense ones, each parent followed by its sub-categories, which name their parent. One that has
+  expense ones, each parent followed by its sub-categories, indented and naming it. One that has
   its envelope is left out; one the server would refuse, because its parent or one of its
   sub-categories has an envelope, is listed greyed out with the reason, after the others. A cap of
   zero is refused: every euro would read as overspent. With hidden amounts, the saved cap stays
@@ -517,6 +517,16 @@ unmount). Since M6 the anchor is **shared and persisted**:
   that cycle) and never resets it; a category page, which has its own navigator, still does.
 
 ### Sub-categories (the category tree)
+
+Every choice of a category to file under is a `CategorySelector`
+(`pages/budget/CategorySelector.tsx`): a sub-category (`isNested` in `categoryOptions` and `envelopeCategoryOptions`) is indented under its parent and
+names it on the same line. The name stays because the Selector filters by itself: a search can leave
+the parent out, and the indent alone says nothing to a screen reader. Where room is short, the
+parent's name is cut first, then the sub-category's own. One whose parent is not listed above it
+(archived, or greyed out further down) still names it but is not indented. The HomeBank and Actual
+Budget imports use the same list for the category to map to; their preview leaves archived categories
+out, so there a sub-category of an archived one shows its own name only. The parent field of a
+category's own form lists top-level categories only, in a plain `Selector`.
 
 Categories nest **one level deep** — a parent with leaf children (e.g. *Logement* → *Loyer*,
 *Énergie*). Transactions **only ever attach to a leaf**; a parent is a pure grouping node. That

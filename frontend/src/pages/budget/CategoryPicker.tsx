@@ -1,7 +1,7 @@
 import { memo, useState } from 'react'
-import { useTranslation } from 'react-i18next'
-import { Selector, type SelectorOptionType } from '@astryxdesign/core/Selector'
+import type { SelectorOptionType } from '@astryxdesign/core/Selector'
 import { CaretDown } from '@phosphor-icons/react'
+import { CategorySelector } from './CategorySelector'
 
 /**
  * An operation's category, chosen in place: in a cell of the Operations table (`cell`, a ghost
@@ -34,23 +34,18 @@ export const CategoryPicker = memo(function CategoryPicker({
   onChange: (id: string) => void
   appearance: 'cell' | 'field'
 }) {
-  const { t } = useTranslation()
   const [live, setLive] = useState(false)
   const cell = appearance === 'cell'
 
   if (live) {
     return (
       <div className={cell ? '-ms-3 w-[calc(100%+0.75rem)] min-w-0' : 'min-w-0'}>
-        <Selector
+        <CategorySelector
           label={label}
           isLabelHidden
           variant={cell ? 'ghost' : 'input'}
           size={cell ? 'sm' : 'md'}
           width="100%"
-          hasSearch
-          searchPlaceholder={t('common.search')}
-          emptySearchText={t('common.noResults')}
-          presentation="adaptive"
           isDefaultOpen
           options={options}
           value={options.length > 0 ? value : undefined}

@@ -1,6 +1,6 @@
 # Feature: Actual Budget import
 
-> Last updated: 2026-12-28
+> Last updated: 2027-01-01
 
 ## Context
 
@@ -141,7 +141,8 @@ Finary imports are.
   state, its balance and a segmented choice: Skip, Match or Create. Match opens a list of
   compatible Picsou accounts, each with its kind and balance; the account an earlier import
   created is pre-selected and said to be so. Each category row has a list (Create, Match,
-  Uncategorized) and, beside it, the new name or the target. Sample operations mark a
+  Uncategorized) and, beside it, the new name or the target, picked in the Budget's category
+  list (searchable, by kind, sub-categories indented). Sample operations mark a
   transfer or an opening balance with a badge.
 - **Import held.** Back and Import close the review. Import pressed while every account is
   skipped, or while a match lacks its target or a creation its name, imports nothing and writes

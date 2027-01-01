@@ -20,6 +20,8 @@ import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
 import { FactRow, FactTable } from '@/components/shared/FactTable'
 import { FileDropZone } from '@/components/shared/FileDropZone'
 import { useImportActualBudget, usePlanActualImport, usePreviewActualBudget } from '@/features/actual/hooks'
+import { CategorySelector } from '@/pages/budget/CategorySelector'
+import { categoryOptions } from '@/pages/budget/operations'
 import type {
   ActualAccountMapping,
   ActualAccountPreview,
@@ -457,17 +459,14 @@ export function ActualBudgetTab() {
                         />
                       )}
                       {mapping.action === 'MAP_EXISTING' && (
-                        <Selector
+                        <CategorySelector
                           id={`actual-category-target-${index}`}
                           label={t('sync.actual.targetCategory', { name: category.name })}
                           isLabelHidden
                           placeholder={t('sync.actual.chooseCategory')}
-                          options={preview.existingCategories
-                            .filter((item) => item.kind === kind && !item.archived)
-                            .map((item) => ({ value: String(item.id), label: item.name }))}
+                          options={categoryOptions(preview.existingCategories.filter((item) => item.kind === kind), t)}
                           value={mapping.targetCategoryId != null ? String(mapping.targetCategoryId) : undefined}
                           onChange={(value) => updateCategory(index, { targetCategoryId: value ? Number(value) : undefined })}
-                          presentation="adaptive"
                           width="100%"
                         />
                       )}

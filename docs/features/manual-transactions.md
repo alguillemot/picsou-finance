@@ -1,6 +1,6 @@
 # Feature: Manual Transactions
 
-> Last updated: 2026-12-24
+> Last updated: 2027-01-01
 
 ## Context
 
@@ -224,7 +224,7 @@ Bank-synced transactions (`isManual = false`) are read-only for amount, date, an
 `SegmentedControl` and the date an Astryx `DateInput`.
 
 **Cash accounts (CHECKING, SAVINGS, LEP, OTHER):**
-- Date, Deposit/Withdrawal, Description, Amount (always positive — the direction sets the sign), Category (optional; a searchable Selector grouped by kind, a bottom sheet on a phone, pre-filled from the existing category when editing)
+- Date, Deposit/Withdrawal, Description, Amount (always positive — the direction sets the sign), Category (optional; a searchable Selector grouped by kind, a bottom sheet on a phone, sub-categories indented, pre-filled from the existing category when editing; an archived one stays offered there)
 
 **Investment accounts (PEA, COMPTE_TITRES, CRYPTO, ASSURANCE_VIE, PER, PRECIOUS_METALS, BROKERAGE):**
 - Date, Buy/Sell, **Ticker ou ISIN** (a ticker like `IWDA.AS` or a 12-char ISIN like `IE00B4L5Y983`), Name (auto-filled from existing holdings when the ticker matches; otherwise resolved from the ISIN backend-side), Quantity, Price per unit, **Fees (optional, folded into the PMP)**, and the total under them once it can be computed. A precious-metals account picks its product from the catalogue in a Selector, with a Retry button when the catalogue failed.

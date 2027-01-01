@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { TFunction } from 'i18next'
 import type { Category, Transaction } from '@/types/api'
-import { categoryIdOf, categoryNameOf, categoryOptions, currencyTotals, matchesSearch, operationLabel } from './operations'
+import { archivedOption, categoryIdOf, categoryNameOf, categoryOptions, currencyTotals, matchesSearch, operationLabel } from './operations'
 
 const t = ((key: string) => key) as unknown as TFunction
 
@@ -48,14 +48,36 @@ describe('categoryOptions', () => {
     expect(spending.options).toEqual([
       { value: '4', label: 'Food' },
       { value: '2', label: 'Home' },
-      { value: '3', label: 'Rent', description: 'Home' },
+      { value: '3', label: 'Rent', description: 'Home', isNested: true },
     ])
+  })
+
+  it('names the archived parent of a sub-category, which then stands on its own', () => {
+    const [spending] = categoryOptions(
+      [category({ id: 2, name: 'Home', archived: true }), category({ id: 3, name: 'Rent', parentId: 2 })], t,
+    ) as { options: unknown[] }[]
+    expect(spending.options).toEqual([{ value: '3', label: 'Rent', description: 'Home' }])
   })
 
   it('offers no archived category and no empty section', () => {
     const sections = categoryOptions([category({ id: 5, name: 'Old', archived: true }), category({ id: 4 })], t)
     expect(sections).toHaveLength(1)
     expect(JSON.stringify(sections)).not.toContain('Old')
+  })
+})
+
+describe('archivedOption', () => {
+  const home = category({ id: 2, name: 'Home' })
+  const rent = category({ id: 3, name: 'Rent', parentId: 2, archived: true })
+
+  it('offers the archived category in use, naming its parent', () => {
+    expect(archivedOption([home, rent], 3)).toEqual({ value: '3', label: 'Rent', description: 'Home' })
+  })
+
+  it('offers nothing for an active category, or none', () => {
+    expect(archivedOption([home, rent], 2)).toBeNull()
+    expect(archivedOption([home, rent], null)).toBeNull()
+    expect(archivedOption(undefined, 3)).toBeNull()
   })
 })
 

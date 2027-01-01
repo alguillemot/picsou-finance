@@ -40,6 +40,8 @@ const PASSWORD_LABEL = /^sync\.homebank\.password/
 const importButton = () => screen.getByRole('button', { name: 'sync.homebank.import' })
 const confirmButton = () => within(screen.getByRole('alertdialog')).getByRole('button', { name: 'sync.homebank.import' })
 const combobox = (name: string, index = 0) => () => screen.getAllByRole('combobox', { name })[index]
+/** The category to map to: a list with a search opens from a button. */
+const targetCategory = () => screen.getByRole('button', { name: /^sync\.homebank\.targetCategory/ })
 
 /** The labels a Selector offers, read from its open list and closed again. */
 async function selectorOptions(trigger: () => HTMLElement) {
@@ -276,6 +278,7 @@ describe('HomeBankTab', () => {
         { id: 42, name: 'Food', kind: 'INCOME', archived: false },
         { id: 43, name: 'Food', kind: 'EXPENSE', archived: true },
         { id: 44, name: 'Food', kind: 'TRANSFER', archived: false },
+        { id: 45, name: 'Bakery', kind: 'EXPENSE', archived: false, parentId: 41 },
       ],
     } })
     renderTab()
@@ -284,9 +287,10 @@ describe('HomeBankTab', () => {
     // The exact matches are chosen already; the account list offers only compatible ledgers.
     expect(combobox('sync.homebank.targetAccount')()).toHaveTextContent('Everyday')
     expect(await selectorOptions(combobox('sync.homebank.targetAccount'))).toHaveLength(1)
-    expect(combobox('sync.homebank.targetCategory')()).toHaveTextContent('Food')
-    // Archived, income and transfer categories of the same name are never offered.
-    expect(await selectorOptions(combobox('sync.homebank.targetCategory'))).toEqual(['Food'])
+    expect(targetCategory()).toHaveTextContent('Food')
+    // Archived, income and transfer categories of the same name are never offered; a sub-category
+    // names its parent.
+    expect(await selectorOptions(targetCategory)).toEqual(['Food', 'BakeryFood'])
   })
 
   it('warns on a parent kind mismatch and requires an explicit compatible category mapping', async () => {
@@ -318,9 +322,8 @@ describe('HomeBankTab', () => {
     off(importButton())
     // Matched but with no target yet: a missing choice, not the kind problem.
     expect(screen.getAllByText('sync.homebank.incomplete').length).toBeGreaterThan(0)
-    const target = combobox('sync.homebank.targetCategory')
-    expect(await selectorOptions(target)).toEqual(['Income target'])
-    await chooseSelectorOption(target, 'Income target')
+    expect(await selectorOptions(targetCategory)).toEqual(['Income target'])
+    await chooseSelectorOption(targetCategory, 'Income target')
     on(importButton())
 
     apiPost.mockResolvedValueOnce({ data: {
@@ -353,8 +356,8 @@ describe('HomeBankTab', () => {
     await uploadPreview()
 
     expect(screen.queryByText('sync.homebank.categoryParentKindMismatch')).not.toBeInTheDocument()
-    expect(combobox('sync.homebank.targetCategory')()).toHaveTextContent('Refunds')
-    expect(await selectorOptions(combobox('sync.homebank.targetCategory'))).toEqual(['Income target', 'Refunds'])
+    expect(targetCategory()).toHaveTextContent('Refunds')
+    expect(await selectorOptions(targetCategory)).toEqual(['Refunds', 'Income target'])
     on(importButton())
   })
 

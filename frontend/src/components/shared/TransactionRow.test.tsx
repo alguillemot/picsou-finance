@@ -1,8 +1,8 @@
 import '@testing-library/jest-dom/vitest'
 import { describe, it, expect, vi } from 'vitest'
 import { createEvent, fireEvent, render, screen } from '@testing-library/react'
-import type { Transaction } from '@/types/api'
-import { TransactionRow } from './TransactionRow'
+import type { Category, Transaction } from '@/types/api'
+import { TransactionRow, type CategoryColumn } from './TransactionRow'
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -177,5 +177,84 @@ describe('TransactionRow account name', () => {
 
     const { container } = render(<TransactionRow transaction={{ ...row, category: null }} hideAccount />)
     expect(container.querySelectorAll('p')).toHaveLength(1)
+  })
+})
+
+describe('TransactionRow category column', () => {
+  const categories = [{ id: 4, name: 'Food', kind: 'EXPENSE', parentId: null, sortOrder: 0, archived: false }] as Category[]
+  const column = (over: Partial<CategoryColumn> = {}): CategoryColumn => ({
+    categories, options: [{ value: '4', label: 'Food' }], onFile: vi.fn(), isCompact: false, ...over,
+  })
+  const picker = () => screen.getByRole('button', { name: /budget\.operations\.categoryOf/ })
+
+  it('names the Budget category and leaves the source wording out', () => {
+    render(
+      <TransactionRow
+        transaction={{ ...tx(-10), category: 'Bank wording', categoryId: 4, categoryName: 'Food' }}
+        hideAccount
+        categoryColumn={column()}
+      />,
+    )
+    expect(picker()).toHaveTextContent('Food')
+    expect(screen.queryByText('Bank wording')).not.toBeInTheDocument()
+  })
+
+  it('says an operation is still to classify, and keeps the source wording as the hint it is', () => {
+    render(<TransactionRow transaction={{ ...tx(-10), category: 'Bank wording' }} hideAccount categoryColumn={column()} />)
+    expect(picker()).toHaveTextContent('budget.transactions.toReview')
+    expect(screen.getByText('Bank wording')).toBeInTheDocument()
+  })
+
+  it('opens the operation from its name, and not from the category', () => {
+    const onClick = vi.fn()
+    const item = tx(-10)
+    const { container } = render(<TransactionRow transaction={item} onClick={onClick} categoryColumn={column()} />)
+    // A button holds no other control: the row itself is none here.
+    expect(container.querySelector('[role="button"]')).toBeNull()
+
+    fireEvent.keyDown(picker(), { key: 'Enter' })
+    fireEvent.keyDown(picker(), { key: ' ' })
+    fireEvent.click(picker())
+    expect(onClick).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Acme' }))
+    expect(onClick).toHaveBeenCalledExactlyOnceWith(item)
+  })
+
+  it('opens the operation from its badge too, which sits above the stretched name', () => {
+    const onClick = vi.fn()
+    const item = { ...tx(-10), budgetNeutral: true }
+    render(<TransactionRow transaction={item} onClick={onClick} categoryColumn={column()} />)
+    fireEvent.click(screen.getByText('accounts.notInBudget'))
+    expect(onClick).toHaveBeenCalledExactlyOnceWith(item)
+  })
+
+  it('names an operation the bank sent without a wording', () => {
+    render(<TransactionRow transaction={{ ...tx(-10), merchantLabel: null, description: '' }} onClick={vi.fn()} categoryColumn={column()} />)
+    expect(screen.getByRole('button', { name: 'admin.aiActivity.noLabel' })).toBeInTheDocument()
+  })
+
+  it('describes the name with the rest of the row, which tells two alike operations apart', () => {
+    const { unmount } = render(<TransactionRow transaction={tx(-10)} onClick={vi.fn()} categoryColumn={column()} />)
+    expect(screen.getByRole('button', { name: 'Acme' })).toHaveAccessibleDescription(/^-.*10[.,]00/)
+    unmount()
+
+    render(<TransactionRow transaction={{ ...tx(-10), budgetNeutral: true, isManual: true, category: 'Bank wording' }} hideAccount onClick={vi.fn()} categoryColumn={column()} />)
+    expect(screen.getByRole('button', { name: 'Acme' })).toHaveAccessibleDescription(/^accounts\.notInBudget accounts\.manual Bank wording -.*10[.,]00/)
+  })
+
+  it('shows the category of a row the Budget leaves out when it has one', () => {
+    render(
+      <TransactionRow transaction={{ ...tx(-10), categoryId: 4, categoryName: 'Food', budgetNeutral: true }} categoryColumn={column()} />,
+    )
+    expect(picker()).toHaveTextContent('Food')
+  })
+
+  it('keeps the column empty on a row the Budget leaves out, with its source wording', () => {
+    render(
+      <TransactionRow transaction={{ ...tx(-10), category: 'Bank wording', budgetNeutral: true }} hideAccount categoryColumn={column()} />,
+    )
+    expect(screen.queryByRole('button', { name: /categoryOf/ })).not.toBeInTheDocument()
+    expect(screen.getByText('Bank wording')).toBeInTheDocument()
   })
 })

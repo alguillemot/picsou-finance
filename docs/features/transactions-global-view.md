@@ -1,6 +1,6 @@
 # Global Transaction View & Transaction Component
 
-> Last updated: 2026-12-17
+> Last updated: 2027-01-01
 
 ## Summary
 
@@ -22,6 +22,13 @@ Props:
 - `onClick?: (tx: Transaction) => void`
 
 Displays: merchant avatar, name, category badge (plain text, not interactive), amount, "Manuel" badge. Full row is clickable when `onClick` is provided.
+
+- `categoryColumn?: CategoryColumn`: shows the Budget category between the name and the amount, in
+  the `CategoryCell` of the Operations table. The row then holds two controls, so it is no button
+  itself: the name is, stretched under the whole row, and the category sits above it. The source's
+  own `category` text gives way to the Budget's, and stays under the name of a row that has none. A
+  budget-neutral row without a category keeps the column empty, since the Budget never reads it
+  ("To classify" would ask for something that changes nothing); a category it has is shown.
 
 ### `TransactionDetailSheet` (`components/shared/TransactionDetailSheet.tsx`)
 
@@ -57,6 +64,15 @@ and merchant separately. All matches stay mounted for keyboard and browser searc
 Refactored to use `TransactionRow` + `TransactionDetailSheet`. Removes the inline category picker that was previously embedded. Retains: date grouping, search bar, Card wrapper (Astryx `Card`, `Heading` and search `TextInput`). When the card is shown with no rows (an account without transactions, or a search that matches nothing) it renders an `EmptyState` instead of a blank body.
 
 On an account's own page it gets `singleAccount`: it opens on the latest month with a transaction, the month named once above its first day, and a "Show <month>" button adds the previous month that has one; a search still looks through every month. Its rows get `hideAccount`. `hidesTitle` leaves the card's title to a tab that already names it (a livret's); its month headings then rise from level 3 to level 2, so the page's outline skips no level.
+
+On that page, from the `medium` width tier (`useWidthTier`, the card's own width, as in the
+Operations table), each row shows its Budget category and changes it in place through the same
+`onCategorize` as the detail sheet, Undo included. The column has a fixed width and the amounts a
+minimum one, so the categories line up from one row to the next, except beside an amount wider than
+that (seven figures), which is never cut. A phone keeps its rows as they were; a ledger whose every
+row is budget-neutral, without a category, has no column, nor has `CategoryDetailPage`, where it
+would repeat one value. A hidden account keeps the column and its "To classify": its operations stay
+out of the Budget while it is hidden, but their category counts once it is shown again.
 
 ## Fix — CategoryDetailPage
 
@@ -98,7 +114,7 @@ is `OperationsTab` (`pages/budget/OperationsTab.tsx`, pure helpers in `operation
 
 **To classify** (`CategorizeTab`): one row per operation without a category, avatar, title, day
 (written as on the Operations tab, `shortDay`) and amount, then the category field
-(`CategoryPicker`, shared with the Operations rows: a light button until first pressed, then the
+(`CategoryPicker`, shared with the Operations rows and built on `CategorySelector`: a light button until first pressed, then the
 Astryx `Selector`, a bottom sheet on a phone). Choosing a category is the whole gesture: the row
 leaves at once and is filed through `useCategorizeMany`; the notice says where it went and offers
 "Undo" (`categoryId: null`, the row comes back) and "Create a rule" (see `budget-rules.md`) for ten
@@ -119,7 +135,7 @@ upside down.
 
 **Filters:** one line under it: the search (the displayed label, the bank wording and the merchant
 name), then an account `Selector` and a category `Selector` (with a search, in sections Spending,
-Income, Savings and transfers; a sub-category names its parent under it). Below 36rem of tab width
+Income, Savings and transfers; a sub-category is indented and names its parent beside it). Below 36rem of tab width
 the search keeps its line beside a "Filters" button, which says how many filters are on
 ("Filters (1)"), and the two selectors, labelled, wait in a sheet with "Show operations" and, when
 one is set, "Clear filters": side by side they left 167px each at 375px, where "Toutes les

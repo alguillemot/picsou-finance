@@ -76,6 +76,10 @@ export const mockCategories: Category[] = [
   // Top-level, appended after the sub-categories so the index lookups above keep pointing at
   // Loyer/Énergie. No demo spend against it — it exists so the review inbox offers the choice.
   { id: 12, name: 'Impôts & taxes', kind: 'EXPENSE', color: '#a16207', icon: null, isDefault: true, archived: false, sortOrder: 11, parentId: null },
+  // A second parent, without demo spend either: the category lists show two families.
+  { id: 13, name: 'Santé', kind: 'EXPENSE', color: '#0d9488', icon: null, isDefault: false, archived: false, sortOrder: 12, parentId: null },
+  { id: 14, name: 'Médecin', kind: 'EXPENSE', color: '#2dd4bf', icon: null, isDefault: false, archived: false, sortOrder: 13, parentId: 13 },
+  { id: 15, name: 'Pharmacie', kind: 'EXPENSE', color: '#5eead4', icon: null, isDefault: false, archived: false, sortOrder: 14, parentId: 13 },
 ]
 
 /** Index lookups for the sub-categories appended above (kept readable for the spend tables). */

@@ -59,6 +59,11 @@ describe('ruleCategoryChoices', () => {
     expect(choices[0]).toEqual({ value: '5', label: 'Ancien' })
     expect(choices[1]).toEqual({ type: 'divider' })
   })
+
+  it('names the parent of an archived sub-category it keeps', () => {
+    const choices = ruleCategoryChoices([HOME, { ...RENT, archived: true }], rule(RENT.id, 'Loyer'), t)
+    expect(choices[0]).toEqual({ value: String(RENT.id), label: 'Loyer', description: 'Logement' })
+  })
 })
 
 describe('parentOptions', () => {

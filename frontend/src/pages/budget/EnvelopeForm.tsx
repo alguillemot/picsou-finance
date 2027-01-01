@@ -1,13 +1,13 @@
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Dialog } from '@astryxdesign/core/Dialog'
-import { Selector } from '@astryxdesign/core/Selector'
 import { DialogForm } from '@/components/shared/DialogForm'
 import { PrivateAmountField } from '@/components/shared/PrivateAmountField'
 import { useBudgets, useCategories, useCreateBudget, useUpdateBudget } from '@/features/budget/hooks'
 import { formatApiError } from '@/lib/errors'
 import { editableAmount, localeFromLanguage, parseAmount } from '@/lib/utils'
 import type { Budget } from '@/types/api'
+import { CategorySelector } from './CategorySelector'
 import { envelopeCategoryOptions } from './envelope-view'
 
 type FieldErrors = Partial<Record<'category' | 'limit', string>>
@@ -73,14 +73,10 @@ function EnvelopeFields({ editing, onOpenChange }: { editing: Budget | null; onO
       error={mutation.error ? formatApiError(mutation.error, t, 'common.error') : null}
     >
       {!editing && (
-        <Selector
+        <CategorySelector
           label={t('budget.envelope.category')}
           placeholder={t('budget.envelope.selectCategory')}
           width="100%"
-          presentation="adaptive"
-          hasSearch
-          searchPlaceholder={t('common.search')}
-          emptySearchText={t('common.noResults')}
           options={options}
           value={categoryId}
           onChange={(value) => { setCategoryId(value); setFieldErrors((e) => ({ ...e, category: undefined })) }}

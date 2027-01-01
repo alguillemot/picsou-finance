@@ -2,12 +2,12 @@ import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Dialog } from '@astryxdesign/core/Dialog'
 import { RadioList, RadioListItem } from '@astryxdesign/core/RadioList'
-import { Selector } from '@astryxdesign/core/Selector'
 import { TextInput } from '@astryxdesign/core/TextInput'
 import { DialogForm } from '@/components/shared/DialogForm'
 import { useCategories, useCreateRule, useUpdateRule } from '@/features/budget/hooks'
 import { formatApiError } from '@/lib/errors'
 import type { CategorizationRule, RuleMatchType } from '@/types/api'
+import { CategorySelector } from './CategorySelector'
 import { ruleCategoryChoices } from './manage-view'
 
 /** The criteria offered for a new rule. The multi-word ones come from the rule made on a row. */
@@ -94,14 +94,10 @@ function RuleFields({ editing, onOpenChange }: { editing: CategorizationRule | n
         ))}
       </RadioList>
 
-      <Selector
+      <CategorySelector
         label={t('budget.rule.category')}
         placeholder={t('budget.categorize.selectCategory')}
         width="100%"
-        presentation="adaptive"
-        hasSearch
-        searchPlaceholder={t('common.search')}
-        emptySearchText={t('common.noResults')}
         options={categoryChoices}
         value={categoryId == null ? undefined : String(categoryId)}
         onChange={(value) => { setCategoryId(Number(value)); clearError('category') }}

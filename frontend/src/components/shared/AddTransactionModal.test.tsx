@@ -360,6 +360,15 @@ describe('AddTransactionModal checks', () => {
     })))
   })
 
+  it('keeps the archived category an edited transaction is filed under', () => {
+    useCategories.mockReturnValue({ data: [{ id: 7, name: 'Courses', kind: 'EXPENSE', sortOrder: 0, archived: true }] } as never)
+    onTestFinished(() => { useCategories.mockReturnValue({ data: undefined }) })
+    render(<AddTransactionModal open onOpenChange={vi.fn()} accountId={1} accountType="CHECKING" onSubmit={vi.fn()}
+      initialValues={{ id: 1, date: '2026-10-01', description: 'Ligne', amount: 12, txType: 'DEPOSIT', categoryId: 7 }} />)
+
+    expect(screen.getByRole('button', { name: /budget\.recurring\.category/ })).toHaveTextContent('Courses')
+  })
+
   it('shows what the server said under the fields and stays open', async () => {
     const onOpenChange = vi.fn()
     const onSubmit = vi.fn().mockRejectedValue(new Error('Refusé'))

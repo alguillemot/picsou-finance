@@ -18,7 +18,8 @@ import type { AccountType, TransactionRequest } from '@/types/api'
 import { INVESTMENT_ACCOUNT_TYPES } from '@/lib/constants'
 import { useHoldingsWithLivePrices, usePreciousMetals } from '@/features/accounts/hooks'
 import { useCategories } from '@/features/budget/hooks'
-import { categoryOptions } from '@/pages/budget/operations'
+import { CategorySelector } from '@/pages/budget/CategorySelector'
+import { archivedOption, categoryOptions } from '@/pages/budget/operations'
 
 type InitialValues = TransactionRequest & { id?: number }
 
@@ -155,11 +156,17 @@ function TransactionForm({ onOpenChange, accountId, accountType, onSubmit, isLoa
     ...(ticker.trim() !== '' && !selectedProduct ? [{ value: ticker, label: ticker }] : []),
   ], [preciousMetals, selectedProduct, ticker])
 
-  const categoryChoices = useMemo<SelectorOptionType[]>(() => [
-    { value: NO_CATEGORY, label: t('budget.recurring.noCategory') },
-    { type: 'divider' },
-    ...categoryOptions(categories, t),
-  ], [categories, t])
+  const editedCategoryId = initialValues?.categoryId
+  const categoryChoices = useMemo<SelectorOptionType[]>(() => {
+    // An archived category is out of new choices, but the one being edited may still be filed there.
+    const archived = archivedOption(categories, editedCategoryId)
+    return [
+      { value: NO_CATEGORY, label: t('budget.recurring.noCategory') },
+      ...(archived ? [archived] : []),
+      { type: 'divider' },
+      ...categoryOptions(categories, t),
+    ]
+  }, [categories, editedCategoryId, t])
 
   /** What the fields say is wrong, before anything is sent: the browser's own checks are off. */
   function validate(): FieldErrors {
@@ -358,14 +365,10 @@ function TransactionForm({ onOpenChange, accountId, accountType, onSubmit, isLoa
             onChange={value => { setCashAmount(value); clearError('amount') }}
             status={errorStatus(fieldErrors.amount)}
           />
-          <Selector
+          <CategorySelector
             label={t('budget.recurring.category')}
             isOptional
             width="100%"
-            presentation="adaptive"
-            hasSearch
-            searchPlaceholder={t('common.search')}
-            emptySearchText={t('common.noResults')}
             options={categoryChoices}
             value={categoryId === '' ? NO_CATEGORY : String(categoryId)}
             onChange={value => setCategoryId(value === NO_CATEGORY ? '' : Number(value))}

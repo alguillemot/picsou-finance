@@ -14,7 +14,8 @@ import { formatApiError } from '@/lib/errors'
 import { editableAmount, localeFromLanguage, parseAmount } from '@/lib/utils'
 import type { RecurringCadence, RecurringSeries } from '@/types/api'
 import { CADENCE_LABEL_KEY } from './budget-meta'
-import { categoryOptions } from './operations'
+import { CategorySelector } from './CategorySelector'
+import { archivedOption, categoryOptions } from './operations'
 
 const CADENCES: RecurringCadence[] = ['WEEKLY', 'BIWEEKLY', 'MONTHLY', 'QUARTERLY', 'YEARLY']
 
@@ -74,10 +75,8 @@ function SeriesFields({ editing, onOpenChange }: { editing: RecurringSeries | nu
     const listed = categoryOptions(categories, t)
     // An archived category is out of new choices, but the series may still point at one: it
     // stays offered, or the field would show "no category" while saving the old id.
-    const archived = editing?.categoryId != null && (categories ?? []).some((c) => c.id === editing.categoryId && c.archived)
-      ? [{ value: String(editing.categoryId), label: editing.categoryName ?? String(editing.categoryId) }]
-      : []
-    return [{ value: NO_CATEGORY, label: t('budget.recurring.noCategory') }, ...archived, { type: 'divider' }, ...listed]
+    const archived = archivedOption(categories, editing?.categoryId)
+    return [{ value: NO_CATEGORY, label: t('budget.recurring.noCategory') }, ...(archived ? [archived] : []), { type: 'divider' }, ...listed]
   }, [categories, editing, t])
 
   function validate(): FieldErrors {
@@ -165,14 +164,10 @@ function SeriesFields({ editing, onOpenChange }: { editing: RecurringSeries | nu
         />
       </div>
 
-      <Selector
+      <CategorySelector
         label={t('budget.recurring.category')}
         isOptional
         width="100%"
-        presentation="adaptive"
-        hasSearch
-        searchPlaceholder={t('common.search')}
-        emptySearchText={t('common.noResults')}
         options={categoryChoices}
         value={categoryId === '' ? NO_CATEGORY : String(categoryId)}
         onChange={(value) => setCategoryId(value === NO_CATEGORY ? '' : Number(value))}

@@ -68,6 +68,23 @@ test.describe('Operations on a phone', () => {
     await main.getByRole('button', { name: /Amazon/ }).first().click()
     await expect(page.getByRole('dialog')).toContainText('Amazon')
   })
+
+  test('cuts a long sub-category name inside its row, after its parent\'s', async ({ page }) => {
+    await openOperations(page)
+    await page.getByRole('main').getByRole('button', { name: 'Filtres', exact: true }).click()
+    await page.getByRole('dialog', { name: 'Filtres' }).getByRole('button', { name: /Toutes les catégories/ }).click()
+
+    const row = page.getByRole('option', { name: /^Pharmacie/ })
+    const name = (await row.getByText('Pharmacie', { exact: true }).elementHandle())!
+    const parent = (await row.getByText('Santé', { exact: true }).elementHandle())!
+    // Written straight on the page: no demo category has a name that long.
+    await name.evaluate((el) => { el.textContent = 'A very long sub-category name '.repeat(3) })
+
+    const box = (await page.getByRole('option', { name: /^A very long/ }).boundingBox())!
+    const cut = (await name.boundingBox())!
+    expect(cut.x + cut.width).toBeLessThanOrEqual(box.x + box.width)
+    expect(await parent.evaluate((el) => el.getBoundingClientRect().width)).toBe(0)
+  })
 })
 
 // The operations still to classify: one choice files a row, the notice undoes it or makes a rule.
@@ -111,5 +128,92 @@ test.describe('Operations to classify', () => {
     await dialog.getByRole('button', { name: 'Créer la règle' }).click()
     await expect(dialog).toBeHidden()
     await expect(page.locator('[data-sonner-toast]').filter({ hasText: 'Règle créée' })).toBeVisible()
+  })
+})
+
+// The same control on an account's own page, in rows whose name opens the operation.
+test.describe("Categories on an account's page", () => {
+  const ledger = async (page: Page) => {
+    await login(page)
+    await page.goto('/accounts/4')
+    await expect(page.getByRole('main').getByRole('button', { name: /Amazon/ }).first()).toBeVisible()
+    return page.getByRole('main')
+  }
+
+  test.describe('on a wide screen', () => {
+    test.use({ viewport: { width: 1280, height: 900 } })
+
+    test('lines the categories up, and files one without opening the operation', async ({ page }) => {
+      const main = await ledger(page)
+      const pickers = main.getByRole('button', { name: /^Catégorie pour/ })
+      const lefts = await pickers.evaluateAll((all) => all.map((el) => Math.round(el.getBoundingClientRect().left)))
+      expect(lefts.length).toBeGreaterThan(1)
+      expect(new Set(lefts).size).toBe(1)
+
+      const category = main.getByRole('button', { name: /^Catégorie pour Amazon/ }).first()
+      await expect(category).toContainText('À classer')
+      await category.click()
+      await page.getByRole('option', { name: 'Courses', exact: true }).click()
+      await expect(category).toContainText('Courses')
+      await expect(page.getByRole('dialog', { name: 'Amazon' })).toHaveCount(0)
+      await page.getByRole('button', { name: 'Annuler' }).click()
+      await expect(category).toContainText('À classer')
+
+      // The keyboard goes from the name to its category; each answers Enter and Space for itself.
+      const name = main.getByRole('button', { name: 'Amazon', exact: true }).first()
+      const details = page.getByRole('dialog', { name: 'Amazon' })
+      for (const key of ['Enter', 'Space']) {
+        await page.reload()
+        await name.focus()
+        await page.keyboard.press(key)
+        await expect(details).toBeVisible()
+        await page.keyboard.press('Escape')
+        await expect(details).toBeHidden()
+
+        await name.focus()
+        await page.keyboard.press('Tab')
+        await expect(category).toBeFocused()
+        await page.keyboard.press(key)
+        await expect(page.getByRole('option', { name: 'Courses', exact: true })).toBeVisible()
+        await expect(details).toBeHidden()
+        await page.keyboard.press('Escape')
+      }
+
+      // The whole row still opens the operation: its amount is far from the name.
+      const amazon = (await name.boundingBox())!
+      const column = (await category.boundingBox())!
+      await page.mouse.click(column.x + column.width + 40, amazon.y + amazon.height / 2)
+      await expect(details).toBeVisible()
+    })
+  })
+
+  test.describe('on a tablet', () => {
+    test.use({ viewport: { width: 680, height: 900 } })
+
+    test('puts a badge under a name it leaves no room for', async ({ page }) => {
+      const main = await ledger(page)
+      await expect(main.getByRole('button', { name: /^Catégorie pour/ }).first()).toBeVisible()
+      const name = main.getByRole('button', { name: 'Agence Immo', exact: true }).first()
+      const before = (await name.boundingBox())!
+      // Written straight on the page: no demo row of this account is left out of the Budget.
+      await name.evaluate((el) => {
+        const badge = document.createElement('span')
+        badge.className = 'shrink-0 px-2 text-xs'
+        badge.textContent = 'Fuera del presupuesto, a mano'
+        el.after(badge)
+      })
+      const after = (await name.boundingBox())!
+      expect(after.width).toBeGreaterThanOrEqual(before.width)
+      expect(after.height).toBe(before.height)
+    })
+  })
+
+  test.describe('on a phone', () => {
+    test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
+
+    test('shows no category column', async ({ page }) => {
+      const main = await ledger(page)
+      await expect(main.getByRole('button', { name: /^Catégorie pour/ })).toHaveCount(0)
+    })
   })
 })

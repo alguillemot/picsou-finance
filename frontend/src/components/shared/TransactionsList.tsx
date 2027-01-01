@@ -9,10 +9,12 @@ import { TextInput } from '@astryxdesign/core/TextInput'
 import { MagnifyingGlass, Receipt } from '@phosphor-icons/react'
 import type { Category, Transaction } from '@/types/api'
 import { EmptyState } from '@/components/shared/EmptyState'
-import { TransactionRow } from '@/components/shared/TransactionRow'
+import { TransactionRow, type CategoryColumn } from '@/components/shared/TransactionRow'
 import { TransactionDetailSheet } from '@/components/shared/TransactionDetailSheet'
 import { capitalizeFirst, cn, getCachedDateTimeFormat, localeFromLanguage, toDate } from '@/lib/utils'
 import { transactionDescription } from '@/lib/transactions'
+import { useWidthTier } from '@/hooks/use-width-tier'
+import { categoryOptions, hasBudgetCategoryCell } from '@/pages/budget/operations'
 
 interface TransactionsListProps {
   transactions: Transaction[]
@@ -35,7 +37,8 @@ interface TransactionsListProps {
   /**
    * One account's own ledger: its name is left off every row, and the list opens on its latest
    * month, a button showing one more month at a time. A current account's whole history ran past
-   * 8,000px. A search still looks through every month.
+   * 8,000px. A search still looks through every month. Where there is room (not on a phone) and
+   * `categories` and `onCategorize` are given, each row also shows its Budget category.
    */
   singleAccount?: boolean
   /** Inside a tab that already reads "Transactions", the card does not say it again. */
@@ -71,6 +74,7 @@ export function TransactionsList({
   // account, so another account starts again on one month.
   const [monthsShown, setMonthsShown] = useState(1)
   const locale = localeFromLanguage(i18n.resolvedLanguage ?? i18n.language)
+  const [measure, tier] = useWidthTier<HTMLDivElement>()
   const handleCloseSheet = useCallback(() => setSelectedTx(null), [])
 
   const { filtered, showYear, grouped, sortedDates, months } = useMemo(() => {
@@ -107,6 +111,20 @@ export function TransactionsList({
       months: [...new Set(dates.map((date) => date.slice(0, 7)))],
     }
   }, [transactions, deferredSearch, locale, t, accountProvider])
+
+  // A ledger the Budget leaves out whole, with no category on any row, has no column to fill.
+  const showsCategories = singleAccount && tier !== 'narrow' && transactions.some(hasBudgetCategoryCell)
+  const categoryColumn = useMemo<CategoryColumn | undefined>(
+    () => (showsCategories && categories && onCategorize
+      ? {
+          categories,
+          options: categoryOptions(categories, t),
+          onFile: (tr, id) => onCategorize(tr, Number(id)),
+          isCompact: tier === 'medium',
+        }
+      : undefined),
+    [showsCategories, categories, onCategorize, tier, t],
+  )
 
   const paged = singleAccount && !deferredSearch
   const visibleMonths = paged ? months.slice(0, monthsShown) : months
@@ -150,20 +168,21 @@ export function TransactionsList({
                   onClick={setSelectedTx}
                   accountProvider={accountProvider}
                   hideAccount={singleAccount}
+                  categoryColumn={categoryColumn}
                 />
               ))}
             </div>
           </div>
         )
       })
-  }, [visibleMonths, sortedDates, grouped, locale, showYear, logoUrlFor, accountProvider, singleAccount, hidesTitle])
+  }, [visibleMonths, sortedDates, grouped, locale, showYear, logoUrlFor, accountProvider, singleAccount, hidesTitle, categoryColumn])
 
   if (transactions.length === 0 && !actions) return null
 
   return (
     <>
       <Card padding={5}>
-        <div className="flex flex-col gap-4">
+        <div ref={measure} className="flex flex-col gap-4">
           {(!hidesTitle || actions) && (
             <div className="flex flex-wrap items-center justify-between gap-2">
               {!hidesTitle && <Heading level={2}>{t('accounts.transactions')}</Heading>}

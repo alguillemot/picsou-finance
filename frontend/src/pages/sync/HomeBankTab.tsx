@@ -19,6 +19,8 @@ import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
 import { FactRow, FactTable } from '@/components/shared/FactTable'
 import { FileDropZone } from '@/components/shared/FileDropZone'
 import { useImportHomeBank, usePreviewHomeBank } from '@/features/homebank/hooks'
+import { CategorySelector } from '@/pages/budget/CategorySelector'
+import { categoryOptions } from '@/pages/budget/operations'
 import type {
   HomeBankAccountMapping,
   HomeBankAccountMappingAction,
@@ -422,17 +424,14 @@ export function HomeBankTab() {
                         />
                       )}
                       {mapping.action === 'MAP_EXISTING' && (
-                        <Selector
+                        <CategorySelector
                           id={`homebank-category-target-${index}`}
                           label={t('sync.homebank.targetCategory', { name: category.name })}
                           isLabelHidden
                           placeholder={t('sync.homebank.chooseCategory')}
-                          options={preview.existingCategories
-                            .filter(item => kindAccepts(category, item.kind) && !item.archived)
-                            .map(item => ({ value: String(item.id), label: item.name }))}
+                          options={categoryOptions(preview.existingCategories.filter(item => kindAccepts(category, item.kind)), t)}
                           value={mapping.targetCategoryId != null ? String(mapping.targetCategoryId) : undefined}
                           onChange={(value) => updateCategory(index, { targetCategoryId: value ? Number(value) : undefined })}
-                          presentation="adaptive"
                           width="100%"
                         />
                       )}

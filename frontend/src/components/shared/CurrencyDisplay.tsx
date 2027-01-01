@@ -3,6 +3,8 @@ import { signedAmountClass } from '@/lib/money'
 import { cn } from '@/lib/utils'
 
 interface CurrencyDisplayProps {
+  /** For an `aria-describedby` elsewhere. */
+  id?: string
   value: number
   currency?: string
   className?: string
@@ -27,6 +29,7 @@ interface CurrencyDisplayProps {
 }
 
 export function CurrencyDisplay({
+  id,
   value,
   currency,
   className,
@@ -46,7 +49,7 @@ export function CurrencyDisplay({
     : ''
 
   return (
-    <span className={cn('font-sans tabular-nums', className, signColor)}>
+    <span id={id} className={cn('font-sans tabular-nums', className, signColor)}>
       {sign}{formatted}
     </span>
   )
