@@ -146,8 +146,8 @@ export const trApi = {
     api.post<TrAuthInitResponse>('/tr/auth/reconnect', { pin }).then(r => r.data),
 
   /**
-   * With no `tan` the request stays open while the member confirms in the Trade Republic app
-   * (up to ~150 s), hence the long timeout. With a `tan` it answers at once.
+   * The request stays open while the member confirms in the Trade Republic app (up to ~150 s), hence
+   * the long timeout: with no `tan`, or after an authenticator code. Only the 4-digit code answers at once.
    */
   completeAuth: (processId: string, tan?: string) =>
     api

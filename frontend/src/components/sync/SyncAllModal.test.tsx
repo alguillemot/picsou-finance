@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReactNode } from 'react'
 import { SIDECAR_PROVIDER_TO_CONNECTOR_ID } from '@/lib/connector-report'
@@ -457,6 +457,55 @@ describe('SyncAllModal Trade Republic inline auth', () => {
     }
   })
 
+  it('keeps waiting when the phone drops the request of an authenticator code, until the session is there', async () => {
+    apiPost.mockImplementation((url: string) => url === '/tr/auth/initiate'
+      ? Promise.resolve({
+          data: { processId: 'process-123', flow: 'authenticator', countdownInSeconds: 120, startedAt: '2026-07-08T08:00:00Z' },
+        })
+      : Promise.reject(new Error('Network Error')))
+    renderModal()
+    await openTrFormAndFillCredentials()
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'sync.tr.connect' }))
+      fireEvent.change(await screen.findByLabelText('sync.tr.authenticatorCode'), { target: { value: '123456' } })
+      fireEvent.click(screen.getByRole('button', { name: 'sync.tr.connect' }))
+      await vi.advanceTimersByTimeAsync(6_000)
+      expect(screen.getByLabelText('sync.tr.authenticatorCode')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'sync.tr.connect' })).toHaveAttribute('aria-busy', 'true')
+      expect(screen.queryByText(/sync\.tr\.errors\./)).not.toBeInTheDocument()
+
+      trStatus = { ...TR_NO_SESSION, isActive: true, syncStatus: 'RUNNING', connectedAt: '2026-07-08T08:01:00Z' }
+      await vi.advanceTimersByTimeAsync(3_000)
+      await waitFor(() => expect(screen.queryByLabelText('sync.tr.authenticatorCode')).not.toBeInTheDocument())
+      expect(screen.queryByText(/sync\.tr\.errors\./)).not.toBeInTheDocument()
+      expect(apiPost.mock.calls.filter(([url]) => url === '/tr/auth/complete')).toHaveLength(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('starts over when the confirmation of an authenticator code never came', async () => {
+    apiPost.mockImplementation((url: string) => url === '/tr/auth/initiate'
+      ? Promise.resolve({
+          data: { processId: 'process-123', flow: 'authenticator', countdownInSeconds: 120, startedAt: '2026-07-08T08:00:00Z' },
+        })
+      : Promise.reject(new Error('Network Error')))
+    renderModal()
+    await openTrFormAndFillCredentials()
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'sync.tr.connect' }))
+      fireEvent.change(await screen.findByLabelText('sync.tr.authenticatorCode'), { target: { value: '123456' } })
+      fireEvent.click(screen.getByRole('button', { name: 'sync.tr.connect' }))
+      await vi.advanceTimersByTimeAsync(153_000)
+      expect(await screen.findByText('sync.tr.errors.appValidationTimeout')).toBeInTheDocument()
+      expect(screen.getByLabelText('sync.tr.pin')).toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('leaves a new attempt alone when the wait of the abandoned one is over', async () => {
     const answers = [
       { processId: 'process-1', flow: 'confirmInApp', countdownInSeconds: 120, startedAt: '2026-07-08T08:00:00Z' },
@@ -483,6 +532,71 @@ describe('SyncAllModal Trade Republic inline auth', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('leaves the code of a new attempt alone when the request of the abandoned one is lost afterwards', async () => {
+    const answers = [
+      { processId: 'process-1', flow: 'confirmInApp', countdownInSeconds: 120, startedAt: '2026-07-08T08:00:00Z' },
+      { processId: 'process-2', flow: 'authenticator', countdownInSeconds: 120, startedAt: '2026-07-08T08:01:00Z' },
+    ]
+    let loseFirst: (error: Error) => void = () => {}
+    apiPost.mockImplementation((url: string, body: { processId?: string }) => {
+      if (url === '/tr/auth/initiate') return Promise.resolve({ data: answers.shift() })
+      return new Promise((_, reject) => {
+        if (body.processId === 'process-1') loseFirst = reject
+      })
+    })
+    renderModal()
+    await openTrFormAndFillCredentials()
+    fireEvent.click(screen.getByRole('button', { name: 'sync.tr.connect' }))
+    expect(await screen.findByText('sync.tr.appConfirmPrompt')).toBeInTheDocument()
+    await openTrFormAndFillCredentials()
+    fireEvent.click(screen.getByRole('button', { name: 'sync.tr.connect' }))
+    const code = await screen.findByLabelText('sync.tr.authenticatorCode')
+
+    await act(async () => loseFirst(new Error('Network Error')))
+    expect(screen.queryByText(/sync\.tr\.errors\./)).not.toBeInTheDocument()
+    fireEvent.change(code, { target: { value: '123456' } })
+    fireEvent.click(screen.getByRole('button', { name: 'sync.tr.connect' }))
+    await waitFor(() => expect(apiPost).toHaveBeenCalledWith(
+      '/tr/auth/complete', { processId: 'process-2', tan: '123456' }, expect.any(Object),
+    ))
+  })
+
+  it('lets a new attempt start after a cancelled one, whose late refusal no longer reaches the form', async () => {
+    let started = 0
+    const refuse: Record<string, (error: unknown) => void> = {}
+    apiPost.mockImplementation((url: string, body: { processId: string }) => {
+      if (url === '/tr/auth/initiate') {
+        started += 1
+        return Promise.resolve({
+          data: { processId: `process-${started}`, flow: 'authenticator', countdownInSeconds: 120, startedAt: '2026-07-08T08:00:00Z' },
+        })
+      }
+      return new Promise((_, reject) => { refuse[body.processId] = reject })
+    })
+    const sendCode = async (code: string) => {
+      await openTrFormAndFillCredentials()
+      fireEvent.click(screen.getByRole('button', { name: 'sync.tr.connect' }))
+      fireEvent.change(await screen.findByLabelText('sync.tr.authenticatorCode'), { target: { value: code } })
+      fireEvent.click(screen.getByRole('button', { name: 'sync.tr.connect' }))
+    }
+    const timedOut = { response: { status: 504, data: { code: 'APP_VALIDATION_TIMEOUT', detail: 'timeout' } } }
+    renderModal()
+
+    await sendCode('111111')
+    await waitFor(() => expect(refuse).toHaveProperty('process-1'))
+    fireEvent.click(screen.getByRole('button', { name: 'common.cancel' }))
+    await sendCode('222222')
+    await waitFor(() => expect(refuse).toHaveProperty('process-2'))
+
+    fireEvent.click(screen.getByRole('button', { name: 'common.cancel' }))
+    await act(async () => {
+      refuse['process-1']!(timedOut)
+      refuse['process-2']!(timedOut)
+    })
+    expect(screen.queryByText(/sync\.tr\.errors\./)).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('sync.tr.pin')).not.toBeInTheDocument()
   })
 
   it('moves to the TAN step without an error message when initiation succeeds', async () => {

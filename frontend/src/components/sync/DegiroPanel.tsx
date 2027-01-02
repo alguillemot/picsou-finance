@@ -104,9 +104,9 @@ export function DegiroPanel({ onConnected }: DegiroPanelProps = {}) {
     setTotpCode("")
   }
 
-  const watchLostConfirmation = useLostConfirmation(authState === "AWAITING_APPROVAL")
+  const { follow } = useLostConfirmation(authState === "AWAITING_APPROVAL")
   /** `before`: the session read before this login. It stays active until the new one replaces it. */
-  const watchLostApproval = (before: DegiroSessionStatus | undefined) => watchLostConfirmation({
+  const watchLostApproval = (before: DegiroSessionStatus | undefined) => follow({
     readStatus: async timeoutMs => {
       const now = await degiroApi.getStatusWithin(timeoutMs)
       // Over a session still active, only the first import of the new one shows that it is there.
