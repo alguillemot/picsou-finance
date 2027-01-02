@@ -17,6 +17,7 @@ mod cmes;
 mod corum;
 mod degiro;
 mod euro_info;
+mod external;
 mod fortuneo;
 pub(crate) mod lbp;
 mod natixis;
