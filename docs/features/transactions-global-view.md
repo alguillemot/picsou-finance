@@ -1,6 +1,6 @@
 # Global Transaction View & Transaction Component
 
-> Last updated: 2026-12-17
+> Last updated: 2027-01-01
 
 ## Summary
 
@@ -70,7 +70,9 @@ Query params:
 - `from` (ISO date, required)
 - `to` (ISO date, required)
 - `accountId` (integer, optional)
-- `categoryId` (integer, optional)
+- `categoryId` (integer, optional): a parent category brings the operations of its sub-categories
+  too, archived ones included, as its page (`GET /api/spending/category/{id}`) does. The MCP tool
+  `list_budget_transactions` keeps to the category asked for.
 
 Returns `Transaction[]` sorted by date DESC. Scoped to the authenticated user — no cross-user access.
 Budget-neutral rows (`budgetNeutral: true`, e.g. a CORUM Life coupon or fee) are never returned,
@@ -161,7 +163,7 @@ nothing.
 **Peer loans:** from the detail sheet a cash outflow can become a loan to a relative and a cash
 inflow a repayment of one (`CreatePeerLoanDialog`, `AssignRepaymentDialog`), as before.
 
-In demo mode `GET /transactions` is served by `mockTransactionSearch` (`demo/data/budget.ts`), which filters the shared ledger like the repository query. The ledger covers every month since January, including salary, categorized spending, and the current cycle's review inbox. Date bounds are inclusive, account and category filters are exact, and results are sorted newest first. A category picked through the demo `PUT /transactions/:id/category` stays visible in transaction searches for the rest of the session.
+In demo mode `GET /transactions` is served by `mockTransactionSearch` (`demo/data/budget.ts`), which filters the shared ledger like the repository query. The ledger covers every month since January, including salary, categorized spending, and the current cycle's review inbox. Date bounds are inclusive, the account filter is exact, a parent category brings its sub-categories, and results are sorted newest first. A category picked through the demo `PUT /transactions/:id/category` stays visible in transaction searches for the rest of the session.
 
 Every demo ledger row belongs to the main checking account. Its account view uses the same search, so it agrees with the global results and the spending breakdown. `categorizeDemoTransaction` replaces the ledger row, and the review inbox derives its rows from the updated ledger. Categorization therefore appears in both transaction views and budget summaries after a refetch, while previous responses stay unchanged.
 

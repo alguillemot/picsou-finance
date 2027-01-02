@@ -94,7 +94,25 @@ async fn search(
     let to = params.required_date("to")?;
     let account_id = params.optional::<i64>("accountId")?;
     let category_id = params.optional::<i64>("categoryId")?;
-    let rows = repo::search(&state.db, auth.member_id, from, to, account_id, category_id).await?;
+    // A parent category brings its sub-categories, as its own page does.
+    let category_ids = match category_id {
+        Some(id) => {
+            let children = repo::children(&state.db, auth.member_id, id).await?;
+            let mut ids = vec![id];
+            ids.extend(children.iter().map(|c| c.id));
+            Some(ids)
+        }
+        None => None,
+    };
+    let rows = repo::search(
+        &state.db,
+        auth.member_id,
+        from,
+        to,
+        account_id,
+        category_ids.as_deref(),
+    )
+    .await?;
     let refs = Refs::load(&state.db, &rows).await?;
     let ids: Vec<i64> = rows.iter().map(|t| t.id).collect();
     let mut links = peer_loan_links(&state, &ids).await?;

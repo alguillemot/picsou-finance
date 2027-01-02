@@ -62,6 +62,15 @@ describe('demo cross-account transaction search', () => {
     expect(await search({ from: '2000-01-01', to: '2000-01-31' })).toEqual([])
   })
 
+  it('brings the sub-categories of a parent category', async () => {
+    const parent = mockCategories.find((c) => mockCategories.some((child) => child.parentId === c.id))!
+    const subtree = mockCategories.filter((c) => c.id === parent.id || c.parentId === parent.id).map((c) => c.id)
+    const expected = (await search({ from, to })).filter((r) => r.categoryId != null && subtree.includes(r.categoryId))
+
+    expect(expected.some((r) => r.categoryId !== parent.id)).toBe(true)
+    expect(await search({ from, to, categoryId: parent.id })).toEqual(expected)
+  })
+
   it('lists every spending category, including uncategorized, with the same counts and amounts', async () => {
     const spent = mockSpendingByCategory('CYCLE').categories
     const rows = (await search(currentMonthRange(now))).filter((r) => r.amount < 0)

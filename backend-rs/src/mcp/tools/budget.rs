@@ -226,7 +226,9 @@ pub fn specs() -> Vec<ToolSpec> {
                 ),
                 (
                     "categoryId",
-                    prop_int("Restrict to this category id; omit for every category"),
+                    prop_int(
+                        "Restrict to this category id, its sub-categories left out (get_spending_category_detail includes them); omit for every category",
+                    ),
                     false,
                 ),
                 (
@@ -667,8 +669,10 @@ pub async fn call(
                     .collect();
                 to_json_text(&filtered)
             } else {
+                let category_ids = category_id.map(|id| [id]);
+                let category_ids = category_ids.as_ref().map(|ids| ids.as_slice());
                 let rows =
-                    repo::search(&state.db, auth.member_id, from, to, None, category_id).await?;
+                    repo::search(&state.db, auth.member_id, from, to, None, category_ids).await?;
                 let refs = Refs::load(&state.db, &rows).await?;
                 let out: Vec<_> = rows.iter().filter_map(|tx| refs.response(tx)).collect();
                 to_json_text(&out)

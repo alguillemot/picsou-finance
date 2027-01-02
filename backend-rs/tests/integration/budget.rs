@@ -1124,6 +1124,58 @@ async fn search_skips_hidden_accounts_unless_asked_and_requires_the_range() {
     );
 }
 
+#[tokio::test]
+async fn search_by_a_parent_category_lists_its_sub_categories_like_its_page() {
+    let c = ctx().await;
+    let checking = c.account("Courant", AccountType::Checking).await;
+    let leisure = c.category("Synthetic leisure", "EXPENSE", None).await;
+    let cinema = c
+        .category("Synthetic cinema", "EXPENSE", Some(leisure))
+        .await;
+    let other = c.category("Synthetic other", "EXPENSE", None).await;
+    let on_parent = c
+        .tx(&checking, "2026-01-02", "-10", "a", Some(leisure))
+        .await;
+    let on_child = c
+        .tx(&checking, "2026-01-03", "-20", "b", Some(cinema))
+        .await;
+    c.tx(&checking, "2026-01-04", "-30", "c", Some(other)).await;
+    c.tx(&checking, "2026-01-05", "-40", "d", None).await;
+    let found = async |category: i64| -> Vec<i64> {
+        c.get(&format!(
+            "/api/transactions?from=2026-01-01&to=2026-01-31&categoryId={category}"
+        ))
+        .await
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["id"].as_i64().unwrap())
+        .collect()
+    };
+    assert_eq!(found(leisure).await, [on_child, on_parent]);
+    assert_eq!(found(cinema).await, [on_child]);
+
+    // Archived, the sub-category still brings its operations.
+    let r = c
+        .client
+        .delete(&format!("/api/categories/{cinema}"))
+        .send()
+        .await;
+    assert_eq!(r.status, 204, "{}", r.text());
+    assert_eq!(found(leisure).await, [on_child, on_parent]);
+
+    // Another member's category brings nothing of theirs.
+    c.app.create_member("bob", "password-1234").await;
+    let bob = c.app.login("bob", "password-1234").await;
+    let r = bob
+        .get(&format!(
+            "/api/transactions?from=2026-01-01&to=2026-01-31&categoryId={leisure}"
+        ))
+        .send()
+        .await;
+    assert_eq!((r.status.as_u16(), r.json()), (200, json!([])));
+}
+
 /// #838: a hidden account (often a second connector's copy of a bank account) counts nowhere in
 /// the budget, so its rows stay out of the review queue, the rule preview and the rule pass.
 #[tokio::test]

@@ -678,18 +678,21 @@ export function mockBudgetSummaries(): Budget[] {
   })
 }
 
-// Search the shared ledger so the cycle, YTD, salary and review inbox keep their rows.
+// Search the shared ledger so the cycle, YTD, salary and review inbox keep their rows. A parent
+// category brings its sub-categories, as on the server.
 export function mockTransactionSearch(params: {
   from?: string
   to?: string
   accountId?: number | string
   categoryId?: number | string
 }): Transaction[] {
+  const categoryId = params.categoryId == null ? null : Number(params.categoryId)
+  const subtree = new Set(mockCategories.filter((c) => c.id === categoryId || c.parentId === categoryId).map((c) => c.id))
   return mockLedger
     .filter((tx) =>
       (!params.from || tx.date >= params.from) &&
       (!params.to || tx.date <= params.to) &&
       (params.accountId == null || tx.accountId === Number(params.accountId)) &&
-      (params.categoryId == null || tx.categoryId === Number(params.categoryId)))
+      (categoryId == null || (tx.categoryId != null && subtree.has(tx.categoryId))))
     .sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id)
 }

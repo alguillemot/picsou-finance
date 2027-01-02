@@ -2187,6 +2187,29 @@ async fn budget_tools_full_lifecycle_and_cross_scope_card_filtering() {
         )
         .await;
     assert_eq!(btxs.as_array().unwrap().len(), 1);
+    // The tool keeps to the category asked for: a parent does not bring its sub-categories.
+    let parent = mcp
+        .call_tool_json(
+            101,
+            "create_budget_category",
+            json!({ "name": "Synthetic parent", "kind": "EXPENSE", "color": "#22c55e" }),
+        )
+        .await;
+    let child = mcp.call_tool_json(
+        102,
+        "update_budget_category",
+        json!({ "categoryId": cat_id, "name": "Groceries", "kind": "EXPENSE", "color": "#22c55e", "parentId": parent["id"] }),
+    )
+    .await;
+    assert_eq!(child["parentId"], parent["id"]);
+    let of_parent = mcp
+        .call_tool_json(
+            103,
+            "list_budget_transactions",
+            json!({ "from": "2026-01-01", "to": "2026-01-31", "categoryId": parent["id"] }),
+        )
+        .await;
+    assert_eq!(of_parent, json!([]));
     let upd_btx = mcp
         .call_tool_ok(
             13,

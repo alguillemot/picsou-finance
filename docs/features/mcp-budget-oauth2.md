@@ -1,6 +1,6 @@
 # Feature: Budget + OAuth2 tools in MCP
 
-> Last updated: 2026-11-01
+> Last updated: 2027-01-02
 
 ## Context
 
@@ -34,7 +34,7 @@ Together they bring the MCP surface to feature parity with the Budget page's rea
 |-------|-------|------------|
 | `budget:categories-read` | `list_budget_categories`, `get_budget_category` | All member categories (seeded defaults + user-created). Returned with id, name, slug, color, parent_id. |
 | `budget:rules-read` | `list_budget_rules`, `get_budget_rule` | All member rules (USER and learned AUTO kinds). Never BRAND rows — the merchant KB is read-only knowledge. |
-| `budget:transactions-read` | `list_budget_transactions`, `get_spending_category_detail`, `preview_budget_rule` | Transactions filtered by optional category_id, date range, or uncategorized-only flag. Includes merchant_label, merchant_brand_id, category, and review status. `get_spending_category_detail` mirrors `GET /api/spending/category/{categoryId}`: total, per-sub-category split and the transaction rows of the category subtree, for a `CYCLE` or `YTD` period. `preview_budget_rule` mirrors `POST /api/categorization-rules/preview`: a dry run of a rule before `create_budget_rule`, returning the match count and up to 200 matching transactions, nothing written. |
+| `budget:transactions-read` | `list_budget_transactions`, `get_spending_category_detail`, `preview_budget_rule` | Transactions filtered by optional category_id, date range, or uncategorized-only flag; the category is taken alone, without its sub-categories, unlike `GET /api/transactions`. Includes merchant_label, merchant_brand_id, category, and review status. `get_spending_category_detail` mirrors `GET /api/spending/category/{categoryId}`: total, per-sub-category split and the transaction rows of the category subtree, for a `CYCLE` or `YTD` period. `preview_budget_rule` mirrors `POST /api/categorization-rules/preview`: a dry run of a rule before `create_budget_rule`, returning the match count and up to 200 matching transactions, nothing written. |
 | `budget:recurring-read` | `list_recurring_series`, `get_recurring_series`, `get_recurring_activity`, `get_recurring_calendar` | Recurring series (detected or declared): amount, cadence, last seen, confidence, runtime status. `get_recurring_activity` is the 60-day "what changed" feed (silent auto-confirms and price steps); `get_recurring_calendar` projects confirmed series over `horizonDays` (default 60). It adds credit-card payments due only when the key also holds `accounts:read`. |
 | `budget:envelopes-read` | `list_budget_envelopes`, `get_budget_envelope` | Spending envelopes + their allocations. A single envelope can be queried with its full subtree rollup (children's balances). |
 | `budget:dashboard-read` | `get_budget_dashboard`, `get_spending_by_category`, `get_cashflow`, `get_cashflow_flow` | Composed dashboard (same data as the Budget Overview page): hero "left to spend", mini Sankey flow, top-5 categories by spend, and 30-day upcoming subscriptions. The three others mirror `GET /api/spending/by-category` and `/api/cashflow{,/flow}` and return aggregates only: `period` is `CYCLE` (default) or `YTD`, `anchor` defaults to today. |

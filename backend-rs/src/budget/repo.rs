@@ -309,26 +309,27 @@ pub async fn changeable<'e>(db: impl DbExec<'e>, member_id: i64) -> sqlx::Result
     .await
 }
 
-/// searchByMember: hidden accounts are skipped unless asked for by id.
+/// searchByMember: hidden accounts are skipped unless asked for by id. `category_ids` are taken
+/// as they are: a caller that wants a parent's sub-categories lists them.
 pub async fn search<'e>(
     db: impl DbExec<'e>,
     member_id: i64,
     from: NaiveDate,
     to: NaiveDate,
     account_id: Option<i64>,
-    category_id: Option<i64>,
+    category_ids: Option<&[i64]>,
 ) -> sqlx::Result<Vec<Transaction>> {
     crate::db::query_as::<Transaction>(&format!(
         "SELECT {TX} {} WHERE a.member_id = $1 AND t.budget_neutral = false AND t.date BETWEEN $2 AND $3 \
          AND (($4::bigint IS NULL AND a.hidden = false) OR t.account_id = $4) \
-         AND ($5::bigint IS NULL OR t.category_id = $5) ORDER BY t.date DESC, t.id DESC",
+         AND ($5::bigint[] IS NULL OR t.category_id = ANY($5)) ORDER BY t.date DESC, t.id DESC",
         member_join()
     ))
     .bind(member_id)
     .bind(from)
     .bind(to)
     .bind(account_id)
-    .bind(category_id)
+    .bind(category_ids)
     .fetch_all(db)
     .await
 }
