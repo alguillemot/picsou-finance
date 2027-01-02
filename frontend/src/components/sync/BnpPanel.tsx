@@ -128,10 +128,18 @@ export function BnpPanel({ onConnected }: BnpPanelProps = {}) {
   const signIn = useSignInAgain(status.data?.isActive === true)
   const { connected, close: showSession, done: signedIn } = signIn
 
+  const webviewInProgress =
+    authState === "WEBVIEW_WAITING" || authState === "WEBVIEW_FETCHING"
+  const waiting =
+    authState === "AWAITING_APP" ||
+    authState === "AWAITING_CODE" ||
+    authState === "SENDING_CODE" ||
+    webviewInProgress
+
   const {
     error, setError, setLocalError, messageForCode, formatSyncError, formatError,
     statusError, visibleError, visibleErrorCode, canReportError,
-  } = useSidecarErrors("sync.bnp", status, signIn.signingIn)
+  } = useSidecarErrors("sync.bnp", status, signIn.signingIn, !connected && waiting)
 
   const startFirstSync = useCallback(() => {
     if (firstSyncStarted.current) return
@@ -499,13 +507,6 @@ export function BnpPanel({ onConnected }: BnpPanelProps = {}) {
 
   if (status.isLoading) return <Text type="supporting" color="secondary">{t("common.loading")}</Text>
 
-  const webviewInProgress =
-    authState === "WEBVIEW_WAITING" || authState === "WEBVIEW_FETCHING"
-  const waiting =
-    authState === "AWAITING_APP" ||
-    authState === "AWAITING_CODE" ||
-    authState === "SENDING_CODE" ||
-    webviewInProgress
   const keypadUp = authState === "KEYPAD" && pad !== null
   const showForm = !connected && !waiting && !keypadUp
   const pending =

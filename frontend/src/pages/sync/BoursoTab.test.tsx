@@ -70,7 +70,7 @@ describe('BoursoTab', () => {
 
     expect(await screen.findByText('sync.bourso.appValidationPrompt')).toBeInTheDocument()
     await vi.waitFor(() =>
-      expect(apiPost).toHaveBeenCalledWith('/bourso/auth/complete', { processId: 'p1' }),
+      expect(apiPost).toHaveBeenCalledWith('/bourso/auth/complete', { processId: 'p1' }, { timeout: 180_000 }),
     )
   })
 

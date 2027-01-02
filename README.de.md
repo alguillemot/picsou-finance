@@ -76,7 +76,7 @@ Auf Deutsch, Englisch, Französisch und Spanisch, im hellen und dunklen Modus.
 | | |
 |---|---|
 | **Banken** | Die meisten europäischen Banken über [Enable Banking](docs/INSTALL.md#enable-banking) (PSD2), vor allem US-Banken über SimpleFIN |
-| **Banken, direkt** (Sparkonten und Anlagen, die PSD2 auslässt) | American Express, Banque Populaire, BNP Paribas, BoursoBank, Caisse d’Epargne, CIC, Crédit Mutuel, Fortuneo, Hello bank!, La Banque Postale, Revolut, Wise und ab der nächsten Version Société Générale |
+| **Banken, direkt** (Sparkonten und Anlagen, die PSD2 auslässt) | American Express, Banque Populaire, BNP Paribas, BoursoBank, Caisse d’Epargne, CIC, Crédit Mutuel, Fortuneo, Hello bank!, La Banque Postale, Revolut, Société Générale, Wise |
 | **Broker** | Bourse Direct, DEGIRO, Interactive Brokers, Trade Republic, Yomoni |
 | **Mitarbeitersparpläne** | Amundi, Crédit Mutuel und CIC, Natixis Interépargne |
 | **SCPI und Crowdfunding** | CORUM, La Première Brique, Louve Invest, Sofidy |
@@ -137,4 +137,5 @@ in einem einzigen Docker-Image oder in einer Desktop-App mit [Tauri](https://tau
 
 ## Lizenz
 
-[Apache 2.0 mit der Commons Clause](LICENSE): frei für den persönlichen Gebrauch und für verwaltetes Hosting. Kommerzielle SaaS-Nutzung braucht eine Genehmigung.
+[AGPL-3.0](LICENSE): frei nutzbar, veränderbar und teilbar, solange die Versionen, die du weitergibst oder für andere
+hostest, ebenfalls offen bleiben. Ein Produkt mit geschlossenem Quellcode braucht eine [kommerzielle Lizenz](LICENSING.md).

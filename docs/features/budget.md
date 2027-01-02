@@ -137,8 +137,14 @@ calendar (`/recurring/calendar`):
 
 ```
 left so far = income − expenses − (saved − withdrawn) − (sent to other accounts − received from them)
-left at end = left so far + Σ signed recurring dues from today to the cycle's last day
+left at end = left so far + Σ adjusted signed dues from today to the cycle's last day
 ```
+
+For BPCE deferred-debit cards, the bank supplies the debit date on the imported purchases.
+The flow reports the net amount already counted in the selected cycle for the card and debit
+date. The projection deducts only the remaining part of that payment, while the calendar
+keeps the full amount. Purchases already stored before the update gain their debit date on
+the next sync that includes them.
 
 `left so far` is the flow diagram's unspent (or shortfall) node, so the figure and the diagram below
 it never disagree. The parts are tiles (`FactTable`) under the figure, each with its sign under its

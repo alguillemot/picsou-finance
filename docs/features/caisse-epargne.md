@@ -1,6 +1,6 @@
 # Feature: Caisse d'Epargne sync
 
-> Last updated: 2026-12-26
+> Last updated: 2027-01-02
 > Status: sidecar, backend and frontend are in the codebase. `docker/docker-compose.yml` runs the `caisse-epargne-auth` sidecar; `backend-rs/src/sidecars.tsv` gives the backend its URL. The user connects from the Sync page (Caisse d'Epargne tab) or the add-account modal: the bank's virtual keypad replaces the sign-in form, the user clicks their own digits, then approves in Sécur'Pass. There is no keypad table: the sidecar never maps a key image to a digit. Scheduled imports reuse the approved session while it remains valid. Tested offline only: no test covers a full login against the real bank, and the card-transaction `accountIds` is still unverified live (see the sidecar README).
 
 ## Scheduled imports
@@ -150,7 +150,9 @@ Each tick sends an independent status read with a 10-second timeout. Slow reads
 can finish without the next tick cancelling them, and a stalled read cannot
 block subsequent checks. Overlapping live responses still queue only one sync.
 If no active session appears, the panel shows the approval timeout and returns to the
-login form. Other completion errors are shown immediately.
+login form. Other completion errors are shown immediately. The panel's regular status read, every
+30 seconds, goes on during the approval; its failure shows no error (see
+[frontend-error-display.md](frontend-error-display.md#direct-bank-connector-failures)).
 
 Recovery never replays `/auth/initiate`, `/auth/keypad` or `/auth/complete`.
 Polling stops after 180 seconds. A read sent before that deadline can still confirm

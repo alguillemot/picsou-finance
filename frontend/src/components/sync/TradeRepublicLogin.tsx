@@ -41,6 +41,7 @@ export function TradeRepublicLogin({ onConnected, variant, maskedPhone = null }:
   const [processId, setProcessId] = useState<string | null>(null)
   const [codeLength, setCodeLength] = useState(TR_VERIFICATION_CODE_LENGTH)
   const [authenticator, setAuthenticator] = useState(false)
+  const [codeStartedAt, setCodeStartedAt] = useState<string>()
   const [reconnectDisabled, setReconnectDisabled] = useState(false)
   const [countdown, setCountdown] = useState(0)
   const { error: errorMsg, errorCode, setError: setErrorMsg } = useConnectorError()
@@ -60,9 +61,9 @@ export function TradeRepublicLogin({ onConnected, variant, maskedPhone = null }:
     onConnected?.()
   }
 
-  const watchLostConfirmation = useLostTrConfirmation(authState === 'AWAITING_APP')
+  const lostConfirmation = useLostTrConfirmation(authState !== 'IDLE')
 
-  /** With `startedAt`, there is no code: the request stays open until the member confirms in the app. */
+  /** `startedAt` comes with a login confirmed in the app, code or not: the request stays open until then. */
   function completeLogin(id: string, { code, startedAt }: { code?: string; startedAt?: string }) {
     completeMutation.mutate(
       { processId: id, tan: code },
@@ -70,10 +71,11 @@ export function TradeRepublicLogin({ onConnected, variant, maskedPhone = null }:
         onSuccess: finishLogin,
         onError: (err: unknown) => {
           if (startedAt !== undefined && isLostConfirmation(err)) {
-            watchLostConfirmation(startedAt, {
+            lostConfirmation.follow(startedAt, {
               onConnected: finishLogin,
               onTimeout: () => {
                 setErrorMsg(t('sync.tr.errors.appValidationTimeout'), 'APP_VALIDATION_TIMEOUT')
+                setTan('')
                 setProcessId(null)
                 setAuthState('IDLE')
               },
@@ -108,6 +110,8 @@ export function TradeRepublicLogin({ onConnected, variant, maskedPhone = null }:
     }
     const isAuthenticator = data.flow === 'authenticator'
     setAuthenticator(isAuthenticator)
+    // Trade Republic asks for a confirmation in its app after this code, and for none after the 4 digits.
+    setCodeStartedAt(isAuthenticator ? data.startedAt : undefined)
     setCodeLength(isAuthenticator ? TR_AUTHENTICATOR_CODE_LENGTH : TR_VERIFICATION_CODE_LENGTH)
     setAuthState('AWAITING_TAN')
   }
@@ -137,8 +141,18 @@ export function TradeRepublicLogin({ onConnected, variant, maskedPhone = null }:
 
   function handleTan(e: React.FormEvent) {
     e.preventDefault()
-    if (!processId || tan.length !== codeLength) return
-    completeLogin(processId, { code: tan })
+    if (!processId || tan.length !== codeLength || lostConfirmation.following) return
+    setErrorMsg(null)
+    completeLogin(processId, { code: tan, startedAt: codeStartedAt })
+  }
+
+  /** Leaves the attempt, whose end no longer reaches the form. */
+  function startOver() {
+    completeMutation.reset()
+    setTan('')
+    setProcessId(null)
+    setErrorMsg(null)
+    setAuthState('IDLE')
   }
 
   // Only dismiss the banner: the mutations' onError handlers already reset
@@ -182,7 +196,7 @@ export function TradeRepublicLogin({ onConnected, variant, maskedPhone = null }:
   const initiateSubmit = <ConnectorSubmit busy={initiatePending} label={t('sync.tr.connect')} layout="full" />
   const tanSubmit = (
     <ConnectorSubmit
-      busy={completeMutation.isPending}
+      busy={completeMutation.isPending || lostConfirmation.following}
       label={t('sync.tr.connect')} layout="full"
     />
   )
@@ -213,6 +227,7 @@ export function TradeRepublicLogin({ onConnected, variant, maskedPhone = null }:
     <form key="tan" onSubmit={handleTan} className="flex flex-col gap-4">
       {tanField}
       {tanSubmit}
+      <Button type="button" label={t('common.cancel')} variant="ghost" size="sm" width="100%" onClick={startOver} />
     </form>
   ) : (
     <form key="initiate" onSubmit={handleInitiate} className="flex flex-col gap-4">

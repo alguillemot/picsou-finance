@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react"
-import { User } from '@phosphor-icons/react'
+import { DeviceMobile, User } from '@phosphor-icons/react'
 import { useTranslation } from "react-i18next"
 import { Text } from "@astryxdesign/core/Text"
 import {
   ConnectorField, ConnectorNote, ConnectorSessionActions, ConnectorSignInCancel, ConnectorStatus, ConnectorSubmit,
+  ConnectorWaiting,
 } from "./ConnectorControls"
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog"
 import { ConnectorErrorCard } from "./ConnectorDiagnostic"
@@ -14,13 +15,20 @@ import {
   useInitiateDegiroAuth,
   useSyncDegiro,
 } from "@/features/sync/hooks"
+import { degiroApi } from "@/features/sync/api"
+import { syncKeys } from "@/features/sync/keys"
 import { useSignInAgain } from "@/features/sync/sign-in-again"
 import { useConnectorError } from "@/features/sync/use-connector-error"
+import { isLostConfirmation, useLostConfirmation } from "@/features/sync/use-lost-confirmation"
 import { extractTypedErrorCode } from "@/lib/connector-report"
 import { extractErrorMessage, getErrorDetail, getErrorStatus } from "@/lib/errors"
 import { formatDate } from "@/lib/utils"
+import type { DegiroSessionStatus } from "@/types/api"
 
-type AuthState = "IDLE" | "AWAITING_TOTP" | "ERROR"
+type AuthState = "IDLE" | "AWAITING_TOTP" | "AWAITING_APPROVAL" | "ERROR"
+
+/** How long the backend can still be waiting for the approval once its request was lost. */
+const LOST_APPROVAL_WAIT_MS = 160_000
 
 interface DegiroPanelProps {
   onConnected?: () => void
@@ -48,6 +56,7 @@ export function DegiroPanel({ onConnected }: DegiroPanelProps = {}) {
     if (httpStatus === 429) return t("sync.degiro.errors.tooManyAttempts")
     if (httpStatus === 401) return t("sync.degiro.errors.invalidCredentials")
     const detail = (getErrorDetail(value) ?? "").toLowerCase()
+    if (detail.includes("degiro app")) return t("sync.degiro.errors.notApproved")
     if (detail.includes("expired") || detail.includes("reconnect"))
       return t("sync.degiro.errors.sessionExpired")
     if (detail.includes("totp") || detail.includes("code"))
@@ -62,7 +71,10 @@ export function DegiroPanel({ onConnected }: DegiroPanelProps = {}) {
   if (confirmingDisconnect && (!connected || needsReauth) && !logout.isPending) {
     setConfirmingDisconnect(false)
   }
-  const statusError = status.isError ? formatError(status.error) : null
+  // While DEGIRO waits for the member, a failed status read says nothing of that login, and the retry of
+  // its card would give it up.
+  const waiting = authState !== "IDLE" && authState !== "ERROR"
+  const statusError = status.isError && !waiting ? formatError(status.error) : null
   const visibleError = error ?? statusError
   const visibleErrorCode = error
     ? errorCode
@@ -78,6 +90,68 @@ export function DegiroPanel({ onConnected }: DegiroPanelProps = {}) {
     notifyConnectedOnSuccess.current = false
     onConnected?.()
   }, [onConnected, connected])
+
+  const resetAuth = () => {
+    setAuthState("IDLE")
+    setProcessId(null)
+    setTotpCode("")
+  }
+
+  const failAuth = (message: string, code: string | null) => {
+    setError(message, code)
+    setAuthState("ERROR")
+    setProcessId(null)
+    setTotpCode("")
+  }
+
+  const { follow } = useLostConfirmation(authState === "AWAITING_APPROVAL")
+  /** `before`: the session read before this login. It stays active until the new one replaces it. */
+  const watchLostApproval = (before: DegiroSessionStatus | undefined) => follow({
+    readStatus: async timeoutMs => {
+      const now = await degiroApi.getStatusWithin(timeoutMs)
+      // Over a session still active, only the first import of the new one shows that it is there.
+      return { isActive: now.isActive && (!before?.isActive || now.lastSyncedAt !== before.lastSyncedAt) }
+    },
+    waitMs: LOST_APPROVAL_WAIT_MS,
+    refreshes: [syncKeys.degiro()],
+    onConnected: () => {
+      resetAuth()
+      setUsername("")
+      signIn.close()
+      // The session is stored before the first import ends, and the answer that says how it went is
+      // lost: import again, so that the account is there, or its error shown, before the panel closes.
+      sync.mutate(undefined, {
+        onSuccess: () => {
+          onConnected?.()
+          signIn.done()
+        },
+        onError: value => setError(formatError(value), extractTypedErrorCode(value)),
+      })
+    },
+    // The answer is lost, so a refusal and a failure after the approval look the same: blame neither.
+    onTimeout: () => failAuth(t("sync.degiro.errors.approvalUnconfirmed"), null),
+  })
+
+  const completeLogin = (id: string, code?: string) => {
+    const sessionBefore = status.data
+    setError(null)
+    complete.mutate(
+      { processId: id, code },
+      {
+        onSuccess: () => {
+          notifyConnectedOnSuccess.current = true
+          resetAuth()
+          setUsername("")
+          setPassword("")
+          signIn.done()
+        },
+        onError: value => {
+          if (code === undefined && isLostConfirmation(value)) watchLostApproval(sessionBefore)
+          else failAuth(formatError(value), extractTypedErrorCode(value))
+        },
+      },
+    )
+  }
 
   if (status.isLoading) {
     return <Text type="supporting" color="secondary">{t("common.loading")}</Text>
@@ -103,9 +177,7 @@ export function DegiroPanel({ onConnected }: DegiroPanelProps = {}) {
           connectorId="degiro"
           onRetry={() => {
             setError(null)
-            setAuthState("IDLE")
-            setProcessId(null)
-            setTotpCode("")
+            resetAuth()
             if (statusError) void status.refetch()
           }}
         />
@@ -146,9 +218,7 @@ export function DegiroPanel({ onConnected }: DegiroPanelProps = {}) {
           logout.mutate(undefined, {
             onSuccess: () => {
               setConfirmingDisconnect(false)
-              setAuthState("IDLE")
-              setProcessId(null)
-              setTotpCode("")
+              resetAuth()
             },
             onError: value => {
               setConfirmingDisconnect(false)
@@ -158,7 +228,7 @@ export function DegiroPanel({ onConnected }: DegiroPanelProps = {}) {
         }}
       />
 
-      {(!connected || needsReauth) && authState !== "AWAITING_TOTP" && (
+      {(!connected || needsReauth) && !waiting && (
         <form
           className="flex flex-col gap-4"
           onSubmit={event => {
@@ -169,17 +239,23 @@ export function DegiroPanel({ onConnected }: DegiroPanelProps = {}) {
               {
                 onSuccess: result => {
                   setPassword("")
-                  if (result.totpRequired) {
+                  if (result.totpRequired || result.approvalRequired) {
                     if (!result.processId) {
                       // Shouldn't happen — the adapter rejects a blank processId before
-                      // reporting totpRequired. Guarded anyway: without it a malformed
-                      // response strands the user on a TOTP prompt that can never submit.
+                      // reporting a second factor. Guarded anyway: without it a malformed
+                      // response strands the user on a step that can never complete.
                       setError(t("sync.degiro.errors.serverError"), "INTERNAL_ERROR")
                       setAuthState("ERROR")
                       return
                     }
                     setProcessId(result.processId)
-                    setAuthState("AWAITING_TOTP")
+                    if (result.totpRequired) {
+                      setAuthState("AWAITING_TOTP")
+                      return
+                    }
+                    // Nothing to type: the request stays open while the member approves.
+                    setAuthState("AWAITING_APPROVAL")
+                    completeLogin(result.processId)
                     return
                   }
                   notifyConnectedOnSuccess.current = true
@@ -209,33 +285,16 @@ export function DegiroPanel({ onConnected }: DegiroPanelProps = {}) {
         </form>
       )}
 
+      {!connected && authState === "AWAITING_APPROVAL" && (
+        <ConnectorWaiting icon={DeviceMobile} title={t("sync.degiro.approvalPrompt")} hint={t("sync.degiro.approvalHint")} />
+      )}
+
       {authState === "AWAITING_TOTP" && (
         <form
           className="flex flex-col gap-4"
           onSubmit={event => {
             event.preventDefault()
-            if (!processId) return
-            setError(null)
-            complete.mutate(
-              { processId, code: totpCode },
-              {
-                onSuccess: () => {
-                  notifyConnectedOnSuccess.current = true
-                  setAuthState("IDLE")
-                  setUsername("")
-                  setPassword("")
-                  setProcessId(null)
-                  setTotpCode("")
-                  signIn.done()
-                },
-                onError: value => {
-                  setError(formatError(value), extractTypedErrorCode(value))
-                  setAuthState("ERROR")
-                  setProcessId(null)
-                  setTotpCode("")
-                },
-              },
-            )
+            if (processId) completeLogin(processId, totpCode)
           }}
         >
           <Text type="supporting" color="secondary">{t("sync.degiro.totpPrompt")}</Text>
@@ -247,7 +306,7 @@ export function DegiroPanel({ onConnected }: DegiroPanelProps = {}) {
         </form>
       )}
 
-      {signIn.cancel && !needsReauth && authState !== "AWAITING_TOTP" && !initiate.isPending && (
+      {signIn.cancel && !needsReauth && !waiting && !initiate.isPending && (
         <ConnectorSignInCancel onCancel={() => {
           setError(null)
           setAuthState("IDLE")
