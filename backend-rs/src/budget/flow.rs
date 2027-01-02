@@ -1,7 +1,7 @@
 //! CashflowFlowService: the income -> hub -> expense/savings Sankey, the ranked expense breakdown
 //! and one category's drill. Same range, transfer exclusion and sign split as CashflowService.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use axum::extract::State;
 use chrono::NaiveDate;
@@ -159,9 +159,16 @@ pub struct CashflowFlowResponse {
     pub transferred_out: Decimal,
     #[serde(with = "jdec")]
     pub transferred_in: Decimal,
+    /// Net spending already in this cycle, keyed by calendar series id and debit date.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub card_settlement_overlap: BTreeMap<String, CardSettlementOverlap>,
     pub nodes: Vec<FlowNode>,
     pub links: Vec<FlowLink>,
 }
+
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(transparent)]
+pub struct CardSettlementOverlap(#[serde(with = "jdec")] Decimal);
 
 struct NodeValue {
     node: FlowNode,
@@ -321,11 +328,22 @@ pub async fn flow(
     let mut expense = Tally::default();
     let mut total_income = Decimal::ZERO;
     let mut total_expense = Decimal::ZERO;
+    let mut card_settlement_overlap = BTreeMap::new();
     for tx in rows
         .iter()
         .filter(|tx| refs.accounts.contains_key(&tx.account_id) && !tx.is_transfer(&refs))
     {
         let category = tx.category(&refs);
+        let account = &refs.accounts[&tx.account_id];
+        if period == CashflowPeriod::Cycle
+            && let Some(due_date) = tx.card_settlement_due_date
+            && account.payment_due_date == Some(due_date)
+        {
+            let key = format!("{}:{due_date}", -tx.account_id);
+            let overlap: &mut CardSettlementOverlap =
+                card_settlement_overlap.entry(key).or_default();
+            overlap.0 -= tx.amount;
+        }
         if negative(tx.amount) {
             let magnitude = jdec::negate(tx.amount);
             total_expense += magnitude;
@@ -375,6 +393,7 @@ pub async fn flow(
             withdrawn: Decimal::ZERO,
             transferred_out: Decimal::ZERO,
             transferred_in: Decimal::ZERO,
+            card_settlement_overlap,
             nodes: Vec::new(),
             links: Vec::new(),
         });
@@ -442,6 +461,7 @@ pub async fn flow(
         withdrawn: total_withdrawn,
         transferred_out: transfer_out,
         transferred_in: transfer_in,
+        card_settlement_overlap,
         nodes,
         links,
     })

@@ -1,6 +1,6 @@
 # Feature: Crédit Mutuel / CIC Épargne Salariale sync
 
-> Last updated: 2026-12-25
+> Last updated: 2027-01-02
 
 ## Context
 
@@ -219,6 +219,8 @@ nor a code keeps its label slug as ticker and can still be asked.
 Mutuel by default, or CIC; brand names and hosts, not translated), then either a waiting state
 while the saver confirms on the phone or a field for the SMS code, depending on `mfaType`. Tab `cmes` on `/sync`.
 With `otpRetryable`, a wrong SMS code keeps the attempt and the panel stays on the code form.
+A status read that fails during either wait shows no error (see
+[frontend-error-display.md](frontend-error-display.md#direct-bank-connector-failures)).
 
 The "Sync all" modal lists CMES: a live session syncs in place (`POST /cmes/sync`), also from
 the "Sync all" button. An expired session signs in again from the dialog, including one whose first

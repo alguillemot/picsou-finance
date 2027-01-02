@@ -1180,6 +1180,36 @@ async fn an_expired_session_that_cannot_log_in_unattended_asks_to_reconnect() {
 }
 
 #[tokio::test]
+async fn a_login_picsou_cannot_finish_does_not_send_the_password_at_every_sync() {
+    for code in ["MFA_TYPE_UNSUPPORTED", "UPSTREAM_FORMAT_CHANGED"] {
+        let sidecar = MockServer::start().await;
+        expired_accounts(&sidecar).await;
+        fail(&sidecar, "/initiate", 502, json!({ "detail": code })).await;
+        let app = app_with_sidecar(URL, &sidecar).await;
+        let (client, member_id) = admin(&app).await;
+        store_session_with_credentials(&app, member_id).await;
+
+        for _ in 0..2 {
+            client.post("/api/bourso/sync").send().await;
+            settle(&app).await;
+        }
+
+        let after = status(&client).await;
+        assert_eq!(
+            (after["isActive"].clone(), after["lastSyncError"].clone()),
+            (json!(false), json!("SESSION_EXPIRED")),
+            "{code}"
+        );
+        let calls = sidecar.received_requests().await.unwrap();
+        assert_eq!(
+            calls.iter().filter(|r| r.url.path() == "/initiate").count(),
+            1,
+            "{code}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn rejected_stored_credentials_are_cleared() {
     let sidecar = MockServer::start().await;
     expired_accounts(&sidecar).await;

@@ -726,6 +726,7 @@ column	transaction	ai_confidence	int4
 column	transaction	ai_suggested_category_id	int8
 column	transaction	amount	numeric
 column	transaction	budget_neutral	bool
+column	transaction	card_settlement_due_date	date
 column	transaction	category	varchar
 column	transaction	category_id	int8
 column	transaction	category_manual	bool

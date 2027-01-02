@@ -68,7 +68,7 @@ separated by commas:
 | La Banque Postale | `lbp` | Chromium |
 | La Première Brique | `premiere-brique` | Camoufox |
 | Revolut | `revolut` | Firefox, which you drive from Picsou |
-| Société Générale (from the release after 1.3.17) | `sg` | Chromium |
+| Société Générale | `sg` | Chromium |
 | Trade Republic | `tr` | Chromium |
 | All of them | `all-connectors` | |
 

@@ -78,6 +78,9 @@ const V31_SG_SIDECAR_SESSION: &str = include_str!("migrations/V31__sg_sidecar_se
 
 const V32_RECURRING_DUE_MARGIN: &str = include_str!("migrations/V32__recurring_due_margin.sql");
 
+const V33_CARD_SETTLEMENT_DUE_DATE: &str =
+    include_str!("migrations/V33__card_settlement_due_date.sql");
+
 const V36_FORTUNEO_STORED_CREDENTIALS: &str =
     include_str!("migrations/V36__fortuneo_stored_credentials.sql");
 
@@ -368,6 +371,13 @@ pub fn migrations() -> Vec<SqliteMigration> {
             description: "recurring due margin",
             sql: V32_RECURRING_DUE_MARGIN,
             checksum: sha256_checksum(V32_RECURRING_DUE_MARGIN),
+            mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "33",
+            description: "card settlement due date",
+            sql: V33_CARD_SETTLEMENT_DUE_DATE,
+            checksum: sha256_checksum(V33_CARD_SETTLEMENT_DUE_DATE),
             mode: MigrationMode::Transactional,
         },
         SqliteMigration {

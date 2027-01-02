@@ -1,0 +1,1 @@
+- Count purchases on BPCE deferred-debit cards only once in the projected amount left.

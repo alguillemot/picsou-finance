@@ -1,6 +1,6 @@
 # Feature: La Banque Postale sync (sidecar, replaces Enable Banking)
 
-> Last updated: 2026-12-24 (life insurance cards and product label spelling)
+> Last updated: 2027-01-02 (a failed status read during the approval)
 > Status: 🟢 **Live-validated by the author on a test stack; the maintainer's
 > live run is still pending.** In November 2026 the bank moved its login to a
 > new app that shows the strong-authentication screens in place; see
@@ -409,7 +409,9 @@ layer is `httpx` cookie replay.
 - `components/sync/LbpPanel.tsx` — identifier form with the optional
   "remember the identifier" checkbox, shuffled keypad (labels and positions
   only), mobile-approval wait, status/sync/disconnect, first-sync orchestration
-  and recovery when the completion answer is lost.
+  and recovery when the completion answer is lost. A status read that fails
+  during the approval shows no error (see
+  [frontend-error-display.md](frontend-error-display.md#direct-bank-connector-failures)).
 - `pages/sync/LbpTab.tsx`, the `lbp` entry in `features/sync/providers.ts`,
   `features/sync/api.ts`, `features/sync/keys.ts`, `types/api.ts`, and the
   `sync.lbp.*` keys in all four locales.

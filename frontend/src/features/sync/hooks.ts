@@ -12,6 +12,7 @@ import {
   cryptoWalletApi,
   finaryApi,
   amexApi,
+  boursoApi,
   revolutApi,
   degiroApi,
   ibkrApi,
@@ -22,6 +23,7 @@ import {
 } from './api'
 import { ACCOUNT_VIEWS, syncKeys } from './keys'
 import { sidecarProviders } from './providers'
+import { isNewSession } from './sign-in-again'
 import type {
   PanelProviderId,
   ProviderCompleteResult,
@@ -34,6 +36,7 @@ import type {
   SidecarProviderId,
 } from './providers'
 import type {
+  BoursoSessionStatus,
   ChainType,
   FinaryAccountMapping,
   FinaryImportRequest,
@@ -214,16 +217,19 @@ const TR_LOST_CONFIRMATION_WAIT_MS = 150_000
  * which stays active until the new one replaces it: an older session does not count.
  */
 export function useLostTrConfirmation(waiting: boolean) {
-  const watch = useLostConfirmation(waiting)
-  return (startedAt: string, handlers: LostConfirmationHandlers) => watch({
-    readStatus: async (timeoutMs) => {
-      const { isActive, connectedAt } = await trApi.getSessionStatusWithin(timeoutMs)
-      return { isActive: isActive && !!connectedAt && Date.parse(connectedAt) >= Date.parse(startedAt) }
-    },
-    waitMs: TR_LOST_CONFIRMATION_WAIT_MS,
-    refreshes: [syncKeys.tr(), ...ACCOUNT_VIEWS],
-    ...handlers,
-  })
+  const { follow, following } = useLostConfirmation(waiting)
+  return {
+    following,
+    follow: (startedAt: string, handlers: LostConfirmationHandlers) => follow({
+      readStatus: async (timeoutMs) => {
+        const { isActive, connectedAt } = await trApi.getSessionStatusWithin(timeoutMs)
+        return { isActive: isActive && !!connectedAt && Date.parse(connectedAt) >= Date.parse(startedAt) }
+      },
+      waitMs: TR_LOST_CONFIRMATION_WAIT_MS,
+      refreshes: [syncKeys.tr(), ...ACCOUNT_VIEWS],
+      ...handlers,
+    }),
+  }
 }
 
 export function useSyncTradeRepublic() {
@@ -310,6 +316,41 @@ export function useProviderComplete<I extends SidecarProviderId>(
         : { writesTo: queryKey, invalidates: [queryKey] }),
   })
   return mutate as UseMutationResult<ProviderCompleteResult<I>, Error, ProviderCompleteVars<I>>
+}
+
+/** The backend waits 150 s at most for the validation in the BoursoBank app. */
+const BOURSO_LOST_CONFIRMATION_WAIT_MS = 150_000
+
+/**
+ * Follows a BoursoBank login whose completion got no answer. `before` is the session read before that
+ * login: it stays active until the new one replaces it, so it does not count.
+ */
+export function useLostBoursoConfirmation(waiting: boolean) {
+  const queryClient = useQueryClient()
+  const { follow } = useLostConfirmation(waiting)
+  return (
+    before: BoursoSessionStatus | undefined,
+    { onConnected, onTimeout }: { onConnected: (session: BoursoSessionStatus) => void; onTimeout: () => void },
+  ) => {
+    let found: BoursoSessionStatus | undefined
+    follow({
+      readStatus: async (timeoutMs) => {
+        const now = await boursoApi.getStatusWithin(timeoutMs)
+        const isActive = isNewSession(before, now)
+        if (isActive) found = now
+        return { isActive }
+      },
+      waitMs: BOURSO_LOST_CONFIRMATION_WAIT_MS,
+      refreshes: [syncKeys.bourso()],
+      onConnected: () => {
+        if (!found) return
+        // As the lost answer would have: without it the sign-in form is back until the next read.
+        queryClient.setQueryData(syncKeys.bourso(), found)
+        onConnected(found)
+      },
+      onTimeout,
+    })
+  }
 }
 
 export function useProviderSync<I extends SidecarProviderId>(id: I): UseMutationResult<ProviderStatus<I>, Error, void> {
@@ -480,7 +521,7 @@ export function useInitiateDegiroAuth() {
 
 export function useCompleteDegiroAuth() {
   return useInvalidatingMutation({
-    mutationFn: ({ processId, code }: { processId: string; code: string }) =>
+    mutationFn: ({ processId, code }: { processId: string; code?: string }) =>
       degiroApi.completeAuth(processId, code),
     invalidates: [syncKeys.degiro(), ...ACCOUNT_VIEWS],
   })
