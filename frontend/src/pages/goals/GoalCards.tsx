@@ -45,7 +45,7 @@ export function GoalStateLabel({ state }: { state: SavingsGoalState }) {
  * A savings target's figures, on its card and at the head of its page: what is there, out of
  * what, then what to put aside each month until when, beside what actually goes in. The old card
  * showed the amount to the cent and a bar, and left the member to work out whether they were
- * keeping up; the next one said it in two sentences. The two monthly figures are now cells of a
+ * keeping up; the next one said it in two sentences. The two monthly figures are now tiles of a
  * table, side by side with a hairline between them, so they compare at a glance. A goal reached or
  * overdue keeps its sentence: it is news, not a figure.
  */
@@ -101,7 +101,7 @@ export function SavingsGoalSummary({ goal, today }: { goal: GoalProgress; today:
       </div>
       {sentence && <Text className="mt-3">{sentence}</Text>}
       {(asked || pace) && (
-        <FactTable className="mt-4" isPair>
+        <FactTable className="mt-4">
           {asked && <FactRow id={asked.id} label={asked.label} value={asked.value} />}
           {pace && <FactRow id="pace" label={t('goals.card.pace')} value={pace} />}
         </FactTable>

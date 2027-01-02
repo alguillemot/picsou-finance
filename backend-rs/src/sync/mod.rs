@@ -1,5 +1,6 @@
 //! Enable Banking, exchanges, wallets, IBKR, SimpleFIN, Wise, Louve, Finary sync (track T5).
 
+pub mod after_import;
 pub mod enable_banking;
 pub mod exchanges;
 pub mod finary;

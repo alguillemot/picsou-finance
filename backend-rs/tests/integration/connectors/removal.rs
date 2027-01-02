@@ -338,7 +338,7 @@ async fn disconnecting_while_a_login_stores_its_session_removes_that_session() {
         .unwrap();
     let storing = async {
         if app.state.db.is_sqlite() {
-            tokio::time::sleep(Duration::from_millis(50)).await;
+            app.wait_for_blocked(1).await;
         } else {
             tokio::time::timeout(DEADLINE, blocks_another(&mut login))
                 .await
@@ -547,7 +547,7 @@ async fn deleting_the_last_account_waits_for_a_sync_that_is_writing_it() {
         let writing = async {
             if app.state.db.is_sqlite() {
                 // One writer at a time there: the deletion cannot start before the commit.
-                tokio::time::sleep(Duration::from_millis(50)).await;
+                app.wait_for_blocked(1).await;
             } else {
                 tokio::time::timeout(DEADLINE, blocks_another(&mut sync))
                     .await
@@ -793,7 +793,7 @@ async fn a_token_sync_waits_for_the_removal_of_its_connection_and_writes_nothing
             .unwrap();
         let removing = async {
             if app.state.db.is_sqlite() {
-                tokio::time::sleep(Duration::from_millis(50)).await;
+                app.wait_for_blocked(1).await;
             } else {
                 tokio::time::timeout(DEADLINE, blocks_another(&mut removal))
                     .await

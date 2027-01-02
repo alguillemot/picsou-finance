@@ -1547,7 +1547,9 @@ export interface DegiroSessionStatus {
  */
 export type DegiroAuthInitResponse =
   | { totpRequired: true; processId: string }
-  | { totpRequired: false; processId: string | null }
+  /** The member approves in the DEGIRO app; `/complete` then waits for it and takes no code. */
+  | { totpRequired: false; approvalRequired: true; processId: string }
+  | { totpRequired: false; approvalRequired?: undefined; processId: string | null }
 
 export type BourseDirectSessionStatus = SidecarSessionStatusOf<BourseDirectErrorCode, SessionExpiry>
 
@@ -1615,6 +1617,22 @@ export type NatixisAuthInitResponse = SidecarAuthInitResponse<'SMS' | 'VOICE' | 
 
 /** La Première Brique: one sign-in call, no second factor; the answer is the session status. */
 export type PremiereBriqueSessionStatus = SidecarSessionStatusOf<PremiereBriqueErrorCode>
+
+/** The sign-in window of Picsou Desktop; the only place it exists. */
+export interface PremiereBriqueWebviewStartResponse {
+  processId: string
+  status: 'WAITING_LOGIN'
+}
+
+export interface PremiereBriqueWebviewStatusResponse {
+  status: 'WAITING_LOGIN' | 'SYNCING' | 'CANCELLED' | 'FAILED'
+  errorCode?: PremiereBriqueErrorCode
+  session?: PremiereBriqueSessionStatus
+}
+
+export interface PremiereBriqueWebviewCancelResponse {
+  cancelled: boolean
+}
 
 export type PremiereBriqueErrorCode =
   | 'INVALID_CREDENTIALS'
@@ -2209,6 +2227,7 @@ export interface FlowLink {
 }
 
 export interface CashflowFlowResponse {
+  cardSettlementOverlap?: Record<string, number>
   period: CashflowPeriod
   from: string
   to: string

@@ -11,6 +11,8 @@ use reqwest::StatusCode;
 use serde_json::{Value, json};
 
 use super::snapshot_hook::{d, envelope, points, push};
+use crate::connectors::support::{MONTHLY, series};
+use crate::native_sidecars_a::euro_info_login::capture_logs;
 
 struct Fixture {
     app: TestApp,
@@ -272,7 +274,7 @@ async fn a_category_filed_by_hand_while_a_snapshot_corrects_the_row_is_kept() {
         async {
             if sqlite {
                 // One writer: the member's request waits for this one too.
-                tokio::time::sleep(Duration::from_millis(300)).await;
+                f.app.wait_for_blocked(2).await;
             } else {
                 filed.notified().await;
             }
@@ -1674,4 +1676,60 @@ async fn what_a_position_paid_outside_the_contract_names_its_field() {
             .unwrap_or_default();
         assert!(message.contains(word), "{field}: {answer}");
     }
+}
+
+#[tokio::test]
+async fn the_operations_of_a_snapshot_reach_the_recurring_series() {
+    let f = fixture().await;
+    let monthly = MONTHLY
+        .iter()
+        .map(|date| operation(date, date, "-10.00", "OTHER", "SPOTIFY"))
+        .collect();
+    push_wallet(&f, Value::Array(monthly)).await;
+
+    assert_eq!(series(&f.app, &f.alice).await, ["SPOTIFY"]);
+}
+
+/// The snapshot holds the member and corrects a payment the detection has just linked, while the
+/// detection still has a series to start, which refers to the member.
+#[tokio::test]
+async fn a_snapshot_can_correct_a_payment_that_a_detection_is_linking() {
+    let (logs, _guard) = capture_logs();
+    let f = fixture().await;
+    let monthly = |label: &str, amount: &str| -> Vec<Value> {
+        let id = |date: &str| format!("{label}-{date}");
+        let dates = MONTHLY.iter();
+        dates
+            .map(|date| operation(&id(date), date, amount, "OTHER", label))
+            .collect()
+    };
+    let mut operations = monthly("SPOTIFY", "-10.00");
+    push_wallet(&f, json!(operations[..3])).await;
+    assert_eq!(series(&f.app, &f.alice).await, ["SPOTIFY"]);
+
+    let another_bank = f.app.state.connectors.jobs.under_way("another-bank");
+    operations.extend(monthly("NETFLIX", "-25.00"));
+    push_wallet(&f, json!(operations)).await;
+    let mut pause = f.app.state.db.begin().await.unwrap();
+    picsou::db::query(
+        "SELECT id FROM \"transaction\" WHERE external_id = 'SPOTIFY-2026-01-05' FOR UPDATE",
+    )
+    .execute(&mut pause)
+    .await
+    .unwrap();
+    drop(another_bank);
+    f.app.wait_for_blocked(1).await;
+
+    operations[3]["amount"] = json!("-10.10");
+    let corrected = wallet(json!(operations));
+    let release = async {
+        f.app.wait_for_blocked(2).await;
+        pause.rollback().await.unwrap();
+    };
+    let ((status, answer), ()) = tokio::join!(push(&f.app, &f.key, &corrected), release);
+
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(series(&f.app, &f.alice).await, ["NETFLIX", "SPOTIFY"]);
+    // PostgreSQL may also end the detection, which the next one makes up for.
+    assert!(!logs.text().contains("deadlock"), "{}", logs.text());
 }

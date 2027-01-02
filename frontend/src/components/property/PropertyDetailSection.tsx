@@ -116,7 +116,7 @@ export function PropertyDetailSection({ account }: PropertyDetailSectionProps) {
             />
           )}
           {metadata.category && (
-            <FactRow id="category" label={t('property.form.category')} value={t(`property.category.${metadata.category}`)} />
+            <FactRow id="category" wide label={t('property.form.category')} value={t(`property.category.${metadata.category}`)} />
           )}
           {metadata.surfaceArea != null && (
             // The unit with the number, not in the label as the form has it ("(m²)").

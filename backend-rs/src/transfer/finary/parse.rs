@@ -60,7 +60,7 @@ fn cell_string(row: &Row, col: u32) -> Result<Option<String>, Throws> {
         Some(Cell::Text(Some(text))) => Ok(Some(text.clone())),
         Some(Cell::Number(Some(number))) => Ok(Some(number.as_long().to_string())),
         Some(Cell::Text(None) | Cell::Number(None)) => Err(Throws),
-        Some(Cell::Other) | None => Ok(None),
+        Some(Cell::Other(_) | Cell::Formula(_)) | None => Ok(None),
     }
 }
 

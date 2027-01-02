@@ -6,7 +6,7 @@ mod java_double;
 mod matcher;
 mod parse;
 mod persist;
-mod xlsx;
+pub(crate) mod xlsx;
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -33,6 +33,7 @@ use crate::ledger::purchase_history;
 use crate::ledger::sync_values::java_is_blank;
 use crate::ledger::valuation;
 use crate::routes::Routes;
+use crate::sync::after_import;
 use crate::transfer::preview_store::PreviewStore;
 use crate::transfer::upload::{MAX_UPLOAD_BYTES, MultipartForm};
 
@@ -467,6 +468,7 @@ async fn execute(
     parsed: &ParsedData,
     req: &ImportRequest,
 ) -> AppResult<ImportResultResponse> {
+    let started = state.clock.now();
     members::find_by_id(&state.db, member_id)
         .await?
         .ok_or_else(|| AppError::NotFound("Family member not found".into()))?;
@@ -523,6 +525,7 @@ async fn execute(
         .prefetch(&needs, state.clock.today())
         .await;
     let mut tx = state.db.begin().await?;
+    members::lock_no_key(&mut tx, member_id).await?;
     for mapping in mappings {
         let Some(finary) = by_key.get(&mapping.key()).copied() else {
             continue;
@@ -592,6 +595,7 @@ async fn execute(
         });
     }
     tx.commit().await?;
+    after_import::run(state, member_id, started).await;
     Ok(result)
 }
 

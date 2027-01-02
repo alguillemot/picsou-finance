@@ -1,5 +1,6 @@
 //! The part of Apache POI's XSSF reader the Finary import relies on: sheets by name (case
-//! insensitive, as Workbook.getSheet), rows by index and each cell's POI type.
+//! insensitive, as Workbook.getSheet), rows by index and each cell's POI type. La Première
+//! Brique's exports (`native_sidecars::premiere_brique`) are read with it too.
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::{Cursor, Read};
@@ -17,15 +18,17 @@ const MAX_INFLATED_BYTES: u64 = 32 * 1024 * 1024;
 /// walked recursively, so an unbounded depth overflows the stack and aborts the process.
 const MAX_DEPTH: usize = 64;
 
-/// A cell as POI types it. A formula cell is Blank here: the import reads neither kind.
+/// A cell as POI types it. The Finary import reads `Other` and `Formula` as blank.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Cell {
     /// STRING; None when POI throws reading it (a shared-string index out of range).
     Text(Option<String>),
     /// NUMERIC; None when Double.parseDouble throws on the stored value.
     Number(Option<JavaDouble>),
-    /// BLANK, BOOLEAN, ERROR or FORMULA.
-    Other,
+    /// BLANK, BOOLEAN or ERROR, with the value stored in the file; None for a blank.
+    Other(Option<String>),
+    /// FORMULA, with its stored result; None when the program that wrote the file computed none.
+    Formula(Option<String>),
 }
 
 #[derive(Debug, Default)]
@@ -42,6 +45,11 @@ impl Sheet {
     pub fn row(&self, index: u32) -> Option<&BTreeMap<u32, Cell>> {
         self.rows.get(&index)
     }
+
+    /// The rows the sheet has, in order.
+    pub fn rows(&self) -> impl Iterator<Item = &BTreeMap<u32, Cell>> {
+        self.rows.values()
+    }
 }
 
 pub struct Workbook {
@@ -55,6 +63,14 @@ impl Workbook {
             .iter()
             .find(|(n, _)| super::java_equals_ignore_case(n, name))
             .map(|(_, s)| s)
+    }
+
+    /// The workbook's only sheet, None when it has several.
+    pub fn only_sheet(&self) -> Option<&Sheet> {
+        match self.sheets.as_slice() {
+            [(_, sheet)] => Some(sheet),
+            _ => None,
+        }
     }
 }
 
@@ -351,14 +367,16 @@ fn column_of(reference: &str) -> Option<u32> {
 }
 
 fn cell(c: &Node, shared: &[String]) -> Cell {
-    if c.child("f").is_some() {
-        return Cell::Other;
-    }
     let v = c.child("v").map(Node::text);
-    match c.attr("t").unwrap_or("n") {
+    let kind = c.attr("t").unwrap_or("n");
+    if c.child("f").is_some() {
+        // An empty text is a result, an empty number is none.
+        return Cell::Formula(v.filter(|v| kind == "str" || !v.trim().is_empty()));
+    }
+    match kind {
         "n" => match v {
             Some(v) => Cell::Number(java_double::parse(&v)),
-            None => Cell::Other,
+            None => Cell::Other(None),
         },
         "s" => Cell::Text(
             v.and_then(|v| v.trim().parse::<usize>().ok())
@@ -366,7 +384,7 @@ fn cell(c: &Node, shared: &[String]) -> Cell {
         ),
         "inlineStr" => Cell::Text(Some(c.child("is").map(rich_text).unwrap_or_default())),
         "str" => Cell::Text(Some(v.unwrap_or_default())),
-        _ => Cell::Other,
+        _ => Cell::Other(v),
     }
 }
 
@@ -481,6 +499,30 @@ mod tests {
         assert!(parse_xml(nested.as_bytes()).is_err());
         let workbook_like = format!("{}{}", "<a>".repeat(12), "</a>".repeat(12));
         assert!(parse_xml(workbook_like.as_bytes()).is_ok());
+    }
+
+    #[test]
+    fn a_formula_keeps_its_stored_result_and_tells_when_it_has_none() {
+        for (xml, read) in [
+            (
+                r#"<c><f>A1</f><v>250</v></c>"#,
+                Cell::Formula(Some("250".into())),
+            ),
+            (r#"<c><f>A1</f><v></v></c>"#, Cell::Formula(None)),
+            (r#"<c><f>A1</f></c>"#, Cell::Formula(None)),
+            (
+                r#"<c t="str"><f>A1</f><v></v></c>"#,
+                Cell::Formula(Some(String::new())),
+            ),
+            (
+                r#"<c t="e"><v>#REF!</v></c>"#,
+                Cell::Other(Some("#REF!".into())),
+            ),
+            (r#"<c s="1"/>"#, Cell::Other(None)),
+        ] {
+            let node = parse_xml(xml.as_bytes()).expect("a cell");
+            assert_eq!(cell(&node, &[]), read, "{xml}");
+        }
     }
 
     fn package(parts: &[(&str, &[u8])]) -> Vec<u8> {

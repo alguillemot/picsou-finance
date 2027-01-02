@@ -82,8 +82,9 @@ public gives that.
 
 - A new package may start private. Its owner then makes it public, once at each address
   ([how to check](../features/docker-deployment.md#two-addresses-since-the-move)).
-- The Compose files, the chart's defaults and the documentation still name the old address. They change once a
-  release exists at the new one.
+- The Compose files, the chart's defaults and the documentation kept the old address until a release existed at the
+  new one. They name the new one since 1.3.18 was published there. The versions before it were not copied to the new
+  address: running one takes the Compose files of its own tag.
 - Retiring the old address is deleting `old-address.yml`, `old_address.py` and `test_old_address.py`, then the
   secret. The maintainers decide when.
 - `.github/tests/test_old_address.py` runs the script against a fake registry and checks which runs start it.

@@ -17,7 +17,8 @@ use crate::error::{AppError, AppResult};
 use crate::ledger::accounts::{self, NewAccount};
 use crate::ledger::model::{Account, AccountType, Category, CategoryKind, NewTransaction};
 use crate::ledger::sync_values::java_is_blank;
-use crate::ledger::{categorize, manual_ledger, transactions, valuation};
+use crate::ledger::{categorize, manual_ledger, members, transactions, valuation};
+use crate::sync::after_import;
 use crate::transfer::preview_store::Entry;
 
 /// Keeps each ANY list well under what one statement should carry.
@@ -646,6 +647,7 @@ pub(super) async fn execute(
         .prefetch(&needs, state.clock.today())
         .await;
     let mut tx = state.db.begin().await?;
+    members::lock_no_key(&mut tx, member_id).await?;
     let mut resolved = resolve(&mut tx.as_handle(), budget, request, member_id).await?;
     if resolved.plan.large_deletion && !request.acknowledge_large_deletion {
         return Err(bad(format!(
@@ -826,6 +828,7 @@ pub(super) async fn execute(
     match outcome {
         Ok(result) => {
             store.complete(token, entry);
+            after_import::run(state, member_id, now).await;
             Ok(result)
         }
         Err(e) => {

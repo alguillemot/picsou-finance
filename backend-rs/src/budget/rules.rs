@@ -16,6 +16,7 @@ use crate::db::DbExec;
 use crate::error::{AppError, AppResult};
 use crate::http::json::{Errors, Json, Path, Validate};
 use crate::ledger::categorize::{self, Categorizable};
+use crate::ledger::members;
 use crate::ledger::model::{CategorizationRule, Category, RuleMatchType, RuleSource, Transaction};
 use crate::ledger::sync_values::java_trim;
 use crate::routes::Routes;
@@ -246,6 +247,8 @@ pub async fn recategorize_uncategorized(state: &AppState, member_id: i64) -> App
     let ctx = categorize::load_context(&state.db, kb, member_id, state.clock.now()).await?;
     let mut assigned = 0;
     let mut tx = state.db.begin().await?;
+    // A recurring detection takes the same rows in another order.
+    members::lock_no_key(&mut tx, member_id).await?;
     for mut row in repo::uncategorized(&mut tx, member_id).await? {
         let before = row.clone();
         let categorized = categorize::auto_categorize(&mut row, &ctx);

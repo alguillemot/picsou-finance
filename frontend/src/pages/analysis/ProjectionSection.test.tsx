@@ -1,4 +1,5 @@
 import '@testing-library/jest-dom/vitest'
+import { cloneElement, type ReactElement } from 'react'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
@@ -39,10 +40,13 @@ vi.mock('react-i18next', () => ({
   }),
 }))
 
-// Recharts measures its container, which jsdom reports as 0x0; the chart body is not what these
-// assertions are about.
+// Recharts measures its container, which jsdom reports as 0x0: given no size it draws nothing, and
+// most of these assertions are not about the chart's body. The one that is hands it a size.
+let chartSize: { width?: number; height?: number } = {}
 vi.mock('@/components/ui/chart', () => ({
-  ChartContainer: ({ children }: { children: React.ReactNode }) => <div data-slot="chart">{children}</div>,
+  ChartContainer: ({ children }: { children: ReactElement<{ width?: number; height?: number }> }) => (
+    <div data-slot="chart">{cloneElement(children, chartSize)}</div>
+  ),
   ChartTooltip: () => null,
   ChartTooltipContent: () => null,
 }))
@@ -154,11 +158,32 @@ describe('ProjectionSection', () => {
     expect(within(legend).getAllByRole('listitem').map((item) => item.textContent)).toEqual([
       'analysis.projection.series.reference',
       'analysis.projection.series.range',
+      'analysis.projection.series.gains',
       'analysis.projection.contributed',
     ])
     // No per-scenario switches any more: the range replaced the need to hide three curves to
     // compare two.
     expect(screen.queryByRole('button', { pressed: true })).not.toBeInTheDocument()
+  })
+
+  it('fills the chart from the axis to the curve, the gains standing on the payments', () => {
+    chartSize = { width: 800, height: 320 }
+    const { container } = renderProjection()
+    chartSize = {}
+
+    const band = (color: string) => container.querySelector(`.recharts-area-area[fill="var(--projection-${color})"]`)!
+    /** The corners of an area drawn over two dates, as Recharts writes them. */
+    const corners = (color: string) => band(color).getAttribute('d')!.match(/-?[\d.]+,-?[\d.]+/g)!
+    const curve = container.querySelector('.recharts-line-curve[stroke="var(--chart-1)"]')!.getAttribute('d')!
+    const [, paidEnd] = corners('paid')
+    const [, gainEnd] = corners('gain')
+
+    // Opaque, or the card would show through the middle of the chart again.
+    expect(band('paid')).toHaveAttribute('fill-opacity', '1')
+    expect(band('gain')).toHaveAttribute('fill-opacity', '1')
+    // No gap under the curve, and none between the two bands.
+    expect(curve.endsWith(gainEnd)).toBe(true)
+    expect(corners('gain').slice(2)).toContain(paidEnd)
   })
 
   it('asks for a plan rather than drawing a flat line at zero', () => {

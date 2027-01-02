@@ -448,6 +448,7 @@ pub async fn confirm_sync(
     )
     .await?;
     let mut tx = state.db.begin().await?;
+    members::lock_no_key(&mut tx, member_id).await?;
     if voluntary {
         for data in discovered.iter().filter(|d| is_selected(d)) {
             let forms = data
@@ -477,15 +478,7 @@ pub async fn confirm_sync(
     .await?;
     mark_session_synced(state, &mut tx.as_handle(), member_id).await?;
     tx.commit().await?;
-    crate::ledger::transfers::after_import(
-        &state.db,
-        &*state.ledger.dividends,
-        member_id,
-        started,
-        state.clock.today(),
-        state.clock.now(),
-    )
-    .await;
+    crate::sync::after_import::run(state, member_id, started).await;
     // The first import of a pocket writes one point dated today: back-propagate its 90-day window
     // right away instead of waiting for the next sync cycle. A failure is logged and never fails
     // the confirmation.

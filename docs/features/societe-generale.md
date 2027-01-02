@@ -1,6 +1,6 @@
 # Feature: Société Générale (SG) sync
 
-> Last updated: 2026-12-18
+> Last updated: 2027-01-02
 
 ## Context
 
@@ -22,7 +22,8 @@ request is sent.
 2. `sg-auth` opens the bank's own login page in Chromium, reads the shuffled keypad and clicks the
    digits: the page's script builds the sign-in request. The code is submitted exactly once.
 3. The sidecar asks for approval in the SG mobile app and `/api/sg/auth/complete` waits for it
-   (120 s). It then reads the account list in the same browser.
+   (120 s). It then reads the account list in the same browser. A status read that fails during the
+   wait shows no error (see [frontend-error-display.md](frontend-error-display.md#direct-bank-connector-failures)).
 4. Only the `sg.fr` cookies are kept, encrypted, in `sidecar_session` (`SOCIETE_GENERALE`).
 
 ### Data source
@@ -74,7 +75,8 @@ after login is reported as `SESSION_EXPIRED`.
 
 - `services/sg-auth/test_*.py` (synthetic JSON answers and fake browser lifecycle).
 - `backend-rs/tests/integration/connectors/sg.rs` (synthetic HTTP fixtures and synthetic IBANs).
-- `frontend/src/components/sync/SgPanel.test.tsx` (mandatory terms confirmation).
+- `frontend/src/components/sync/SgPanel.test.tsx` (mandatory terms confirmation) and
+  `SidecarSessionPanel.test.tsx` (the wait for the approval).
 
 ## References
 

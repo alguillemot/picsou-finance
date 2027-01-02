@@ -402,6 +402,23 @@ describe('RevolutTab', () => {
     expect(screen.queryByText('No response from the Revolut service. Please try again later.')).toBeNull()
   })
 
+  it('says Revolut cannot be reached when its sign-in window has no page to show', async () => {
+    apiGet.mockImplementation((url: string) => {
+      if (url === '/revolut/status') return Promise.resolve({ data: { connected: false, lastSyncedAt: null, webviewLoginSupported: true } })
+      if (url === '/revolut/webview/status/wv-revo-down') {
+        return Promise.resolve({ data: { status: 'FAILED', errorCode: 'UPSTREAM_UNAVAILABLE' } })
+      }
+      return Promise.reject(new Error(`unexpected ${url}`))
+    })
+    apiPost.mockResolvedValue({ data: { processId: 'wv-revo-down', status: 'WAITING_LOGIN' } })
+
+    renderTab()
+    fireEvent.click(await screen.findByRole('button', { name: 'sync.revolut.webview.connect' }))
+
+    expect(await screen.findByText('sync.revolut.errors.serverError', {}, { timeout: 5000 })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'sync.revolut.webview.connect' })).toBeEnabled()
+  })
+
   it('refreshes Revolut status when WebView polling ends with FAILED', async () => {
     let connected = true
     apiGet.mockImplementation((url: string) => {

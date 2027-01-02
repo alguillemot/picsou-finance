@@ -33,20 +33,23 @@ const WHOLE = { maximumFractionDigits: 0 }
 /**
  * One curve and one range rather than four lines: four greens a few points apart read as one
  * thick stroke, and the question a member brings ("how much, roughly?") has one answer and a
- * spread around it. The curve takes the ramp's deepest green; its range a lighter step of the same
- * ramp, as a wash with a fine edge on each side (the deepest green washed out read as grey, as the
- * payments do); the payments are a grey area under them, so the gap between the grey and the curve
- * reads as the gain. The member's own rate is drawn in ink, so it never reads as a scenario.
+ * spread around it.
+ *
+ * Everything under the curve is filled: the payments as a deep green ground, the gains in a
+ * lighter green from there up to the curve. Two areas drawn apart, with the card showing between
+ * them, looked like a chart with a hole in it, and the gain was the part nothing named. The range
+ * is a wash behind the bands, its two edges drawn over them: tinting the gains above its low edge
+ * made a third band that no legend entry named. The member's own rate is drawn in ink, so it never
+ * reads as a scenario.
  */
 const GREEN = 'var(--chart-1)'
+const CONTRIBUTED_COLOR = 'var(--projection-paid)'
+const GAINS_COLOR = 'var(--projection-gain)'
 const RANGE_GREEN = 'var(--chart-3)'
-const CONTRIBUTED_COLOR = 'var(--muted-foreground)'
 const CUSTOM_COLOR = 'var(--foreground)'
 /** Room for the first year's label, centred on the plot's left edge. */
 const LEFT_MARGIN = 16
-/** The payments' grey wash: enough to read as ground under the curve, not as a second series. */
-const CONTRIBUTED_WASH = 0.1
-/** The fine line along each edge of an area, so its outline holds where the wash is faint. */
+/** The fine line along each edge of the range, so its outline holds where the wash is faint. */
 const EDGE_OPACITY = 0.5
 
 interface Row {
@@ -55,6 +58,8 @@ interface Row {
   /** Lowest and highest scenario at that date: a range area takes the pair as its value. */
   range: [number, number]
   contributed: number
+  /** What the reference adds to the payments; never below zero, a loss having no area to fill. */
+  gains: number
   custom?: number
 }
 
@@ -75,6 +80,7 @@ function rowsOf(projection: Projection, customRate: number | null): Row[] {
       reference: point.valueEur,
       range: [Math.min(...values), Math.max(...values)],
       contributed: point.contributedEur,
+      gains: Math.max(0, point.valueEur - point.contributedEur),
       ...(custom ? { custom: custom[i]?.valueEur ?? 0 } : {}),
     }
   })
@@ -102,14 +108,15 @@ function ProjectionTooltip({ active, payload, label }: TooltipProps) {
     <ProjectionTooltipFrame label={dateLabel(String(label))}>
       <ProjectionTooltipLine swatch={<LineSwatch color={GREEN} />} name={t('analysis.projection.series.reference')} value={approx(row.reference)} />
       <ProjectionTooltipLine
-        swatch={<AreaSwatch color={RANGE_GREEN} />}
+        swatch={<RangeSwatch />}
         name={t('analysis.projection.series.range')}
         value={t('analysis.projection.rangeValue', { low: approx(row.range[0]), high: approx(row.range[1]) })}
       />
       {row.custom != null && (
         <ProjectionTooltipLine swatch={<LineSwatch color={CUSTOM_COLOR} isDashed />} name={t('analysis.projection.series.custom')} value={approx(row.custom)} />
       )}
-      <ProjectionTooltipLine swatch={<AreaSwatch color={CONTRIBUTED_COLOR} wash={CONTRIBUTED_WASH} />} name={t('analysis.projection.contributed')} value={whole(row.contributed)} />
+      <ProjectionTooltipLine swatch={<BandSwatch color={GAINS_COLOR} />} name={t('analysis.projection.series.gains')} value={approx(row.gains)} />
+      <ProjectionTooltipLine swatch={<BandSwatch color={CONTRIBUTED_COLOR} />} name={t('analysis.projection.contributed')} value={whole(row.contributed)} />
     </ProjectionTooltipFrame>
   )
 }
@@ -122,12 +129,13 @@ function LineSwatch({ color, isDashed = false }: { color: string; isDashed?: boo
   )
 }
 
-/**
- * An area's mark: its wash with the edge it is drawn with, as on the chart. The range's wash is
- * the theme's area opacity, as the value charts' (lighter on the dark card, where a light green
- * at the same opacity glares).
- */
-function AreaSwatch({ color, wash }: { color: string; wash?: number }) {
+/** A filled band's mark. */
+function BandSwatch({ color }: { color: string }) {
+  return <span aria-hidden="true" className="size-2.5 shrink-0 rounded-[2px]" style={{ backgroundColor: color }} />
+}
+
+/** The range's mark: its wash with the edge it is drawn with, as on the chart. */
+function RangeSwatch() {
   return (
     <svg width="12" height="12" aria-hidden="true" className="shrink-0">
       <rect
@@ -136,10 +144,9 @@ function AreaSwatch({ color, wash }: { color: string; wash?: number }) {
         width="11"
         height="11"
         rx="2.5"
-        fill={color}
-        fillOpacity={wash}
-        className={wash == null ? '[fill-opacity:var(--chart-area-opacity)]' : undefined}
-        stroke={color}
+        fill={RANGE_GREEN}
+        className="[fill-opacity:var(--chart-area-opacity)]"
+        stroke={RANGE_GREEN}
         strokeOpacity={EDGE_OPACITY}
       />
     </svg>
@@ -270,6 +277,7 @@ export function ProjectionSection() {
   const config = {
     reference: { label: t('analysis.projection.series.reference'), color: GREEN },
     range: { label: t('analysis.projection.series.range'), color: RANGE_GREEN },
+    gains: { label: t('analysis.projection.series.gains'), color: GAINS_COLOR },
     contributed: { label: t('analysis.projection.contributed'), color: CONTRIBUTED_COLOR },
     custom: { label: t('analysis.projection.series.custom'), color: CUSTOM_COLOR },
   } satisfies ChartConfig
@@ -304,7 +312,7 @@ export function ProjectionSection() {
       </li>
       {rates.length > 1 && (
         <li className="inline-flex items-center gap-1.5">
-          <AreaSwatch color={RANGE_GREEN} />
+          <RangeSwatch />
           {t('analysis.projection.series.range')}
         </li>
       )}
@@ -315,7 +323,11 @@ export function ProjectionSection() {
         </li>
       )}
       <li className="inline-flex items-center gap-1.5">
-        <AreaSwatch color={CONTRIBUTED_COLOR} wash={CONTRIBUTED_WASH} />
+        <BandSwatch color={GAINS_COLOR} />
+        {t('analysis.projection.series.gains')}
+      </li>
+      <li className="inline-flex items-center gap-1.5">
+        <BandSwatch color={CONTRIBUTED_COLOR} />
         {t('analysis.projection.contributed')}
       </li>
     </ul>
@@ -430,24 +442,17 @@ export function ProjectionSection() {
                         tickFormatter={money.tick}
                       />
                       <ChartTooltip cursor={{ stroke: 'var(--border)' }} content={<ProjectionTooltip />} />
-                      <Area
-                        type="monotone"
-                        dataKey="contributed"
-                        stroke={CONTRIBUTED_COLOR}
-                        strokeOpacity={EDGE_OPACITY}
-                        strokeWidth={1}
-                        fill={CONTRIBUTED_COLOR}
-                        fillOpacity={CONTRIBUTED_WASH}
-                        dot={false}
-                        activeDot={false}
-                      />
+                      <Area type="monotone" dataKey="range" stroke="none" fill={`url(#${washId})`} dot={false} activeDot={false} />
+                      {/* Stacked, so the gains start where the payments end: the curve is their sum. */}
+                      <Area type="monotone" dataKey="contributed" stackId="amount" stroke="none" fill={CONTRIBUTED_COLOR} fillOpacity={1} dot={false} activeDot={false} />
+                      <Area type="monotone" dataKey="gains" stackId="amount" stroke="none" fill={GAINS_COLOR} fillOpacity={1} dot={false} activeDot={false} />
                       <Area
                         type="monotone"
                         dataKey="range"
                         stroke={RANGE_GREEN}
                         strokeOpacity={EDGE_OPACITY}
                         strokeWidth={1}
-                        fill={`url(#${washId})`}
+                        fill="none"
                         dot={false}
                         activeDot={false}
                       />

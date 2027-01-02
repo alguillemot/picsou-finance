@@ -147,9 +147,9 @@ export function AccountsSummaryCard({
         {/* The selection's own figures, below the curve and named: a gain counts since the money
             went in, not over the period, and must never read as the period's change. */}
         {facts.length > 0 && (
-          <div className="border-t border-border pt-4">
+          <div>
             {/* A gain's share stays in brackets after it, as the change above the curve reads; in
-                a narrow cell it goes under the amount, and neither is ever cut in two. */}
+                a narrow tile it goes under the amount, and neither is ever cut in two. */}
             <FactTable>
               {facts.map((fact) => {
                 const tone = cn(fact.sign != null && signedAmountClass(fact.sign))

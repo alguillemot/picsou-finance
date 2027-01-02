@@ -16,6 +16,7 @@ from export_parser import (
     RENTAL_SHEET,
     SCHEDULE_SHEET,
     PortfolioFormatError,
+    empty_portfolio,
     parse_portfolio_export,
     parse_wallet_balance,
 )
@@ -65,6 +66,9 @@ def export(loans, schedule, rentals=()):
 
 
 class PortfolioExportTest(unittest.TestCase):
+    def test_no_file_reads_as_a_file_without_loans(self):
+        self.assertEqual(empty_portfolio(), parse_portfolio_export(export([], []), TODAY))
+
     def test_a_running_loan_is_worth_its_capital_still_owed(self):
         data = export(
             [loan("Projet Alpha", "Finalisée", 1000.0, 250.0)],

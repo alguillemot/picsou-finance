@@ -11,15 +11,19 @@ const WHOLE = { maximumFractionDigits: 0 }
 /**
  * The holdings behind one slice: the answer to "why is France 8.4 %?".
  *
- * It opens under the slice's row, which already names it. A panel rather than a tooltip: a tooltip
- * cannot be reached on a touch screen, and the list is the part worth reading slowly.
+ * A panel rather than a tooltip: a tooltip cannot be reached on a touch screen, and the list is the
+ * part worth reading slowly. In the list view it opens under the slice's row, which already names
+ * it; under a donut or a treemap it takes a `heading`, the slice's name and colour, so the panel
+ * stays tied to the shape that opened it.
  */
 export function SliceContributors({
   slice,
   securities,
+  heading,
 }: {
   slice: DiversificationSlice
   securities: DiversificationSecurity[]
+  heading?: { label: string; color: string }
 }) {
   const { t } = useTranslation()
   const money = useMoney()
@@ -27,8 +31,14 @@ export function SliceContributors({
 
   return (
     <div className="flex flex-col gap-2 rounded-lg bg-muted p-3">
+      {heading && (
+        <span className="flex items-center gap-2">
+          <span className="size-2 shrink-0 rounded-[2px]" style={{ backgroundColor: heading.color }} aria-hidden="true" />
+          <Text weight="medium">{heading.label}</Text>
+        </span>
+      )}
       <Text type="supporting" color="secondary" hasTabularNumbers>
-        {/* The share is on the row that opened this panel already. */}
+        {/* The share is on the row or the legend entry that opened this panel already. */}
         {money.amount(slice.valueEur, undefined, WHOLE)}{' '}
         {t('analysis.drilldown.holdingCount', { count: slice.contributorCount })}
       </Text>
@@ -50,9 +60,10 @@ export function SliceContributors({
                   <Text type="supporting" color="secondary">{c.ticker}</Text>
                 )}
               </span>
-              <span className="flex items-baseline gap-2">
+              {/* The share in brackets, as a gain's: two bare figures side by side ran together. */}
+              <span className="flex items-baseline gap-1">
                 <Text type="supporting" hasTabularNumbers>{money.amount(c.valueEur, undefined, WHOLE)}</Text>
-                <Text type="supporting" color="secondary" hasTabularNumbers>{formatPercent(c.sharePercent)}</Text>
+                <Text type="supporting" color="secondary" hasTabularNumbers>{`(${formatPercent(c.sharePercent)})`}</Text>
               </span>
             </li>
           )

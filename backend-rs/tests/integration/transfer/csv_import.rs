@@ -1,12 +1,14 @@
 //! CSV import of trades and of bank and card statement lines (TransactionImportServiceTest,
 //! TransactionRowMapperTest, LedgerRowMapperTest).
 
+use picsou::connectors::sidecar::jobs::Pool;
 use picsou::ledger::model::AccountType;
 use picsou::testing::{Client, TestApp};
 use rust_decimal::Decimal;
 use serde_json::{Value, json};
 
 use super::support::{account, admin_member, file};
+use crate::connectors::support::{d, keyword_rule, old_month, series, store_old_credit};
 
 const CSV: &str = "Date;Sens;Ticker;Nom;Quantité;Prix;Frais;Devise\n\
 15/01/2020;ACHAT;CW8.PA;Amundi MSCI World;3;412,50;1,99;EUR\n\
@@ -1142,4 +1144,66 @@ async fn a_file_moves_the_balance_of_an_account_taken_over() {
     assert_eq!(r.json()["imported"], 2);
 
     assert_eq!(balance(&app, id).await, Decimal::from(920));
+}
+
+#[tokio::test]
+async fn a_statement_import_finds_its_recurring_payments_without_waiting_for_them() {
+    let app = TestApp::with_admin().await;
+    let client = app.login_admin().await;
+    let checking = account(&app, admin_member(&app).await, AccountType::Checking, true).await;
+    let release = std::sync::Arc::new(tokio::sync::Notify::new());
+    let held = release.clone();
+    app.state
+        .connectors
+        .jobs
+        .submit("recurring-detection", Pool::SINGLE_WORKER, async move {
+            held.notified().await;
+        })
+        .unwrap();
+    let mut statement = "Date;Libellé;Débit;Crédit\n".to_owned();
+    for month in ["10/2025", "11/2025", "12/2025", "01/2026"] {
+        statement.push_str(&format!("05/{month};SPOTIFY;10,00;\n"));
+    }
+
+    let r = statement_import(&client, checking.id, &statement, false).await;
+    assert_eq!(r.status, 201, "{}", r.text());
+    assert_eq!(client.get("/api/recurring").send().await.json(), json!([]));
+
+    release.notify_one();
+    assert_eq!(series(&app, &client).await, ["SPOTIFY"]);
+}
+
+#[tokio::test]
+async fn a_statement_import_pairs_a_transfer_with_the_side_the_member_already_had() {
+    let app = TestApp::with_admin().await;
+    let client = app.login_admin().await;
+    let member_id = admin_member(&app).await;
+    store_old_credit(&app, member_id).await;
+    let checking = account(&app, member_id, AccountType::Checking, true).await;
+    let statement = "Date;Libellé;Débit;Crédit\n\
+                     10/06/2025;VIR LIVRET;500,00;\n\
+                     11/06/2025;PHARMACIE;12,50;\n";
+
+    let r = statement_import(&client, checking.id, statement, false).await;
+
+    assert_eq!(r.status, 201, "{}", r.text());
+    assert_eq!(old_month(&client).await, (d("0"), d("12.5")));
+}
+
+#[tokio::test]
+async fn a_statement_import_pairs_a_transfer_a_rule_files_as_savings() {
+    let app = TestApp::with_admin().await;
+    let client = app.login_admin().await;
+    keyword_rule(&client, "livret", "Épargne").await;
+    let member_id = admin_member(&app).await;
+    store_old_credit(&app, member_id).await;
+    let checking = account(&app, member_id, AccountType::Checking, true).await;
+    let statement = "Date;Libellé;Débit;Crédit\n\
+                     10/06/2025;VIR LIVRET;500,00;\n\
+                     11/06/2025;PHARMACIE;12,50;\n";
+
+    let r = statement_import(&client, checking.id, statement, false).await;
+
+    assert_eq!(r.status, 201, "{}", r.text());
+    assert_eq!(old_month(&client).await, (d("0"), d("12.5")));
 }

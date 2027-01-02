@@ -1,6 +1,6 @@
 # Feature: Budget & Cashflow
 
-> Last updated: 2026-12-26
+> Last updated: 2026-12-28
 
 ## Context
 
@@ -47,9 +47,9 @@ contribution.
 on the PayPal account, naming the merchant, and a `PRLV SEPA PayPal Europe …` debit on the current
 account 0 to 5 days later; a refund, a PayPal credit following a debit of the same amount on the
 same PayPal account by up to 180 days (PayPal's buyer protection), is a `VIR SEPA PayPal Europe …`
-credit. Nothing but the amount,
-the currency and the date ties them. Whenever `transfers::after_import` runs (after a sync, before and
-after transfer pairing), a synced row of a visible `CHECKING` account whose label reads
+credit. Nothing but the amount, the currency and the date ties them. Whenever
+`transfers::after_import` runs (after a sync or a file import, before and after transfer pairing), a
+synced row of a visible `CHECKING` account whose label reads
 `PAYPAL EUROPE`, spaces and punctuation aside, leaves the budget when it and a row of a visible
 account whose provider is `PayPal` (an Enable Banking connection) have the same currency and
 signed amount, 0 to 5 days apart, and are each other's single candidate. A pushed snapshot that
@@ -90,11 +90,11 @@ Known gaps:
   amount reads as a withdrawal, so its bank credit counts as income. A refund more than 180 days
   after its purchase counts as income.
 - A bank that names PayPal only as the creditor, not in the label, is not recognised.
-- A sync processes only the last 90 days and what it imports: older rows stay counted twice until a
-  recategorize, and hiding or deleting the PayPal account brings back only the last 90 days of its debits.
+- A sync or a file import processes only the last 90 days and what it brings: older rows stay counted
+  twice until a recategorize, and hiding or deleting the PayPal account brings back only the last 90
+  days of its debits.
 - A PayPal purchase categorised by hand as a transfer gives its bank debit back at the next sync,
   or the next recategorize when it is older than 90 days; until then it counts nowhere.
-- A connection linked for the first time is processed at its next sync.
 - A bank account retyped from `CHECKING` keeps the flags the pass last set; a PayPal account
   retyped from `CHECKING` still pairs, but its purchases leave the expense analysis, which reads
   `CHECKING` accounts only. The accounts of two members are never paired.
@@ -137,13 +137,18 @@ calendar (`/recurring/calendar`):
 
 ```
 left so far = income − expenses − (saved − withdrawn) − (sent to other accounts − received from them)
-left at end = left so far + Σ signed recurring dues from today to the cycle's last day
+left at end = left so far + Σ adjusted signed dues from today to the cycle's last day
 ```
 
+For BPCE deferred-debit cards, the bank supplies the debit date on the imported purchases.
+The flow reports the net amount already counted in the selected cycle for the card and debit
+date. The projection deducts only the remaining part of that payment, while the calendar
+keeps the full amount. Purchases already stored before the update gain their debit date on
+the next sync that includes them.
+
 `left so far` is the flow diagram's unspent (or shortfall) node, so the figure and the diagram below
-it never disagree. The parts are cells (`FactTable`) beside the figure from a 48rem card, under it
-below, each with its sign under its label; a part that is zero (nothing saved, nothing sent out) is
-left out.
+it never disagree. The parts are tiles (`FactTable`) under the figure, each with its sign under its
+label; a part that is zero (nothing saved, nothing sent out) is left out.
 Under the figure, only its date (« Au 31 décembre 2026 »): how it is reached is behind its info
 icon. A past cycle has no dues ahead: it shows what was left
 on its last day, and the envelopes and dues cards make way for a note. The home page's This month
@@ -348,7 +353,7 @@ left untouched.
   - Conservation invariant (test-locked): `intoHub == outOfHub == max(in, out)`.
   - **Known limits**: the two legs of one transfer booked on either side of a cycle boundary show up as a
     small transfer in/out in each cycle. Both legs of an internal transfer must be categorised
-    `TRANSFER`. After each sync, `transfers::after_import` pairs the legs it can prove
+    `TRANSFER`. After each sync and file import, `transfers::after_import` pairs the legs it can prove
     (see *Internal transfer pairing* below); a leg it leaves alone (ambiguous, manual, more than
     three days apart) still shows as an external transfer or as spending. The allocation view
     (`AllocationService`) keeps its own gross
@@ -393,10 +398,10 @@ left untouched.
   two lines beside what is left, which keeps to one line. A spending-breakdown row lets its
   transaction count drop under the name, and a card's title row puts its link or period choice
   under the title when both do not fit (`CardTitleRow`), rather than break the title. Grids take their columns from the tab's width, not
-  the screen's, since the sidebar takes 300px of it: the parts of the amount left are a receipt (one
-  line each between dividers, amount at the end) at every width, beside the figure from a 48rem
-  card. They were blocks side by side until 2026-12-17: five different figures on one line read as
-  one run. A part is a label and an amount, nothing more: the dues card beside lists the dues. The
+  the screen's, since the sidebar takes 300px of it: the parts of the amount left are
+  tiles under it, two a line on a phone and up to five on a wide card, never bare figures side by
+  side, which read as one run. A part is a label and an amount, nothing more: the dues card lists
+  the dues. The
   envelopes and dues cards sit side by side from 48rem, and a to-categorize row puts its controls beside
   the title only from a 54rem list.
   `e2e/narrow-cards.spec.ts` checks these at 360, 768 and 1024px, with a check that no text in the
@@ -411,13 +416,15 @@ left untouched.
 
 The pairing pass in `ledger/transfers.rs` finds the two legs of a transfer between two of a member's own accounts and
 categorises both `virement-interne` (#450). `transfers::after_import` runs it once an import has
-committed, right after dividend classification: after every member sync (`member_sync`), at the end of
-each bank sidecar job, after a Revolut import and after a Finary import run from the Sync page.
+committed, right after dividend classification: after every member sync, every sync of a single bank,
+the first connection and the manual retry of an Enable Banking one included, every snapshot pushed
+over MCP and every file import (CSV, HomeBank, Actual Budget, Finary, Trade Republic's export). All of
+them go through `sync::after_import::run`, which goes on when the request that awaits it is dropped.
 
 - **Window**: the last 90 days of the member's owned, visible accounts, or from 3 days before the
   oldest row stored since the import began when that is earlier: Caisse d'Epargne and BNP read a
-  year at once. Past the 90 days, a pair needs a leg this import stored: two older rows are never
-  paired, but one can be when its other leg arrives. It is loaded 3 days wider on both sides: a row outside the window is never
+  year at once, and a file may hold several. Past the 90 days, a pair needs a leg this import stored:
+  two older rows are never paired, but one can be when its other leg arrives. It is loaded 3 days wider on both sides: a row outside the window is never
   paired, but it still makes its group ambiguous, so a leg at the edge is not taken for unique
   because its rival was not read. Hidden accounts (often a second connector's copy) and loan and
   peer-loan accounts are left out: a repayment stays a `credit` expense.
@@ -425,7 +432,17 @@ each bank sidecar job, after a Revolut import and after a Finary import run from
   amounts, booked at most 3 days apart. Only cash legs qualify: no buy, sell, dividend, fee or
   interest (#1309), no Trade Republic `TRADING` row, no budget-neutral row.
 - **Manual wins**: a leg with `category_manual = true`, or a hand-entered row saved with a
-  category, never takes part, so its partner is not paired either.
+  category, never takes part, so its partner is not paired either. The rows of a CSV, HomeBank or
+  Actual Budget file are stored as hand-entered: one the file, a rule or the brand base files as
+  income or spending keeps its category, and one left without any pairs like a synced row. A row that
+  pairing or a rule filed as a transfer still pairs with another side, which a bank linked again
+  stores anew.
+- **Rules first**: the rows of HomeBank, Actual Budget, Finary, Trade Republic and several banks (La
+  Banque Postale, Caisse d'Epargne, Banque Populaire, American Express, Fortuneo) only meet the
+  rules at the next recategorize, which leaves alone those already paired. So pairing asks the rules
+  and the brand base about each uncategorised leg: one they would file as a transfer (`epargne`, for
+  instance) is paired under that category, and one of a HomeBank or Actual Budget file they would
+  file as income or spending is not paired.
 - **Ambiguity**: a pair is taken only when each leg is the other's single candidate. Two debits
   for one credit, or two credits for one debit, leave every leg of that group alone. A manual,
   typed or same-account leg counts as a candidate too (a refund on the same account, the real
@@ -433,11 +450,22 @@ each bank sidecar job, after a Revolut import and after a Finary import run from
 - **Idempotent**: a leg already in a `TRANSFER` category (`epargne`, `investissement`, a previous
   pairing) keeps its category, so a second run writes nothing. An `EXPENSE`/`INCOME` category set
   by a rule, the brand base or the AI is replaced, and a pending AI suggestion is cleared.
-- **Known limits**: it pairs within one member's owned accounts only, never across family members
-  or on co-owned accounts read through sharing. Manual and file imports (CSV, HomeBank, Actual
-  Budget) and the first import of an Enable Banking connection are paired by the next sync, over
-  its own window: older rows wait for a recategorize. A transfer whose legs differ (fees,
-  currency conversion) is not detected. Deferred-debit card settlements (#363) are out of scope.
+- **Known limits**: it pairs within one member's owned accounts only, never across family members or
+  on co-owned accounts read through sharing. A row typed by hand, or sent alone over MCP, is paired
+  by the next sync or import when it is less than 90 days old; an older one waits for a
+  recategorize. So do an old row of a file booked on a day whose balance the member had typed
+  (stored as of that moment, it does not count as new), an old row that a new Actual Budget import
+  moves to another account, and the old rows of an import whose pairing failed (it is only logged:
+  SQLite kept busy for 30 seconds, for instance). A transfer that a HomeBank or Actual Budget file
+  links itself is filed as a manual choice: when the member skips one of its two accounts because
+  their bank already syncs it, the bank's side stays income or spending until they categorise it.
+  Deleting an account, or a row that is gone from a new Actual Budget import, leaves the other side
+  of its transfers filed as one, for the member to recategorise. A dividend more than 90 days old
+  and the interest Trade Republic pays are stored as plain credits: a debit of the very same amount
+  within 3 days pairs with them. Nothing is paired for a member without `virement-interne`: one who
+  archived it, or whose first category came from a HomeBank or Actual Budget file, since the
+  defaults are only given to a member who has none. A transfer whose legs differ (fees, currency
+  conversion) is not detected. Deferred-debit card settlements (#363) are out of scope.
 
 ### Period navigation
 
@@ -592,6 +620,18 @@ silently**, with a safety net so silent ≠ unexplained.
 
   These come after the others, so they never take the name of a series regular on its own, and are
   never confirmed silently.
+
+  A payment made **once a year** would need two years to show three times, so `yearly` looks 800 days
+  back at what belongs to no series of the last 400. Two payments are enough when the payee has no
+  other, the second comes within 14 days of the date of the first, both amounts are `FIXED`, and the
+  last one is not over a year old (`is_once_a_year`). From the third one on, the amounts may vary as
+  above. Internal transfers and money that pays a card or a loan back are left out. The series is only
+  ever suggested, and expects the last amount rather than a median, which would follow a new price years
+  later. Once the member follows it, `year_after_year` takes from each payment the one closest to its
+  date a year later and leaves out what the payee is paid in between. It may come up to 30% of the
+  period from that date, but past 14 days only with an amount within 40% of the last one, or a fee would
+  stand for it. A followed series of another cadence never becomes yearly. A yearly payment to a payee
+  also paid at other times is not recognised.
   `assign`
   gives each group its existing series: the one its payments are already linked to, else the one
   with its label and direction, case-insensitively (`recurring::by_label` /
@@ -612,6 +652,21 @@ silently**, with a safety net so silent ≠ unexplained.
   `upsert` **never resurrects an `IGNORED` series**, auto-confirms only what is still `SUGGESTED`,
   and on a price step stamps `previous_amount` + `price_changed_at`, while linking every grouped row
   via `transaction.recurring_series_id`.
+- **When it runs** (`backend-rs/src/sync/after_import.rs`) — after every sync, every file import (CSV,
+  HomeBank, Actual Budget, Finary, Trade Republic's export) and every snapshot pushed over MCP,
+  whichever connector stored the rows. `run` chains the dividends, the PayPal copies, the transfer
+  pairing and `detect_recurring`, which only queues the detection on a single background worker: the
+  sync neither waits for it nor fails with it. The detection first lets the member syncs and the bank
+  syncs under way end (10 minutes at most): one of them could still bring the other side of a
+  transfer. A sync that its request awaits, on no executor, holds
+  `after_import::under_way` to be one of them. The detection stops there when the member's payments
+  are those of the last detection of the day (a hash kept in memory, which a new payment, one the bank
+  corrects or retypes, or an exchange rate that comes back changes). Its writes, like those of a sync or of the
+  rules a member applies, lock the member (`members::lock_no_key`), so that neither fails the other
+  and two detections at once do not start the same series twice. A row entered by hand, or sent alone
+  over MCP, waits for the next of these runs or for `POST /api/recurring/detect`.
+  `tests/integration/foundation/after_import.rs` fails for a module that stores transactions without
+  ending there.
 - **Due date and margin** — `next_due` asks each of the last five payments where the next one falls if
   it keeps its day, and takes the latest day that two of them share, give or take 2. A wage paid early
   before a holiday so leaves the next one on its usual day, while a new day counts from its second
@@ -625,9 +680,10 @@ silently**, with a safety net so silent ≠ unexplained.
   which counts as 0, around a date the member typed. Until it has passed, the series is not `LATE`, the
   row reads "Expected since …" from the second day on, and the calendar counts the payment today instead
   of one period later.
-- **Calendar** — Not every sync runs the detection, so `recurring::upcoming` reads the payments as the
-  detection would, without writing (`detection::followed_today`): a payment that came is no longer due.
-  The row itself moves on at the next detection.
+- **Calendar** — The detection runs in the background, and not after a row entered by hand, so
+  `recurring::upcoming` reads the payments as the detection would, without writing
+  (`detection::followed_today`): a payment that came is no longer due. The row itself moves on at the
+  next detection.
 - **Runtime status is computed, never stored** — `recurring_status` is a native PG enum
   (append-only), so `LATE` / `DUE_SOON` / `SCHEDULED` / **`STALE`** are derived in
   `RecurringSeriesResponse.from(s, today)` from `nextDueDate` (DUE_SOON window = 7 days). **`STALE`**
@@ -745,7 +801,7 @@ visually indistinguishable from "this brand has no logo".
 **Recurring v2** (M3): `RecurringSeries.java` (+ `confidence`, `amountMin/Max`, `variable`,
 `previousAmount`, `priceChangedAt`, `autoConfirmed`); `backend-rs/src/budget/detection.rs`
 (identity/auto-confirm rewrite), `backend-rs/src/budget/recurring.rs` (activity + undo +
-runtime mapping), `backend-rs/src/budget/recurring.rs`; DTOs `RecurringSeriesResponse` (extended),
+runtime mapping), `backend-rs/src/sync/after_import.rs` (when the detection runs); DTOs `RecurringSeriesResponse` (extended),
 **new** `RecurringActivityResponse`, `RecurringActivityType`, `RecurringRuntimeStatus`;
 `RecurringSeriesRepository.java`; migration `V40__recurring_v2.sql`.
 
@@ -824,7 +880,7 @@ Enable Banking sync ─▶ SyncService.fetchTransactions ─▶ dedup ─▶ per
   it. Transfer pairing and the dividend pass take `transactions::lock_not_filed_by_hand` and leave
   out a row filed meanwhile. They write whole rows, so they also leave out one a sync corrected
   meanwhile (pairing still takes it when only its label changed, say, and keeps that label);
-  pairing locks the member first, as every import that locks it does. A row a sync replaces by
+  pairing locks the member first, as every sync and import does. A row a sync replaces by
   another (an Amex pending charge once posted) hands over the category it read.
 - **Lazy seeding writes from a read path — the read method must be writable.**
   `CategoryService.findAll`/`ensureSeeded` and `BudgetSettingsService.get` create default rows on
@@ -870,6 +926,17 @@ Enable Banking sync ─▶ SyncService.fetchTransactions ─▶ dedup ─▶ per
   `merchant_label` → `counterparty` → `merchants::normalize(None, Some(&tx.description))`, then
   joins the identities of one payee that differ only by their references. Series are deduped
   case-insensitively per member via `(member_id, lower(label))`.
+- **Dividends start no recurring series** (#1748). The dividend calendar announces them from the shares
+  held, so the detection leaves the rows typed `DIVIDEND` out (`without_new_dividends`) and deletes the
+  suggestions made of them alone, unless the member edited one or gave it a category: that one stays as
+  it is. A series that is confirmed (by the member, by hand or by itself) or ignored stays too, and the
+  dividends of its payee are still read, so its amount and due date follow. A renamed suggestion is not
+  told from an untouched one. The classifier only types the credits of the last 45 days: the older
+  payments of a payee whose last one in the account is a dividend start no series either, but a suggestion that
+  already holds some stays, without changing. A dividend Picsou did not recognise may still be
+  suggested. A payer the dividend forecast has no history for is announced nowhere. Deposits,
+  withdrawals, fees and interest are read: file imports type every row a deposit or a withdrawal by its
+  sign.
 - **`IGNORED` is durable on purpose.** Re-detection (`upsert`) skips `IGNORED` series so a user's
   rejection — including an undone auto-confirm — is never silently re-confirmed on the next sync.
 - **A recurring series follows its transactions out of the budget.** The list, the calendar and the

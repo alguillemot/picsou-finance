@@ -7,6 +7,206 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.18] — 2026-12-29
+
+### Added
+
+- **Fortuneo: life insurance and PER (#836).** The Fortuneo connector now reads life insurance
+  (`ASSURANCE_VIE`) and PER (`PER`) accounts from the Equipment response. For life insurance, the
+  connector also reads the contract's funds (euro funds and unit-linked funds) from the contract
+  valuation page when their sum matches the contract balance; otherwise, and for PER, only the
+  balance is imported. Operations are not imported.
+- **CIC Épargne Salariale.** The **Crédit Mutuel / CIC Épargne Salariale** tab now also logs in
+  to `www.cic-ere.fr`, where CIC savers have their own access: pick the site on the login form.
+  Until now every login went to `www.creditmutuel-ere.fr`, which does not know CIC access codes.
+- **Record a crowdfunding loan by hand from the account page (#1495).** A manual crowdfunding
+  account offers to add a loan with a form (amount, rate, dates, repayment, bonus), named after the
+  account's platform; a loan's sheet edits or deletes it, marks an instalment paid early or undoes
+  that, and shows the interest accrued to date.
+- **Loans recorded by hand in a crowdfunding account (#1495).** For a platform Picsou has no connector for, a crowdfunding account now takes loans typed by hand: Picsou generates the schedule (one payment at maturity, monthly instalments, or monthly interest with the capital at maturity) with the platform bonus on the last one, each instalment counts as paid on its due date (an early payment can be marked), and a loan's page shows the interest accrued to date. The account's value stays the one you type.
+- **Revoked access keys can be deleted.** In Settings, Applications, a revoked key now has a Delete
+  button that removes it from the list for good. A key still in use has to be revoked first.
+- **The history of a Fortuneo PEA or securities account counts its cash.** Picsou reads Fortuneo's
+  cash history, so the money from a sale stays in the curve until it is invested again, and the
+  days already drawn are corrected once. Deposits and withdrawals are imported and filed as
+  investments. Fortuneo gives the last two years of cash: older days still count the
+  securities only.
+- **La Première Brique on Picsou Desktop.** The app opens the site's own sign-in page in a window, then
+  reads your loans, their schedule and your wallet without a separate browser. Picsou never sees your
+  password. Until now this connector was only available on Docker and Kubernetes. Nobody has checked it
+  on a real account yet, and the panel says so: compare your balances with the ones on the site.
+- **Yearly payments are recognised.** An insurance, a tax, a membership fee or a bonus that comes once a
+  year is now suggested in Recurring from its second payment on. Before, three payments had to fall
+  within 400 days, so a yearly one was never found.
+- **A documented format for what a source outside Picsou reads of a member's accounts (#1264).** The snapshot contract, version 1, is the one document a member's script pushes and an external connector will answer: accounts, their positions, and what was read of each. It is experimental: it may change between two releases with no transition period, as long as its documentation says so.
+- **A pushed snapshot states the past days of an account (#1264).** A day without a point gets one and a point Picsou worked out is corrected; a statement the member typed is never touched.
+- **A script can push the accounts of a source Picsou has no connector for (#1264).** `POST /mcp/hooks/snapshots` takes one snapshot (accounts and their positions) from an access key with `accounts:write` and writes them as synced accounts of the key's owner, all or nothing. A position no market quotes keeps the value it was given.
+- **A pushed snapshot says the sector, the country and the tier of a position no market quotes (#1264).** The member's own classification wins, and nothing is written for a listed position.
+- **A pushed snapshot gives a position no market quotes its logo (#1264).** A PNG sent as bytes, never a URL, checked and written again before it is stored.
+- **A pushed snapshot carries the operations of a cash account (#1264).** With `transactions:write`, each operation is booked once, by its id, and corrected in place when the source sends it again with other figures. A category or a merchant the member set by hand stays.
+- **A pushed snapshot carries the trades and the income of an account that holds positions (#1264).** Buys and sells, dividends, interest, taxes and fees, each filed under its position, and the cash paid in or taken out.
+- **Société Générale connector (`sg-auth` sidecar).** Syncs Société Générale current accounts,
+  Livret A and LDDS (read-only) with app approval, an explicit terms-of-use confirmation before
+  connecting, and automatic deduplication against existing Enable Banking SG payment accounts.
+- **A securities account's curve says why it starts late.** When a share you held has no price
+  (delisted, taken over), the days you held it are not drawn rather than drawn wrong. The account
+  page now names each such line and the period it keeps empty, and lets you have it follow the
+  price of a listed equivalent, which redraws the history. Nothing is estimated.
+
+### Changed
+
+- **Analysis: each figure is said once.** The four tabs drop the summary card that repeated what was
+  under it. Its figures now stand on a few small cards, a large one with a line or two under it. How
+  a figure is worked out stays behind its info icon.
+- **Analysis, Diversification: the list shows the five largest sectors and regions.** The others open
+  on demand.
+- **Analysis, Projection: the page stays in place when you change the horizon.** The previous amounts
+  stay on screen until the new ones arrive.
+- **Analysis, Scenarios: today's level is marked on each bar.** Only what the shock moves shows a
+  change, and a class you do not hold no longer takes a row.
+- **Anonymous reports: the question comes on the first screen, once there is a collector.** The project
+  does not run one yet, so this version asks nothing and sends nothing. With a collector of your own in
+  `APP_TELEMETRY_DSN`, the screen that creates the account asks, with two equal buttons, *Share* and
+  *No thanks*, and nothing chosen in advance. It says what is shared and what never is: no account, no
+  amount, no name, no identifier. An installation that already exists is asked first and sends nothing
+  until an admin accepts. Change your mind later in Settings, Workspace & System.
+  `APP_TELEMETRY_DSN=off` removes the feature.
+- **Accounts show their bank's logo.** BNP Paribas, Revolut, American Express, Wise, Fortuneo, CIC and
+  Crédit Mutuel accounts wore a generic glyph; they now carry their bank's mark on the Accounts page,
+  in the home page's favourites, in goals, in connections, on the Family page and among deleted
+  accounts.
+- **The Contributors page shows removed lines in red**, beside the added ones in green, and a hairline
+  parts two figures that share a line.
+- **Analysis, Diversification: one choice of chart for sectors and regions.** The list, the donut and
+  the tiles are chosen once for both, and every share is named under the donut and the tiles. A tile
+  you did not select keeps a readable name.
+- **The Enable Banking guide follows their form.** The fields are listed in the order Enable Banking asks for them and under the names written there, in the first-run wizard and now in Settings too. It says how to link each account, and that a key made by Picsou must exist before the application is registered.
+- **A card's figures are tiles, each label above its amount.** They stood at the far edge of the
+  screen from it, one a line; each figure now has a ground of its own, on every page, and the tiles
+  fill the card.
+- **Picsou now lives in the `Picsou-Finance` organization.** New versions are published at
+  `ghcr.io/picsou-finance/picsou-finance`, and copied to `ghcr.io/cloeille/picsou-finance`. A Docker or Helm
+  install that follows releases or `nightly` keeps updating with nothing to change. The Helm chart pulls its
+  images from the new address. A Helm install that follows `main` (`--devel`) must take the chart from
+  `oci://ghcr.io/picsou-finance/charts/picsou`.
+- **Analysis, Projection: a filled chart that shows what the markets add.** The space under the curve
+  is filled: what you pay in at the bottom, the gains on top of it, each named in the legend and in
+  the details of a date. The middle of the chart used to be empty.
+- **Settings moved into the account menu.** They open from your name at the bottom of the menu, beside
+  your profile. Family joins the other pages and the "Household" heading is gone.
+
+### Fixed
+
+- **Reconstructed balance history is anchored only on booked balances (#1447).** An Enable
+  Banking account whose selected balance is available/expected (XPCD/ITAV) no longer writes a
+  history anchor that counts pending operations, so back-propagated days are no longer
+  permanently off by what was pending at connection time.
+- **Revolut accounts carry a stable `revolut_` id prefix (#1447).** Source identity no longer
+  depends on the user-editable provider label.
+- **Loans recorded by hand keep a bonus still owed (#1662).** Correcting a loan so that no capital
+  is left to repay no longer drops its bonus: the last instalment left still pays it. When every
+  instalment is already paid, the change is refused with a message that says why.
+- **The two columns of the Accounts and Connections pages start level again on a Mac.** The second one
+  hung 16 px lower in Safari and in the desktop app.
+- **Banque Populaire connects again for customers the bank moved to its new sign-in (#1298).** Some
+  regional banks, Banque Populaire du Sud among them, now send customers to another identity
+  provider after the identifier. Picsou waited for the keypad at the old address and answered "the
+  data format changed"; it now follows both, from the keypad to the accounts.
+- **Banque Populaire and Caisse d'Epargne: an unusable address in the bank's answer is reported as a
+  bank error.** An address too long or impossible to encode ended in an internal error during a sync.
+- **Crédit Mutuel Épargne Salariale finds the plans of savers still on the site's former space.** The
+  site sends them from the new address to the former dashboard, which lists no plan, and every sync
+  failed as if the site's format had changed.
+- **A loan saved by hand stays with its member (#1495).** An admin who switches profile while a
+  loan entered by hand is being saved no longer sees that loan's answer in the new profile.
+- **Picsou Desktop says when a bank's sign-in page cannot be loaded (macOS).** Offline, for example, the
+  sign-in window of BNP Paribas, Hello bank!, American Express or Revolut disappeared without a word.
+  The window now closes with an error message, and you can try again.
+- **The desktop window follows the theme chosen in Picsou.** With Picsou set to dark on a Mac in light mode, the title bar stayed white above a dark page. It now has the colour of the page, in both themes, and the window opens in that colour from the first moment.
+- **The past curves already drawn too high or too low for a security sold since are corrected.** The
+  two corrections below only applied to new days. The first start after the upgrade now also
+  corrects, once, the days of PEA and securities accounts drawn at the prices of after a split or a
+  rights issue, or without a reverse split. Balances entered by hand, those the bank gave and the
+  days worth something else are not touched. The figures of before are not kept: back up the
+  database before upgrading if you want them.
+- **An emptied securities account no longer names a line it cannot draw better.** When its cash was
+  known, a share that had left without an operation could be listed as "without a price", although
+  having it follow another price changed nothing on the curve.
+- **The home page shows your scheduled investments.** Its Goals card said "No goals defined" to a
+  member who only had scheduled investments. They now follow the savings goals there, each with its
+  monthly amount and its account. A goal whose target is reached, or whose deadline has passed, now
+  has the same state there as on the Goals page.
+- **A shared scheduled investment reads properly on the Family page.** It showed "0 € of NaN €" with an
+  empty bar, as if it had a target. It now shows its monthly amount, and since or from when it is not
+  running.
+- **To do no longer asks for a monthly amount to meet a deadline that has passed.** It says the
+  deadline has passed.
+- **A sync or an import no longer fails because another one ends at the same moment.** On PostgreSQL, a
+  La Banque Postale or Natixis sync, or a Finary or Actual Budget import, could stop on an error while
+  Picsou matched the transfers of another bank, and had to be started again. Renaming a Revolut pocket
+  could fail the same way. They now wait for each other.
+- **La Banque Postale: a life insurance or a "Plan Épargne Logement" no longer fails the sync.** A contract such
+  as a life insurance on the savings page, or a PEL spelled without "d'", stopped every account from syncing with
+  `UPSTREAM_FORMAT_CHANGED`. The PEL is imported, and the contracts are listed under "Products not imported".
+- **Louve Invest names the right screen.** When this address of Picsou is not allowed yet, the message now
+  sends you to Administration, Members & Access, Site access. It named a Security page that no longer exists.
+- **Pages no longer wait for slow price sources.** When Yahoo Finance, justETF or CoinGecko do not answer, pages show the last recorded prices after about two seconds, marked as such, and refresh when the new ones arrive. They could take over a minute.
+- **La Première Brique says sooner when an export fails.** On Docker and Kubernetes, a sync no longer
+  waits 90 seconds for a file once the site has answered that it failed, or that there is nothing to
+  export. If it says you have no loan while you do, the sync fails and your loans stay as they were.
+- **The missing property type is said under the choices.** The message's red background no longer shows
+  between the cards when a property is added without its type.
+- **Subscriptions and bills are found whichever bank they come from.** Picsou looked for recurring
+  payments by itself only after an Enable Banking sync. It now does so after every sync and every
+  file import that brings new transactions, in the background.
+- **Dividends are no longer suggested as recurring payments.** The dividend calendar already announces
+  them from the shares you hold. The suggestions already made go away after the next sync or import,
+  unless you changed their amount, date or category, or they hold older payments Picsou did not
+  recognise as dividends: ignore those by hand. A series already confirmed keeps following its payments.
+- **A wage that changes every month is recognised.** Income is now recurring when its dates are regular,
+  whatever its amount: hours worked, bonus or public holidays no longer hide it. A payment that comes a
+  few days early or late no longer moves the next due date, and is only marked late once it is later than
+  usual. A recurring payment you follow stays followed after one unusual month.
+- **The past value of a security sold before a split or a rights issue is no longer multiplied.**
+  The price source restates its past prices for these operations, sometimes without listing them,
+  while the orders keep the shares and prices of their day: a line bought at 2.00 could be drawn
+  at 50.00 a share. The history now values a closed holding at the prices its own orders were
+  paid at, and leaves its days out when the orders contradict each other.
+- **A reverse split the bank reports under the same security no longer empties its earlier
+  history.** The old shares stayed counted, and were then taken off every past day, including
+  holdings sold long before. The split is now applied on its day, and what was paid for the line
+  stays whole.
+- **Société Générale account logo (#1141).** Bundled Société Générale's official square mark (from
+  `particuliers.sg.fr`) so Société Générale accounts display the bank's logo everywhere in Picsou
+  even when not adopted from Enable Banking.
+- **A pushed operation its source corrects keeps your choices and your budget right (#1264).** The
+  merchant you chose stays when the source calls the operation a trade, then a dividend again, and
+  a purchase left out as a PayPal copy counts again when one correction gives it another label and
+  a day too far from the first.
+- **A day when everything is sold shows its cash in the history of an IBKR or Fortuneo account.** It
+  was missing from the curve until the next purchase. It stays missing when the operations do not
+  prove that no share was held.
+- **Every bank signs in again from the sync window.** A connection that expired or failed offers
+  "Reconnect" in "Sync accounts" itself, as Trade Republic did, instead of sending you through the
+  settings. The old session no longer has to be disconnected first: the new one replaces it, and a
+  login given up halfway leaves it untouched.
+- **Transfers between your own accounts are recognised as soon as they arrive, those of a file included.**
+  Those from a La Banque Postale or SimpleFIN sync, from the first connection or the retry of an
+  Enable Banking bank, or from a file (CSV, HomeBank, Actual Budget, Finary, Trade Republic) counted
+  as both income and spending until the next general sync, and for good once more than 90 days old.
+  To fix the old ones already imported, use "Re-categorize" once on the Budget page. When you skip an
+  account of a HomeBank or Actual Budget file, categorise by hand the other side of its transfers.
+
+### Security
+
+- **Revoking a remembered device now signs it out even when its "Remember me" cookie is gone.** A
+  refresh token renewed without that cookie lost its link to the device, so it could be renewed
+  after the device was revoked. This also happened on devices that use 2FA with "Remember me" but
+  are not trusted: turning 2FA on or off now signs them out too, like every remembered device. An
+  app access token can no longer be used to obtain the next one, a chain that also outlived the
+  revocation. A session renewed without its link before this version is not tied to a device:
+  change your password once after the update to end every older session.
+
 ## [1.3.17] — 2026-12-25
 
 ### Added

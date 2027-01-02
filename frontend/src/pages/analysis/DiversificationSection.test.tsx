@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom/vitest'
-import { describe, it, expect, vi } from 'vitest'
+import { beforeEach, describe, it, expect, vi } from 'vitest'
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { DiversificationSection } from './DiversificationSection'
 import { headlineAxis } from './unclassified'
@@ -62,6 +62,9 @@ function data(overrides: Partial<Diversification> = {}): Diversification {
 const fact = (id: string) => document.querySelector(`[data-fact="${id}"]`)
 
 describe('DiversificationSection', () => {
+  // The chosen view outlives the tab, and so would outlive a test.
+  beforeEach(() => window.localStorage.clear())
+
   it('translates known keys and renders an unmapped one verbatim', () => {
     render(<DiversificationSection data={data()} />)
 
@@ -116,6 +119,67 @@ describe('DiversificationSection', () => {
 
     fireEvent.click(within(sectors).getByRole('button', { name: 'analysis.diversification.showLess' }))
     expect(within(sectors).queryByText('sector6')).not.toBeInTheDocument()
+  })
+
+  const chooseView = (view: 'bar' | 'donut' | 'treemap') =>
+    fireEvent.click(screen.getByRole('radio', { name: `analysis.diversification.views.${view}` }))
+  const tile = (name: string) => document.querySelector<HTMLElement>(`button[aria-label="${name}"]`)
+
+  it('draws both axes as a list, a ring or tiles, and comes back on the last choice', () => {
+    const { unmount } = render(<DiversificationSection data={data()} />)
+    expect(screen.getByRole('radio', { name: 'analysis.diversification.views.bar' })).toBeChecked()
+    expect(tile('Technology 60.0%')).toBeNull()
+
+    chooseView('treemap')
+    expect(tile('Technology 60.0%')).not.toBeNull()
+    expect(tile('United States 100.0%')).not.toBeNull()
+    unmount()
+
+    const second = render(<DiversificationSection data={data()} />)
+    expect(screen.getByRole('radio', { name: 'analysis.diversification.views.treemap' })).toBeChecked()
+    expect(tile('Technology 60.0%')).not.toBeNull()
+    chooseView('donut')
+    expect(tile('Technology 60.0%')).toBeNull()
+    second.unmount()
+
+    render(<DiversificationSection data={data()} />)
+    expect(screen.getByRole('radio', { name: 'analysis.diversification.views.donut' })).toBeChecked()
+  })
+
+  it('falls back to the list on a stored view it does not know', () => {
+    window.localStorage.setItem('picsou.diversification.view', 'radar')
+    render(<DiversificationSection data={data()} />)
+
+    expect(screen.getByRole('radio', { name: 'analysis.diversification.views.bar' })).toBeChecked()
+  })
+
+  it('names every slice under a chart, where a colour alone would name none', () => {
+    render(<DiversificationSection data={data({ sectors: sectorsOf(8) })} />)
+    chooseView('donut')
+    const sectors = screen.getByRole('region', { name: 'analysis.diversification.sectors' })
+
+    expect(within(sectors).getAllByRole('listitem').map((li) => li.textContent)).toEqual(
+      Array.from({ length: 8 }, (_, i) => `sector${i + 1}12.5%`),
+    )
+    expect(screen.queryByRole('button', { name: /showMore/ })).not.toBeInTheDocument()
+  })
+
+  it('keeps one selection for the tiles, their legend and the ring', () => {
+    render(<DiversificationSection data={data()} />)
+    chooseView('treemap')
+    fireEvent.click(tile('Technology 60.0%')!)
+
+    const sectors = screen.getByRole('region', { name: 'analysis.diversification.sectors' })
+    const entry = () => within(within(sectors).getAllByRole('listitem')[0]).getByRole('button')
+    expect(tile('Technology 60.0%')).toHaveAttribute('aria-pressed', 'true')
+    expect(entry()).toHaveAttribute('aria-pressed', 'true')
+    expect(within(sectors).getByText('iShares Core MSCI World')).toBeInTheDocument()
+
+    // The slice stays open from one drawing to the next, and the legend closes it.
+    chooseView('donut')
+    expect(within(sectors).getByText('iShares Core MSCI World')).toBeInTheDocument()
+    fireEvent.click(entry())
+    expect(within(sectors).queryByText('iShares Core MSCI World')).not.toBeInTheDocument()
   })
 
   it('shows a sixth slice rather than a button in its place', () => {

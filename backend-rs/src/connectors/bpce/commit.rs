@@ -642,6 +642,16 @@ async fn upsert_transactions(
                 transactions::insert(&mut *conn, &draft, now).await?
             }
         };
+        if account.card_nature == Some(CardNature::DeferredDebit) {
+            crate::db::query(
+                "UPDATE \"transaction\" SET card_settlement_due_date = $2 WHERE id = $1 \
+                 AND card_settlement_due_date IS DISTINCT FROM $2",
+            )
+            .bind(row.id)
+            .bind(tx.due_date)
+            .execute(&mut *conn)
+            .await?;
+        }
         upserted.insert(tx.external_id.clone(), row);
     }
     Ok(upserted)

@@ -26,9 +26,9 @@ use super::bnp::{
     merge_set_cookies, random_hex, sha256_hex,
 };
 use super::{
-    EvalPollError, PENDING_SENTINEL, ReadBodyError, check_navigation_scheme,
-    document_ready_complete, enforce_main_frame_url, is_domain_or_subdomain, poll_webview_slot,
-    read_capped_text,
+    EvalPollError, PENDING_SENTINEL, ReadBodyError, SignInAttempts, check_navigation_scheme,
+    document_ready_complete, enforce_main_frame_url, is_domain_or_subdomain, next_page,
+    poll_webview_slot, read_capped_text,
 };
 
 const LOGIN_URL: &str = "https://www.americanexpress.com/fr-fr/account/login/";
@@ -342,19 +342,6 @@ impl AmexWebviewManager {
         }
     }
 
-    fn mark_cancelled_if_active(&self, process_id: &str) {
-        let mut procs = self.processes.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(entry) = procs.get_mut(process_id) {
-            if matches!(
-                entry.status,
-                ProcessStatus::WaitingLogin | ProcessStatus::Fetching
-            ) {
-                entry.status = ProcessStatus::Cancelled;
-                tracing::info!("AMEX WebView login cancelled by user");
-            }
-        }
-    }
-
     fn mark_fetching(&self, process_id: &str) -> bool {
         let mut procs = self.processes.lock().unwrap_or_else(|e| e.into_inner());
         let Some(entry) = procs.get_mut(process_id) else {
@@ -382,25 +369,6 @@ impl AmexWebviewManager {
             }
         }
         false
-    }
-
-    fn mark_failed(&self, process_id: &str, error_code: &'static str) {
-        let mut procs = self.processes.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(entry) = procs.get_mut(process_id) {
-            if matches!(
-                entry.status,
-                ProcessStatus::WaitingLogin | ProcessStatus::Fetching
-            ) {
-                entry.status = ProcessStatus::Failed { error_code };
-            }
-        }
-    }
-
-    fn is_waiting(&self, process_id: &str) -> bool {
-        let procs = self.processes.lock().unwrap_or_else(|e| e.into_inner());
-        procs
-            .get(process_id)
-            .is_some_and(|e| matches!(e.status, ProcessStatus::WaitingLogin))
     }
 
     fn remember_snapshot(&self, session_state: &str, accounts: Vec<AccountPayload>) {
@@ -440,30 +408,11 @@ impl AmexWebviewManager {
     }
 
     async fn watch_login(self: Arc<Self>, process_id: String, window: WebviewWindow) {
-        let deadline = Instant::now() + LOGIN_TTL;
+        let deadline = tokio::time::Instant::now() + LOGIN_TTL;
         let mut navigated_to_global = false;
-        loop {
-            if !self.is_waiting(&process_id) {
-                // Failed or cancelled from elsewhere (its time ran out, the page left the
-                // bank): nobody watches the window any more, so it must not stay open.
-                let _ = window.destroy();
-                return;
-            }
-            if Instant::now() >= deadline {
-                tracing::warn!("AMEX WebView login timed out");
-                self.mark_failed(&process_id, "AUTH_ATTEMPT_EXPIRED");
-                let _ = window.destroy();
-                return;
-            }
-
-            let current_url = match window.url() {
-                Ok(url) => url,
-                Err(_) => {
-                    self.mark_cancelled_if_active(&process_id);
-                    return;
-                }
-            };
-
+        while let Some(current_url) =
+            next_page("amex", &*self, &process_id, deadline, &window).await
+        {
             if on_authenticated_page(&current_url) {
                 let path = current_url.path();
                 let on_api_origin = current_url
@@ -747,6 +696,40 @@ impl AmexWebviewManager {
                 }
             })?;
         amex_parsers::loads(&text).map_err(|e| ApiError::new(StatusCode::BAD_GATEWAY, e.0))
+    }
+}
+
+impl SignInAttempts for AmexWebviewManager {
+    fn is_waiting(&self, process_id: &str) -> bool {
+        let procs = self.processes.lock().unwrap_or_else(|e| e.into_inner());
+        procs
+            .get(process_id)
+            .is_some_and(|e| matches!(e.status, ProcessStatus::WaitingLogin))
+    }
+
+    fn mark_failed(&self, process_id: &str, error_code: &'static str) {
+        let mut procs = self.processes.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(entry) = procs.get_mut(process_id) {
+            if matches!(
+                entry.status,
+                ProcessStatus::WaitingLogin | ProcessStatus::Fetching
+            ) {
+                entry.status = ProcessStatus::Failed { error_code };
+            }
+        }
+    }
+
+    fn mark_cancelled_if_active(&self, process_id: &str) {
+        let mut procs = self.processes.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(entry) = procs.get_mut(process_id) {
+            if matches!(
+                entry.status,
+                ProcessStatus::WaitingLogin | ProcessStatus::Fetching
+            ) {
+                entry.status = ProcessStatus::Cancelled;
+                tracing::info!("AMEX WebView login cancelled by user");
+            }
+        }
     }
 }
 
@@ -1062,7 +1045,33 @@ fn decode_session_state(session_state: &str) -> Result<DecodedAmexSession, ApiEr
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::webview_bank::{FakeWindow, Shown};
     use serde_json::json;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_page_that_cannot_be_loaded_is_not_a_window_the_member_closed() {
+        for (shown, status, error_code, seconds) in [
+            (Shown::Nothing, "FAILED", Some("UPSTREAM_UNAVAILABLE"), 3),
+            (Shown::Closed, "CANCELLED", None, 0),
+        ] {
+            let manager = AmexWebviewManager::new();
+            manager.processes.lock().unwrap().insert(
+                "p".to_owned(),
+                ProcessEntry {
+                    status: ProcessStatus::WaitingLogin,
+                    window_label: "w".to_owned(),
+                    created_at: Instant::now(),
+                },
+            );
+            let (page, after) = FakeWindow::new(vec![(0, shown)]).follow(&manager).await;
+            assert_eq!((page, after), (None, seconds));
+            let ended = manager.get_status("p").unwrap();
+            assert_eq!(
+                (ended.status, ended.error_code.as_deref()),
+                (status, error_code)
+            );
+        }
+    }
 
     #[test]
     fn a_snapshot_arriving_after_the_attempt_failed_does_not_revive_it() {

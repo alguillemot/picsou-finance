@@ -9,6 +9,9 @@ SQLITE_COMPOSE_FILE = Path(__file__).resolve().parents[1] / "compose.sqlite.yml"
 PEER_LOANS_COMPOSE_FILE = Path(__file__).resolve().parents[1] / "docker-compose.peer-loans-test.yml"
 SIDECAR_BASE_DOCKERFILE = REPO_ROOT / "services" / "base" / "Dockerfile"
 DEMO_DOCKERFILE = Path(__file__).resolve().parents[1] / "Dockerfile.demo"
+CHART_VALUES = REPO_ROOT / "charts" / "picsou" / "values.yaml"
+# Where CI pushes the images. `ghcr.io/cloeille/…` only receives a copy, which may be late or stop one day.
+IMAGES = "ghcr.io/picsou-finance/picsou-finance"
 
 
 def top_level_block(section, compose_file=COMPOSE_FILE):
@@ -301,18 +304,24 @@ class ImageSupplyChainTest(unittest.TestCase):
         # one of them behind when an install moves to another channel.
         for compose_file in (COMPOSE_FILE, SQLITE_COMPOSE_FILE):
             images = re.findall(
-                r"(?m)^    image:\s*(ghcr\.io/cloeille/picsou-finance\S*)$", compose_file.read_text(encoding="utf-8"))
+                r"(?m)^    image:\s*(\S*picsou-finance\S*)$", compose_file.read_text(encoding="utf-8"))
             self.assertGreater(len(images), 10, compose_file.name)
             for image in images:
                 with self.subTest(file=compose_file.name, image=image):
-                    self.assertTrue(image.endswith(":${PICSOU_TAG:-latest}"))
+                    self.assertRegex(image, rf"^{re.escape(IMAGES)}(/[a-z-]+)?:\$\{{PICSOU_TAG:-latest\}}$")
+
+    def test_a_chart_from_a_checkout_pulls_the_same_images_as_compose(self):
+        # CI writes the address in the charts it publishes: this default serves the installs from a checkout.
+        # The chart's own tests also run on a fork's chart, once it names the fork's images.
+        self.assertEqual(
+            re.findall(r"(?m)^  imageRepository: (\S+)$", CHART_VALUES.read_text(encoding="utf-8")), [IMAGES])
 
     def test_compose_pins_every_third_party_image_by_version_and_digest(self):
         compose = COMPOSE_FILE.read_text(encoding="utf-8")
         third_party = [
             match.group(1).strip()
             for match in re.finditer(r"(?m)^    image:\s*(\S+)\s*$", compose)
-            if not match.group(1).startswith("ghcr.io/cloeille/picsou-finance")
+            if not match.group(1).startswith(IMAGES)
         ]
         self.assertEqual(len(third_party), 3, f"Unexpected third-party image count: {third_party}")
         for image in third_party:

@@ -35,7 +35,7 @@ CI publishes the demo as `ghcr.io/<owner>/picsou-finance/demo` (`docker/Dockerfi
 
 nginx applies the app's SPA and security header rules (`backend-rs/src/http/mod.rs`): `server_tokens off`, `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `X-XSS-Protection: 0`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, and `Permissions-Policy: camera=(), microphone=(), geolocation=()` are emitted on every location and error response via `/etc/nginx/snippets/security-headers.conf`. Files under `/assets/` are cached for a year (`immutable`), every other file and the `index.html` fallback of client routes are `no-cache`, `.webmanifest` files are served as `application/manifest+json`, and a missing static file (`.js`, `.css`, `.webmanifest`, images, fonts) is a 404, never `index.html`. A tab still on the previous build after a redeploy therefore gets a 404 for a removed chunk instead of HTML.
 
-A new GHCR package may start private. After the first publication the repository owner must check that `picsou-finance/demo` is public, then check an anonymous pull (`DOCKER_CONFIG="$(mktemp -d)" docker pull ghcr.io/cloeille/picsou-finance/demo:nightly`).
+A new GHCR package may start private. After the first publication the repository owner must check that `picsou-finance/demo` is public, then check an anonymous pull (`DOCKER_CONFIG="$(mktemp -d)" docker pull ghcr.io/picsou-finance/picsou-finance/demo:nightly`).
 
 ### Request interception
 

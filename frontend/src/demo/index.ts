@@ -2030,6 +2030,12 @@ const activateDemoPremiereBrique = () => {
 }
 handlers.set(key('GET', '/premiere-brique/status'), () => demoPremiereBriqueStatus)
 handlers.set(key('POST', '/premiere-brique/auth'), activateDemoPremiereBrique)
+handlers.set(key('POST', '/premiere-brique/webview/start'), () => ({ processId: 'demo', status: 'WAITING_LOGIN' }))
+handlers.set(key('GET', '/premiere-brique/webview/status/:processId'), () => ({
+  status: 'SYNCING',
+  session: activateDemoPremiereBrique(),
+}))
+handlers.set(key('POST', '/premiere-brique/webview/cancel/:processId'), () => ({ cancelled: true }))
 handlers.set(key('POST', '/premiere-brique/sync'), () =>
   (demoPremiereBriqueStatus.isActive ? activateDemoPremiereBrique() : demoPremiereBriqueStatus))
 handlers.set(key('DELETE', '/premiere-brique/session'), () => {

@@ -109,7 +109,7 @@ the account's type or currency deletes and redraws it (none for another type, or
   and the town (`streetOf` strips them from the BAN label, which carries all three)
 - `components/property/PropertyValuationCard.tsx` — how the value is obtained (manual, "not
   estimated yet" with an "Estimate" button, or the last estimate's date and confidence, each in its
-  cell), "Re-estimate", then the new estimate in the same cells (`FactTable`: estimate, range, price
+  tile), "Re-estimate", then the new estimate in the same tiles (`FactTable`: estimate, range, price
   per m², sample, source year, scale); an estimate the server applied is announced in a notice,
   not shown again under the page's figure
 - `components/property/PropertyFinancingCard.tsx` — the linked loans, each a link, its lender and

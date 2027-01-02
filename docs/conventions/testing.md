@@ -55,6 +55,9 @@ async fn a_member_only_sees_their_own_accounts() {
   authentication: the harness migrates one template database per run and clones it per test),
   then again on embedded SQLite with `PICSOU_TEST_DB=sqlite`. `make test-backend` and CI run
   both.
+- **Order requests that overlap with `app.wait_for_blocked(n)`**, which returns once `n` of them
+  wait for a lock (PostgreSQL) or for the one writer (SQLite). A fixed pause is too short on a busy
+  CI runner.
 - **A test must not depend on another test having run in its process**: CI shards the binary.
 
 When checking captured logs for numeric secrets or amounts, use `.without_time()`

@@ -78,8 +78,11 @@ const V31_SG_SIDECAR_SESSION: &str = include_str!("migrations/V31__sg_sidecar_se
 
 const V32_RECURRING_DUE_MARGIN: &str = include_str!("migrations/V32__recurring_due_margin.sql");
 
-const V33_EXTERNAL_CONNECTOR_SESSION: &str =
-    include_str!("migrations/V33__external_connector_session.sql");
+const V33_CARD_SETTLEMENT_DUE_DATE: &str =
+    include_str!("migrations/V33__card_settlement_due_date.sql");
+
+const V34_EXTERNAL_CONNECTOR_SESSION: &str =
+    include_str!("migrations/V34__external_connector_session.sql");
 
 /// Metadata table tracking applied SQLite schema migrations.
 pub const HISTORY_TABLE: &str = "picsou_sqlite_migrations";
@@ -372,9 +375,16 @@ pub fn migrations() -> Vec<SqliteMigration> {
         },
         SqliteMigration {
             version: "33",
+            description: "card settlement due date",
+            sql: V33_CARD_SETTLEMENT_DUE_DATE,
+            checksum: sha256_checksum(V33_CARD_SETTLEMENT_DUE_DATE),
+            mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "34",
             description: "external connector session",
-            sql: V33_EXTERNAL_CONNECTOR_SESSION,
-            checksum: sha256_checksum(V33_EXTERNAL_CONNECTOR_SESSION),
+            sql: V34_EXTERNAL_CONNECTOR_SESSION,
+            checksum: sha256_checksum(V34_EXTERNAL_CONNECTOR_SESSION),
             mode: MigrationMode::TableRebuild,
         },
     ]
@@ -1804,10 +1814,10 @@ mod tests {
     }
 
     #[test]
-    fn v33_accepts_external_connectors_and_keeps_the_stored_sessions() {
+    fn v34_accepts_external_connectors_and_keeps_the_stored_sessions() {
         let db = SqliteDb::open_in_memory().expect("open in-memory SQLite");
         let all = migrations();
-        let before_v33 = all.iter().position(|m| m.version == "33").expect("V33");
+        let before_v34 = all.iter().position(|m| m.version == "34").expect("V34");
         let sessions = "SELECT id, bank, member_id, session_state, encrypted_credentials, skipped_accounts, region, \
                         sync_status, last_sync_error, last_successful_sync_at, created_at, updated_at \
                         FROM sidecar_session ORDER BY id";
@@ -1828,7 +1838,7 @@ mod tests {
                 .collect()
         };
         db.with_conn(|conn| {
-            assert_eq!(migrate_with(conn, &all[..before_v33])?, before_v33);
+            assert_eq!(migrate_with(conn, &all[..before_v34])?, before_v34);
             conn.execute_batch(
                 "INSERT INTO family_member (id, display_name, is_managed) VALUES (1, 'Bob', 0);
                  INSERT INTO sidecar_session (bank, member_id, session_state, skipped_accounts, last_successful_sync_at)
@@ -1847,7 +1857,7 @@ mod tests {
             let before = read(conn)?;
             assert_eq!(before.len(), 4);
 
-            assert_eq!(migrate_with(conn, &all[..=before_v33])?, 1);
+            assert_eq!(migrate_with(conn, &all[..=before_v34])?, 1);
 
             // Every stored session is the row it was, and belongs to no connector.
             assert_eq!(read(conn)?, before);
@@ -1884,7 +1894,7 @@ mod tests {
             migrate_with(conn, &all)?;
             Ok(())
         })
-        .expect("v33");
-        db.verify_schema().expect("schema parity after V33");
+        .expect("v34");
+        db.verify_schema().expect("schema parity after V34");
     }
 }

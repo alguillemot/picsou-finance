@@ -55,6 +55,9 @@ pub const PENDING_TTL_SECONDS: u64 = 600;
 pub const APP_VALIDATION_TIMEOUT_SECONDS: u64 = 120;
 pub const APP_VALIDATION_POLL_SECONDS: u64 = 2;
 pub const REQUEST_TIMEOUT_SECONDS: u64 = 30;
+/// Right after a login, the account list is only asked whether it is parked. A silent answer must
+/// not use up the 45 s that the backend gives the whole login.
+pub const PARKED_CHECK_TIMEOUT_SECONDS: u64 = 10;
 pub const MAX_MOVEMENT_PAGES: usize = 20;
 pub const ACCOUNTS_HISTORY_DEADLINE_SECONDS: u64 = 60;
 pub const MAX_PENDING: usize = 16;
@@ -109,6 +112,7 @@ pub struct BoursoConfig {
     pub base_url: String,
     pub bootstrap_cookie_domain: String,
     pub request_timeout: Duration,
+    pub parked_check_timeout: Duration,
     pub app_validation_timeout: Duration,
     pub app_validation_poll: Duration,
     pub accounts_history_deadline: Duration,
@@ -126,6 +130,7 @@ impl Default for BoursoConfig {
             base_url: DEFAULT_BASE_URL.to_owned(),
             bootstrap_cookie_domain: DEFAULT_COOKIE_DOMAIN.to_owned(),
             request_timeout: Duration::from_secs(REQUEST_TIMEOUT_SECONDS),
+            parked_check_timeout: Duration::from_secs(PARKED_CHECK_TIMEOUT_SECONDS),
             app_validation_timeout: Duration::from_secs(APP_VALIDATION_TIMEOUT_SECONDS),
             app_validation_poll: Duration::from_secs(APP_VALIDATION_POLL_SECONDS),
             accounts_history_deadline: Duration::from_secs(ACCOUNTS_HISTORY_DEADLINE_SECONDS),
@@ -678,17 +683,63 @@ fn ends_session(status: StatusCode, location: Option<&str>, current_url: &str) -
         || redirects_to_logout(status, location, current_url)
 }
 
+/// Where a redirect leads, on any host, or `None` for any other answer.
+fn redirect_target(status: StatusCode, location: Option<&str>, current_url: &str) -> Option<Url> {
+    if !status.is_redirection() {
+        return None;
+    }
+    Url::parse(current_url).ok()?.join(location?).ok()
+}
+
 /// A redirect to the logout page, on any host: it is never followed.
 pub fn redirects_to_logout(status: StatusCode, location: Option<&str>, current_url: &str) -> bool {
-    if !status.is_redirection() {
-        return false;
+    redirect_target(status, location, current_url)
+        .is_some_and(|target| target.path().trim_end_matches('/') == LOGOUT_PATH)
+}
+
+/// The strong-authentication page or a page below it. Decided on where a request ends, never on the
+/// text: that page carries the logout link too, and a signed-in page may link to it (#845).
+fn is_securisation_path(path: &str) -> bool {
+    path.trim_end_matches('/')
+        .strip_prefix(SECURISATION_PATH)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
+fn redirects_to_securisation(
+    status: StatusCode,
+    location: Option<&str>,
+    current_url: &str,
+) -> bool {
+    redirect_target(status, location, current_url)
+        .is_some_and(|target| is_securisation_path(target.path()))
+}
+
+/// An outage page lacks every marker too. It is neither a logout nor a new page format: reading it
+/// as one would discard a usable session or resubmit saved credentials.
+fn outage(response: &reqwest::Response, path: &str) -> Option<NativeError> {
+    let status = response.status();
+    let unavailable = matches!(
+        status,
+        StatusCode::REQUEST_TIMEOUT | StatusCode::TOO_MANY_REQUESTS
+    ) || status.is_server_error();
+    if !unavailable {
+        return None;
     }
-    let (Ok(current), Some(location)) = (Url::parse(current_url), location) else {
-        return false;
-    };
-    current
-        .join(location)
-        .is_ok_and(|target| target.path().trim_end_matches('/') == LOGOUT_PATH)
+    // The path asked for, never the final URL: a redirect can carry an identifier.
+    tracing::warn!("BoursoBank answered HTTP {} on {path}", status.as_u16());
+    Some(NativeError::unavailable(status, response.headers()))
+}
+
+async fn get_page(
+    session: &SessionClient,
+    path: &str,
+    follow_redirects: bool,
+) -> Result<reqwest::Response, NativeError> {
+    let response = session.get(path, follow_redirects).await?;
+    match outage(&response, path) {
+        Some(error) => Err(error),
+        None => Ok(response),
+    }
 }
 
 fn session_expired() -> NativeError {
@@ -880,7 +931,10 @@ impl NativeBourso {
             .await?;
         let home = self.home(&session).await?;
 
-        if home.contains(LOGGED_IN_MARKER) {
+        // The account list can ask for the second factor behind a home that looks signed in.
+        let parked = home.on_securisation
+            || (home.signed_in() && self.account_list_is_parked(&session).await);
+        if home.signed_in() && !parked {
             return Ok(InitiateResponse {
                 process_id: None,
                 mfa_required: false,
@@ -889,8 +943,9 @@ impl NativeBourso {
             });
         }
 
-        if !home.contains(SECURISATION_PATH) {
-            if is_fraud_education_page(&home) {
+        // Without the logout link, a page that only points at /securisation asks for it too.
+        if !parked && !home.body.contains(SECURISATION_PATH) {
+            if is_fraud_education_page(&home.body) {
                 return Err(NativeError::new(
                     StatusCode::UNAUTHORIZED,
                     "FRAUD_ACK_REQUIRED",
@@ -937,15 +992,19 @@ impl NativeBourso {
             ));
         }
 
-        self.confirm_validation(&state.session, &state.validation_token)
+        let outage = self
+            .confirm_validation(&state.session, &state.validation_token)
             .await?;
 
         let home = self.home(&state.session).await?;
-        if !home.contains(LOGGED_IN_MARKER) {
-            return Err(NativeError::new(
-                StatusCode::BAD_GATEWAY,
-                "UPSTREAM_FORMAT_CHANGED",
-            ));
+        if !home.signed_in() || self.account_list_is_parked(&state.session).await {
+            tracing::warn!(
+                "BoursoBank session not usable after the app validation (home on securisation: {})",
+                home.on_securisation
+            );
+            return Err(outage.unwrap_or_else(|| {
+                NativeError::new(StatusCode::BAD_GATEWAY, "UPSTREAM_FORMAT_CHANGED")
+            }));
         }
 
         Ok(SessionResponse {
@@ -960,7 +1019,7 @@ impl NativeBourso {
     }
 
     async fn bootstrap(&self, session: &SessionClient) -> Result<String, NativeError> {
-        let response = session.get(LOGIN_PATH, false).await?;
+        let response = get_page(session, LOGIN_PATH, false).await?;
         let body = read_text(response).await?;
         if body.contains(LOGGED_IN_MARKER) {
             return Ok(body);
@@ -994,7 +1053,7 @@ impl NativeBourso {
             "/",
         );
 
-        let second = session.get(LOGIN_PATH, false).await?;
+        let second = get_page(session, LOGIN_PATH, false).await?;
         read_text(second).await
     }
 
@@ -1007,7 +1066,7 @@ impl NativeBourso {
         let login_page = self.bootstrap(session).await?;
         let form_token = extract_form_token(&login_page).map_err(format_err)?;
 
-        let pad_resp = session.get(VIRTUAL_PAD_PATH, false).await?;
+        let pad_resp = get_page(session, VIRTUAL_PAD_PATH, false).await?;
         let pad_page = read_text(pad_resp).await?;
 
         let keys = parse_virtual_pad(&pad_page).map_err(|e| {
@@ -1044,6 +1103,7 @@ impl NativeBourso {
 
         if response.status() != StatusCode::FOUND {
             let status = response.status();
+            let outage = outage(&response, PASSWORD_PATH);
             let body = read_text(response).await?;
             if BAD_CREDENTIALS_MARKERS
                 .iter()
@@ -1053,6 +1113,9 @@ impl NativeBourso {
                     StatusCode::UNAUTHORIZED,
                     "INVALID_CREDENTIALS",
                 ));
+            }
+            if let Some(outage) = outage {
+                return Err(outage);
             }
             tracing::warn!(
                 "BoursoBank login returned HTTP {} instead of a redirect",
@@ -1067,19 +1130,12 @@ impl NativeBourso {
         Ok(())
     }
 
-    async fn home(&self, session: &SessionClient) -> Result<String, NativeError> {
-        let resp = session.get("/", true).await?;
-        // An outage page also lacks the signed-in marker. Treating it as a
-        // logout would discard a usable session or resubmit saved credentials.
-        let status = resp.status();
-        if matches!(
-            status,
-            StatusCode::REQUEST_TIMEOUT | StatusCode::TOO_MANY_REQUESTS
-        ) || status.is_server_error()
-        {
-            return Err(NativeError::unavailable(status, resp.headers()));
-        }
-        read_text(resp).await
+    async fn home(&self, session: &SessionClient) -> Result<HomePage, NativeError> {
+        let resp = get_page(session, "/", true).await?;
+        Ok(HomePage {
+            on_securisation: is_securisation_path(resp.url().path()),
+            body: read_text(resp).await?,
+        })
     }
 
     async fn start_app_push(
@@ -1087,7 +1143,7 @@ impl NativeBourso {
         session: &SessionClient,
     ) -> Result<AppPushChallenge, NativeError> {
         let _ = session.get(SECURISATION_PATH, true).await?;
-        let validation_resp = session.get(VALIDATION_PATH, true).await?;
+        let validation_resp = get_page(session, VALIDATION_PATH, true).await?;
         let page = read_text(validation_resp).await?;
 
         if !page.contains("brs-otp-webtoapp") {
@@ -1190,14 +1246,16 @@ impl NativeBourso {
         Ok(false)
     }
 
+    /// Submits the securisation form once the push has been approved. Returns the outage it met,
+    /// if any: only the session tells whether the form still went through.
     async fn confirm_validation(
         &self,
         session: &SessionClient,
         validation_token: &str,
-    ) -> Result<(), NativeError> {
+    ) -> Result<Option<NativeError>, NativeError> {
         let origin = self.config.base_url.trim_end_matches('/');
         let referer = format!("{origin}{VALIDATION_PATH}");
-        let _ = session
+        let response = session
             .no_redirect
             .post(session.url(VALIDATION_PATH))
             .header(http::header::ORIGIN, origin)
@@ -1206,26 +1264,52 @@ impl NativeBourso {
             .send()
             .await
             .map_err(http_err)?;
-        Ok(())
+        Ok(outage(&response, VALIDATION_PATH))
     }
 
     // ─── Accounts collection ────────────────────────────────────────────────
+
+    async fn request_dashboard(
+        &self,
+        session: &SessionClient,
+    ) -> Result<reqwest::Response, NativeError> {
+        session
+            .get_with_header(ACCOUNTS_PATH, "X-Requested-With", "XMLHttpRequest")
+            .await
+    }
+
+    /// Right after a login: does the account list still ask for the second factor? A failed
+    /// request says nothing of it, and the sync that follows reports the outage.
+    async fn account_list_is_parked(&self, session: &SessionClient) -> bool {
+        let request = self.request_dashboard(session);
+        let Ok(Ok(response)) =
+            tokio::time::timeout(self.config.parked_check_timeout, request).await
+        else {
+            return false;
+        };
+        redirects_to_securisation(
+            response.status(),
+            location_of(&response),
+            &self.config.base_url,
+        )
+    }
 
     async fn get_dashboard(
         &self,
         session: &SessionClient,
     ) -> Result<reqwest::Response, NativeError> {
-        let response = session
-            .get_with_header(ACCOUNTS_PATH, "X-Requested-With", "XMLHttpRequest")
-            .await?;
-        let location = response
-            .headers()
-            .get(http::header::LOCATION)
-            .and_then(|v| v.to_str().ok());
-        if redirects_to_logout(response.status(), location, &self.config.base_url) {
+        let response = self.request_dashboard(session).await?;
+        let (status, location) = (response.status(), location_of(&response));
+        // Only a new login can ask for the app push that /securisation waits for.
+        if redirects_to_logout(status, location, &self.config.base_url)
+            || redirects_to_securisation(status, location, &self.config.base_url)
+        {
             return Err(session_expired());
         }
-        Ok(response)
+        match outage(&response, ACCOUNTS_PATH) {
+            Some(error) => Err(error),
+            None => Ok(response),
+        }
     }
 
     async fn dismiss_profile_notice(
@@ -1613,18 +1697,18 @@ impl NativeBourso {
         let deadline = Instant::now() + self.config.accounts_history_deadline;
 
         let mut home = self.home(session).await?;
-        if !home.contains(LOGGED_IN_MARKER) {
-            return Err(NativeError::new(
-                StatusCode::UNAUTHORIZED,
-                "SESSION_EXPIRED",
-            ));
+        if !home.signed_in() {
+            return Err(session_expired());
         }
 
         let (dashboard_html, switched) = self.dashboard(session).await?;
         if switched {
             home = self.home(session).await?;
+            if home.on_securisation {
+                return Err(session_expired());
+            }
         }
-        let (raw_api_url, user_hash) = extract_brs_config(&home).map_err(format_err)?;
+        let (raw_api_url, user_hash) = extract_brs_config(&home.body).map_err(format_err)?;
         let api_url = validate_api_url(&raw_api_url, &self.config.base_url).map_err(format_err)?;
 
         let (accounts, third_party) = parse_dashboard(&dashboard_html).map_err(format_err)?;
@@ -1768,6 +1852,25 @@ impl NativeBourso {
             skipped,
         })
     }
+}
+
+struct HomePage {
+    body: String,
+    /// `GET /` ended on the strong-authentication page, whatever that page says.
+    on_securisation: bool,
+}
+
+impl HomePage {
+    fn signed_in(&self) -> bool {
+        self.body.contains(LOGGED_IN_MARKER) && !self.on_securisation
+    }
+}
+
+fn location_of(response: &reqwest::Response) -> Option<&str> {
+    response
+        .headers()
+        .get(http::header::LOCATION)
+        .and_then(|v| v.to_str().ok())
 }
 
 struct AppPushChallenge {

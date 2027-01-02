@@ -48,6 +48,8 @@ export interface SidecarWebviewActions {
   start: () => Promise<{ processId: string; status: string; remoteView?: boolean }>
   getStatus: (processId: string) => Promise<{ status: string; errorCode?: string }>
   cancel: (processId: string) => Promise<{ cancelled: boolean }>
+  /** `unverified` for the window alone, when the form's own sign-in did run on a real account. */
+  unverified?: boolean
 }
 
 /**
@@ -202,10 +204,15 @@ export function SidecarSessionPanel({
 
   const key = (suffix: string) => `${translationPrefix}.${suffix}`
 
+  const webviewInProgress =
+    authState === "WEBVIEW_WAITING" || authState === "WEBVIEW_FETCHING"
+  const waiting =
+    !connected && (authState === "AWAITING_APP" || authState === "AWAITING_OTP" || webviewInProgress)
+
   const {
     error, setError, messageForCode, formatSyncError, formatError,
     statusError, visibleError, visibleErrorCode, canReportError,
-  } = useSidecarErrors(translationPrefix, status, signIn.signingIn)
+  } = useSidecarErrors(translationPrefix, status, signIn.signingIn, waiting)
 
   const resetAuth = () => {
     setAuthState("IDLE")
@@ -302,8 +309,6 @@ export function SidecarSessionPanel({
   const syncStatus = status.data?.syncStatus ?? "IDLE"
   const isSyncing = syncStatus === "QUEUED" || syncStatus === "RUNNING"
   const requestingSync = sync.isPending || isSyncing
-  const webviewInProgress =
-    authState === "WEBVIEW_WAITING" || authState === "WEBVIEW_FETCHING"
   const webviewPending = authState === "WEBVIEW_STARTING"
   // Still mounted while FETCHING: a 401 from AMEX's member API sends the attempt back to
   // WAITING_LOGIN, and unmounting the view would drop and reopen the VNC connection for nothing.
@@ -462,7 +467,7 @@ export function SidecarSessionPanel({
         connected={connected}
         activeLabel={t(key("sessionActive"))}
         scope={t(key("scope"))}
-        unverified={unverified}
+        unverified={unverified || (webviewSupported && webview.unverified === true)}
       >
         {connected && rememberCredentials && status.data?.credentialsRemembered === true && (
           <ConnectorNote>{t(key("credentialsRemembered"))}</ConnectorNote>

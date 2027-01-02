@@ -13,7 +13,6 @@ use super::{enable_banking, exchanges, finary, ibkr, louve, simplefin, wallets, 
 use crate::AppState;
 use crate::ledger::reconstruct;
 use crate::ledger::sidecar::{SidecarBank, SourceSyncResult, SyncStatus};
-use crate::ledger::transfers;
 
 /// The order every run follows. Revolut owns the IBAN row before Enable Banking: the Enable
 /// Banking fallback matches by IBAN and only refreshes balance and uid.
@@ -89,6 +88,8 @@ pub async fn resync_for_user(
     sources: Option<&HashSet<String>>,
 ) -> Vec<SourceSyncResult> {
     let started = state.clock.now();
+    // Until the pairing below too: a bank with an executor may end before the next source answers.
+    let _under_way = super::after_import::under_way(state);
     let mut results = Vec::new();
     for &source in CANONICAL_ORDER {
         if sources.is_none_or(|s| s.contains(source)) {
@@ -105,15 +106,7 @@ async fn after_import(
     started: DateTime<Utc>,
     results: &[SourceSyncResult],
 ) {
-    transfers::after_import(
-        &state.db,
-        &*state.ledger.dividends,
-        member_id,
-        started,
-        state.clock.today(),
-        state.clock.now(),
-    )
-    .await;
+    super::after_import::run(state, member_id, started).await;
     // Back-propagate the ledger into the balance curves of the member's non-sidecar accounts
     // once per cycle, and only when a source actually imported something (sidecar banks are
     // swept by their own queued job): a failure is logged and never fails the sync.

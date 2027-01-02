@@ -269,7 +269,8 @@ function AfterCard({
     <Card padding={5}>
       <CardHeader title={t('analysis.simulation.afterTitle')} help={help} />
       <div className="flex flex-col gap-3">
-        <div className="flex flex-wrap items-baseline gap-x-2" data-fact="after">
+        {/* The change goes under the figure, as on every other card: two amounts on one line read as one. */}
+        <div className="flex flex-col gap-1" data-fact="after">
           <Text type="display-3" weight="semibold" hasTabularNumbers>{whole(afterEur)}</Text>
           {change !== 0 && (
             <Text hasTabularNumbers>

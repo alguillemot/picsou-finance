@@ -96,9 +96,10 @@ said a sector or a country says how many were stored, and how many are listed an
 
 A snapshot carries at most 5,000 operations an account: a longer history is sent in several
 snapshots, which is safe since a snapshot never removes an operation. A snapshot with operations also needs the `transactions:write` scope. Once it is written, the
-passes that follow any import run: dividends, then the pairing of internal transfers. Pairing
-looks back 90 days, or as far as the oldest operation this snapshot booked: an operation only
-corrected, and older than that, is paired again at the next recategorization.
+passes that follow any import run: dividends, then the pairing of internal transfers; the detection
+of recurring payments follows in the background, and the answer does not wait for it. Pairing looks
+back 90 days, or as far as the oldest operation this snapshot booked: an operation only corrected, and
+older than that, is paired again at the next recategorization.
 
 | Status | When |
 |--------|------|

@@ -1,8 +1,16 @@
 //! Fixtures shared by the connector tests: an app whose sidecar URL points at a wiremock server,
 //! the members, and reads of the session row a sync leaves behind.
 
+use std::time::Duration;
+
+use chrono::Days;
+use futures::FutureExt;
 use picsou::connectors::sidecar::session::{self, SidecarSession};
+use picsou::db::DbExec;
+use picsou::ledger::accounts::{self, NewAccount};
+use picsou::ledger::model::{AccountType, NewTransaction};
 use picsou::ledger::sidecar::SidecarBank;
+use picsou::ledger::{members, transactions};
 use picsou::testing::{ADMIN_USERNAME, Client, TestApp};
 use rust_decimal::Decimal;
 use wiremock::MockServer;
@@ -40,6 +48,127 @@ pub async fn member(app: &TestApp, username: &str) -> (Client, i64) {
 /// Waits until every queued sync job has run.
 pub async fn settle(app: &TestApp) {
     app.state.connectors.jobs.wait_idle().await;
+}
+
+/// The answer of `request`, a sync its caller awaits, and whether a recurring detection queued
+/// meanwhile would have waited for it.
+pub async fn awaited_sync<T>(app: &TestApp, request: impl Future<Output = T>) -> (T, bool) {
+    let mut request = std::pin::pin!(request);
+    let jobs = &app.state.connectors.jobs;
+    let seen = async {
+        while jobs
+            .wait_for_others("recurring-detection")
+            .now_or_never()
+            .is_some()
+        {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    };
+    tokio::select! {
+        answer = &mut request => (answer, false),
+        () = seen => (request.await, true),
+    }
+}
+
+/// The answer of `write`, a sync, an import or a pass started while a pairing of the member's transfers
+/// is under way. It must wait for the member before its first row: the two lock the rows in different
+/// orders, and on PostgreSQL each could hold a row the other wants.
+pub async fn during_a_pairing<T>(
+    app: &TestApp,
+    member_id: i64,
+    write: impl Future<Output = T>,
+) -> T {
+    settle(app).await;
+    let before = row_versions(app, &app.state.db, "").await;
+    let mut pairing = app.state.db.begin().await.expect("pairing");
+    members::lock_no_key(&mut pairing, member_id)
+        .await
+        .expect("member");
+    let end_the_pairing = async {
+        app.wait_for_blocked(1).await;
+        // The pairing that follows an import waits for the member too, once its rows are stored.
+        let now = row_versions(app, &mut pairing, "FOR UPDATE NOWAIT").await;
+        assert_eq!(now, before, "it wrote rows before it waited");
+        pairing.commit().await.expect("commit");
+    };
+    tokio::join!(write, end_the_pairing).0
+}
+
+/// The id of each stored transaction, with the PostgreSQL transaction that wrote it last. Empty on
+/// SQLite, which has a single writer.
+async fn row_versions<'e>(app: &TestApp, db: impl DbExec<'e>, lock: &str) -> Vec<(i64, String)> {
+    if app.state.db.is_sqlite() {
+        return Vec::new();
+    }
+    let sql = format!("SELECT id, xmin::text FROM \"transaction\" ORDER BY id {lock}");
+    picsou::db::query_as(&sql)
+        .fetch_all(db)
+        .await
+        .expect("no row is locked")
+}
+
+/// Days of a monthly payment that recurring detection finds at the TestApp epoch.
+pub const MONTHLY: [&str; 4] = ["2025-10-05", "2025-11-05", "2025-12-05", "2026-01-05"];
+
+/// The labels of the member's recurring series, sorted, once every queued job has run. In capitals:
+/// a connector that recognises the merchant writes its brand name.
+pub async fn series(app: &TestApp, client: &Client) -> Vec<String> {
+    settle(app).await;
+    let found = client.get("/api/recurring").send().await.json();
+    let mut labels: Vec<String> = found
+        .as_array()
+        .expect("series")
+        .iter()
+        .map(|s| s["label"].as_str().expect("label").to_uppercase())
+        .collect();
+    labels.sort();
+    labels
+}
+
+/// The day of an old transfer of 500 EUR: far past the 90 days every sync looks back.
+pub const OLD_TRANSFER: &str = "2025-06-10";
+
+/// The incoming side of that transfer, which an earlier sync stored on the member's savings account.
+/// The clock then ticks: an import that reads its start once its rows are stored takes them for old.
+pub async fn store_old_credit(app: &TestApp, member_id: i64) {
+    let earlier = app.state.clock.now() - Days::new(1);
+    let mut savings = NewAccount::new(member_id, "Livret", AccountType::LivretA);
+    savings.is_manual = false;
+    let savings = accounts::insert(&app.state.db, &savings, earlier)
+        .await
+        .expect("savings account");
+    let day = OLD_TRANSFER.parse().expect("day");
+    let credit = NewTransaction::new(savings.id, day, "VIREMENT RECU", d("500"));
+    transactions::insert(&app.state.db, &credit, earlier)
+        .await
+        .expect("credit");
+    app.clock.tick();
+}
+
+/// A rule of the member that files the rows holding `keyword` under the default category `name`.
+pub async fn keyword_rule(client: &Client, keyword: &str, name: &str) {
+    let categories = client.get("/api/categories").send().await.json();
+    let mut all = categories.as_array().expect("categories").iter();
+    let category = &all.find(|c| c["name"] == name).expect("category")["id"];
+    let rule =
+        serde_json::json!({"matchType": "KEYWORD", "pattern": keyword, "categoryId": category});
+    let rules = client.post("/api/categorization-rules").json(&rule);
+    let created = rules.send().await;
+    assert_eq!(created.status, 201, "{}", created.text());
+}
+
+pub async fn recategorize(client: &Client) {
+    let path = "/api/categorization-rules/recategorize";
+    let done = client.post(path).send().await;
+    assert_eq!(done.status, 200, "{}", done.text());
+}
+
+/// What the member's budget counts as income and as spending in the month of [`OLD_TRANSFER`].
+pub async fn old_month(client: &Client) -> (Decimal, Decimal) {
+    let path = format!("/api/cashflow?period=CYCLE&anchor={OLD_TRANSFER}");
+    let month = client.get(&path).send().await.json();
+    let total = |name: &str| d(&month[name].to_string()).normalize();
+    (total("income"), total("expense"))
 }
 
 pub async fn session_of(

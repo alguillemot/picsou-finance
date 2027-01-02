@@ -546,7 +546,15 @@
       "noData": "Aucun titre n'est encore classé ici.",
       "showMore_one": "Voir {{count}} autre",
       "showMore_other": "Voir les {{count}} autres",
-      "showLess": "Voir moins"
+      "showLess": "Voir moins",
+      "breakdownTitle": "Répartition",
+      "viewLabel": "Affichage",
+      "views": {
+        "bar": "Liste",
+        "donut": "Anneau",
+        "treemap": "Compartiments"
+      },
+      "scoreHelp": "À propos de la note : {{dimension}}"
     },
     "projection": {
       "years": "{{count}} ans",
@@ -575,6 +583,7 @@
       "series": {
         "reference": "Référence",
         "range": "Selon les marchés",
+        "gains": "Gains",
         "custom": "Votre rendement"
       },
       "rangeValue": "{{low}} à {{high}}",
@@ -2538,11 +2547,15 @@
       "reauthRequired": "Reconnexion nécessaire",
       "lastSyncedAt": "Dernière synchronisation le",
       "totpPrompt": "Saisissez le code à 6 chiffres de votre application d'authentification",
+      "approvalPrompt": "Ouvrez l'application DEGIRO et approuvez la connexion.",
+      "approvalHint": "Cette page se met à jour automatiquement dès que vous avez approuvé.",
       "errors": {
         "tooManyAttempts": "Trop de tentatives. Veuillez patienter.",
         "invalidCredentials": "Identifiants invalides.",
         "invalidTotpCode": "Code d'authentification invalide ou expiré.",
         "sessionExpired": "Session expirée. Veuillez vous reconnecter.",
+        "notApproved": "La connexion n'a pas été approuvée dans l'application DEGIRO. Recommencez.",
+        "approvalUnconfirmed": "Picsou n'a pas reçu la confirmation de la connexion. Recommencez, puis approuvez-la dans l'application DEGIRO.",
         "serverError": "Erreur serveur DEGIRO. Veuillez réessayer."
       }
     },
@@ -2816,13 +2829,20 @@
       "noSession": "Aucune session active",
       "sessionActive": "Session active",
       "scope": "Synchronise vos prêts La Première Brique (capital restant dû, une ligne par projet dans un seul compte), vos souscriptions à des projets encore en collecte et le solde de votre porte-monnaie. Un compte ouvert avec Google, Apple ou LinkedIn demande d'abord un mot de passe : créez-le avec « Mot de passe oublié » sur le site de La Première Brique.",
+      "webview": {
+        "hint": "Connectez-vous directement sur le site officiel de La Première Brique, dans une fenêtre dédiée. Picsou ne voit jamais votre mot de passe.",
+        "connect": "Se connecter sur La Première Brique",
+        "reconnect": "Reconnecter La Première Brique",
+        "waiting": "Connectez-vous dans la fenêtre La Première Brique qui vient de s'ouvrir…",
+        "waitingHint": "Saisissez votre adresse e-mail et votre mot de passe sur le site de La Première Brique et laissez « Se souvenir de moi » coché. La fenêtre se fermera automatiquement une fois la connexion établie."
+      },
       "errors": {
         "tooManyAttempts": "Trop de tentatives. Veuillez patienter.",
         "invalidCredentials": "Adresse e-mail ou mot de passe La Première Brique incorrect.",
         "captchaBlocked": "La vérification anti-robot de La Première Brique a bloqué l'accès (connexion ou lecture du portefeuille). Réessayez plus tard.",
         "appValidationTimeout": "La connexion n'a pas été confirmée à temps. Recommencez.",
         "sessionExpired": "La session La Première Brique a expiré. Veuillez vous reconnecter.",
-        "portfolioIncomplete": "Les prêts et l'échéancier de La Première Brique ne concordent pas. Vos données existantes ont été conservées.",
+        "portfolioIncomplete": "La Première Brique a renvoyé un portefeuille incomplet. Vos données existantes ont été conservées.",
         "formatChanged": "Le format du site La Première Brique a changé. Vos données existantes ont été conservées.",
         "invalidData": "La Première Brique a renvoyé des données incohérentes. Vos données existantes ont été conservées.",
         "serverError": "Impossible de joindre La Première Brique. Veuillez réessayer."
@@ -3006,6 +3026,7 @@
         "sessionExpired": "La session a expiré. Reconnectez-vous.",
         "formatChanged": "Le site de la banque ne ressemble plus à ce qui est attendu. Rien n'a été importé.",
         "invalidSessionState": "La session stockée est inutilisable. Reconnectez-vous.",
+        "unreachable": "Picsou n'a pas pu communiquer avec la banque. Vérifiez votre connexion ou réessayez plus tard.",
         "serverError": "Un problème est survenu. Réessayez plus tard."
       },
       "keypad": {
@@ -3237,7 +3258,7 @@
       "netPayHint": "Les deux chiffres figurent sur votre fiche de paie.",
       "monthlyNetBeforeTax": "Net mensuel avant impôt (€)",
       "withholdingTaxRate": "Taux de prélèvement à la source (%)",
-      "netIncomeDerived": "Net mensuel perçu :",
+      "netIncomeDerived": "Net mensuel perçu",
       "savingsCapacity": "Capacité d'épargne mensuelle (€)",
       "riskProfile": "Profil de risque",
       "risk": {

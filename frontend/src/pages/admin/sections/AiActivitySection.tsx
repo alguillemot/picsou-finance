@@ -38,9 +38,9 @@ function CallDetails({ call, locale }: { call: AiCallLog; locale: string }) {
     <div className="flex flex-col gap-4 pb-4">
       {call.error && <Banner status="error" title={t('admin.aiActivity.statusFailed')} description={call.error} />}
       <FactTable>
-        <FactRow label={t('admin.aiActivity.model')} value={call.model || call.provider} />
+        <FactRow wide label={t('admin.aiActivity.model')} value={call.model || call.provider} />
         {call.chosenSlug && (
-          <FactRow label={t('admin.aiActivity.category')} value={call.confidence != null
+          <FactRow wide label={t('admin.aiActivity.category')} value={call.confidence != null
               ? t('admin.aiActivity.categoryWithConfidence', {
                   category: call.chosenSlug,
                   confidence: formatPercent(call.confidence * 100, { fractionDigits: 0 }, locale),
