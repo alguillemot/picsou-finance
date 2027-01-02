@@ -13,7 +13,7 @@ use crate::connectors::snapshot::{self, ExternalSource, Snapshot, Written};
 use crate::db::AsDbHandle;
 use crate::error::{AppError, AppResult};
 use crate::http::json::StrictJson;
-use crate::ledger::transfers;
+use crate::sync::after_import;
 
 pub const PATH: &str = "/mcp/hooks/snapshots";
 /// The largest body read: a snapshot of a few thousand positions is well under it.
@@ -105,20 +105,11 @@ pub async fn push(
             return Err(error.into());
         }
     };
-    // What follows an import, once it is committed: dividends, then transfer pairing.
     if accounts
         .iter()
         .any(|a| a.transactions.as_ref().is_some_and(|t| t.changed()))
     {
-        transfers::after_import(
-            &state.db,
-            &*state.ledger.dividends,
-            auth.member_id,
-            started,
-            state.clock.today(),
-            state.clock.now(),
-        )
-        .await;
+        after_import::run(&state, auth.member_id, started).await;
     }
     tracing::info!(
         "Snapshot of {}: {} account(s) (member={})",

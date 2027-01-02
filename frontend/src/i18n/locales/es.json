@@ -536,7 +536,15 @@
       "noData": "Aún no hay ningún título clasificado aquí.",
       "showMore_one": "Ver {{count}} más",
       "showMore_other": "Ver {{count}} más",
-      "showLess": "Ver menos"
+      "showLess": "Ver menos",
+      "breakdownTitle": "Reparto",
+      "viewLabel": "Vista",
+      "views": {
+        "bar": "Lista",
+        "donut": "Anillo",
+        "treemap": "Mosaico"
+      },
+      "scoreHelp": "Sobre la nota: {{dimension}}"
     },
     "projection": {
       "years": "{{count}} años",
@@ -565,6 +573,7 @@
       "series": {
         "reference": "Referencia",
         "range": "Según los mercados",
+        "gains": "Ganancias",
         "custom": "Tu rentabilidad"
       },
       "rangeValue": "{{low}} a {{high}}",
@@ -2108,11 +2117,15 @@
       "reauthRequired": "Reconexión necesaria",
       "lastSyncedAt": "Última sincronización el",
       "totpPrompt": "Introduce el código de 6 dígitos de tu aplicación de autenticación",
+      "approvalPrompt": "Abre la aplicación de DEGIRO y aprueba el inicio de sesión.",
+      "approvalHint": "Esta página se actualiza sola en cuanto lo apruebes.",
       "errors": {
         "tooManyAttempts": "Demasiados intentos. Espera un momento.",
         "invalidCredentials": "Credenciales incorrectas.",
         "invalidTotpCode": "Código del autenticador no válido o caducado.",
         "sessionExpired": "Sesión caducada. Vuelve a conectarte.",
+        "notApproved": "El inicio de sesión no se aprobó en la aplicación de DEGIRO. Vuelve a empezar.",
+        "approvalUnconfirmed": "Picsou no ha recibido la confirmación del inicio de sesión. Vuelve a empezar y apruébalo en la aplicación de DEGIRO.",
         "serverError": "Error del servidor de DEGIRO. Inténtalo de nuevo."
       }
     },
@@ -2494,13 +2507,20 @@
       "noSession": "Ninguna sesión activa",
       "sessionActive": "Sesión activa",
       "scope": "Sincroniza sus préstamos de La Première Brique (capital pendiente, una línea por proyecto en una sola cuenta), sus suscripciones a proyectos aún en financiación y el saldo de su monedero. Una cuenta abierta con Google, Apple o LinkedIn necesita antes una contraseña: créela con «Mot de passe oublié» en el sitio de La Première Brique.",
+      "webview": {
+        "hint": "Inicie sesión directamente en el sitio oficial de La Première Brique, en una ventana dedicada. Picsou nunca ve su contraseña.",
+        "connect": "Conectar con La Première Brique",
+        "reconnect": "Reconectar La Première Brique",
+        "waiting": "Inicie sesión en la ventana de La Première Brique que se acaba de abrir…",
+        "waitingHint": "Introduzca su correo y su contraseña en el sitio de La Première Brique y deje marcada la casilla «Se souvenir de moi». La ventana se cerrará automáticamente al terminar."
+      },
       "errors": {
         "tooManyAttempts": "Demasiados intentos. Espere un momento.",
         "invalidCredentials": "Correo o contraseña de La Première Brique incorrectos.",
         "captchaBlocked": "La verificación antirrobot de La Première Brique bloqueó el acceso (conexión o lectura de la cartera). Vuelva a intentarlo más tarde.",
         "appValidationTimeout": "La conexión no se confirmó a tiempo. Vuelva a empezar.",
         "sessionExpired": "La sesión de La Première Brique ha caducado. Vuelva a conectarse.",
-        "portfolioIncomplete": "Los préstamos y el calendario de La Première Brique no coinciden. Se han conservado sus datos existentes.",
+        "portfolioIncomplete": "La Première Brique devolvió una cartera incompleta. Se han conservado sus datos existentes.",
         "formatChanged": "El formato del sitio de La Première Brique ha cambiado. Se han conservado sus datos existentes.",
         "invalidData": "La Première Brique ha devuelto datos incoherentes. Se han conservado sus datos existentes.",
         "serverError": "No se puede conectar con La Première Brique. Vuelva a intentarlo."
@@ -2620,6 +2640,7 @@
         "sessionExpired": "La sesión caducó. Inicia sesión de nuevo.",
         "formatChanged": "El sitio del banco ya no tiene el aspecto esperado. No se importó nada.",
         "invalidSessionState": "La sesión guardada no se puede usar. Inicia sesión de nuevo.",
+        "unreachable": "Picsou no pudo comunicarse con el banco. Comprueba tu conexión o inténtalo más tarde.",
         "serverError": "Algo salió mal. Inténtalo más tarde."
       },
       "keypad": {
@@ -2851,7 +2872,7 @@
       "netPayHint": "Ambas cifras están en tu nómina.",
       "monthlyNetBeforeTax": "Neto mensual antes de impuestos (€)",
       "withholdingTaxRate": "Tipo de retención (%)",
-      "netIncomeDerived": "Neto mensual percibido:",
+      "netIncomeDerived": "Neto mensual percibido",
       "savingsCapacity": "Capacidad de ahorro mensual (€)",
       "riskProfile": "Perfil de riesgo",
       "risk": {

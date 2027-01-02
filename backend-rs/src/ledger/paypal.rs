@@ -122,6 +122,7 @@ pub async fn leave_paypal_copies_out_of_budget(
     }
     // Opened only to write: on SQLite a transaction holds the one writer.
     let mut tx = conn.begin().await?;
+    super::members::lock_no_key(&mut tx, member_id).await?;
     let mut changed = 0;
     // A row typed or categorised by hand since the read keeps counting; the second write is the
     // one that brings such a row back, so it re-checks nothing.

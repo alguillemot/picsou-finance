@@ -1,6 +1,6 @@
 # Feature: CSV transaction import (trades and bank/card statements)
 
-> Last updated: 2026-12-26
+> Last updated: 2026-12-28
 
 ## Context
 
@@ -99,6 +99,12 @@ compared with the account's transactions over the file's date range on **date + 
 (label compared case- and spacing-insensitively). Matching is one for one: two identical lines in
 the file against one already stored import one, so a genuine repeat (two coffees the same day)
 is kept. The result reports them as `duplicates`, separate from the `skipped` errors.
+
+### Transfers
+
+Once saved, a line that no rule or brand filed as income or spending is paired with its other side on
+another account of the member, whatever its age, so the transfer leaves income and spending
+([Internal transfer pairing](budget.md#internal-transfer-pairing)).
 
 ### Balance
 

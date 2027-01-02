@@ -1,7 +1,9 @@
 //! SimpleFIN Bridge sync over HTTP: SimplefinControllerTest, SimplefinSyncServiceTest and
 //! SimplefinClientTest, with the bridge stubbed by wiremock behind the production host checks.
 
-use crate::connectors::support::{assert_left_alone, keep_by_hand};
+use crate::connectors::support::{
+    OLD_TRANSFER, assert_left_alone, d, keep_by_hand, old_month, store_old_credit,
+};
 use std::time::Duration;
 
 use base64::Engine;
@@ -840,4 +842,23 @@ async fn an_account_the_member_keeps_by_hand_is_left_alone_while_still_listed() 
 
     assert_eq!(synced.status, StatusCode::OK, "{}", synced.text());
     assert_left_alone(&f.app, "sfin_CONN1_A1").await;
+}
+
+#[tokio::test]
+async fn a_sync_pairs_a_transfer_with_the_side_the_member_already_had() {
+    let f = Fixture::new().await;
+    store_old_credit(&f.app, f.member_id).await;
+    f.connect().await;
+    let noon = format!("{OLD_TRANSFER}T12:00:00Z").parse::<chrono::DateTime<chrono::Utc>>();
+    let mut checking = account("A1", "EUR", "100.00");
+    checking["transactions"] = json!([{
+        "id": "TX1", "posted": noon.unwrap().timestamp(), "amount": "-500.00",
+        "description": "Transfer to savings",
+    }]);
+    f.accounts_answer(200, account_set(vec![checking])).await;
+
+    let synced = f.sync().await;
+
+    assert_eq!(synced.status, StatusCode::OK, "{}", synced.text());
+    assert_eq!(old_month(&f.admin).await, (d("0"), d("0")));
 }

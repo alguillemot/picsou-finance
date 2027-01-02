@@ -536,7 +536,15 @@
       "noData": "Hier ist noch kein Wertpapier eingeordnet.",
       "showMore_one": "{{count}} weitere anzeigen",
       "showMore_other": "{{count}} weitere anzeigen",
-      "showLess": "Weniger anzeigen"
+      "showLess": "Weniger anzeigen",
+      "breakdownTitle": "Aufteilung",
+      "viewLabel": "Ansicht",
+      "views": {
+        "bar": "Liste",
+        "donut": "Ring",
+        "treemap": "Kacheln"
+      },
+      "scoreHelp": "Zur Bewertung: {{dimension}}"
     },
     "projection": {
       "years": "{{count}} Jahre",
@@ -565,6 +573,7 @@
       "series": {
         "reference": "Referenz",
         "range": "Je nach Marktlage",
+        "gains": "Gewinne",
         "custom": "Deine Rendite"
       },
       "rangeValue": "{{low}} bis {{high}}",
@@ -944,7 +953,7 @@
     "jouissanceDate": "Datum der Nutzungsberechtigung",
     "annualDistribution": "Jährliche Ausschüttung je Anteil (€)",
     "annualDistributionHint": "Betrag und Rhythmus gehören zusammen: beides oder keins. Schätzt die kommenden Zahlungen. Reinvestierte Beträge bleiben außerhalb des Budgets.",
-    "distributionFrequency": "Ausschüttungsrhythmus",
+    "distributionFrequency": "Ausschüttungs\u00adrhythmus",
     "frequencyMonthly": "Monatlich",
     "frequencyQuarterly": "Vierteljährlich",
     "frequencyNone": "Nicht angegeben",
@@ -2108,11 +2117,15 @@
       "reauthRequired": "Erneute Anmeldung erforderlich",
       "lastSyncedAt": "Zuletzt synchronisiert am",
       "totpPrompt": "Gib den 6-stelligen Code aus deiner Authenticator-App ein",
+      "approvalPrompt": "Öffne die DEGIRO-App und bestätige die Anmeldung.",
+      "approvalHint": "Diese Seite aktualisiert sich automatisch, sobald du bestätigt hast.",
       "errors": {
         "tooManyAttempts": "Zu viele Versuche. Bitte warte einen Moment.",
         "invalidCredentials": "Ungültige Zugangsdaten.",
         "invalidTotpCode": "Ungültiger oder abgelaufener Authenticator-Code.",
         "sessionExpired": "Sitzung abgelaufen. Bitte verbinde dich erneut.",
+        "notApproved": "Die Anmeldung wurde in der DEGIRO-App nicht bestätigt. Bitte beginne von vorn.",
+        "approvalUnconfirmed": "Picsou hat keine Bestätigung der Anmeldung erhalten. Beginne von vorn und bestätige sie in der DEGIRO-App.",
         "serverError": "DEGIRO-Serverfehler. Bitte versuche es erneut."
       }
     },
@@ -2494,13 +2507,20 @@
       "noSession": "Keine aktive Sitzung",
       "sessionActive": "Sitzung aktiv",
       "scope": "Synchronisiert Ihre Darlehen bei La Première Brique (ausstehendes Kapital, eine Position pro Projekt in einem einzigen Konto), Ihre Zeichnungen für Projekte in der Finanzierungsphase und das Guthaben Ihrer Geldbörse. Ein mit Google, Apple oder LinkedIn eröffnetes Konto braucht zuerst ein Passwort: Legen Sie es über „Mot de passe oublié“ auf der Website von La Première Brique fest.",
+      "webview": {
+        "hint": "Melden Sie sich in einem eigenen Fenster direkt auf der offiziellen Website von La Première Brique an. Picsou sieht Ihr Passwort nie.",
+        "connect": "Bei La Première Brique anmelden",
+        "reconnect": "La Première Brique erneut verbinden",
+        "waiting": "Melden Sie sich im gerade geöffneten Fenster von La Première Brique an…",
+        "waitingHint": "Geben Sie E-Mail-Adresse und Passwort auf der Website von La Première Brique ein und lassen Sie „Se souvenir de moi“ angehakt. Das Fenster schließt sich nach der Anmeldung automatisch."
+      },
       "errors": {
         "tooManyAttempts": "Zu viele Versuche. Bitte warten.",
         "invalidCredentials": "Falsche E-Mail-Adresse oder falsches Passwort für La Première Brique.",
         "captchaBlocked": "Die Anti-Bot-Prüfung von La Première Brique hat den Zugriff blockiert (Anmeldung oder Lesen des Portfolios). Bitte später erneut versuchen.",
         "appValidationTimeout": "Die Anmeldung wurde nicht rechtzeitig bestätigt. Bitte erneut beginnen.",
         "sessionExpired": "Die Sitzung bei La Première Brique ist abgelaufen. Bitte erneut verbinden.",
-        "portfolioIncomplete": "Darlehen und Zahlungsplan von La Première Brique stimmen nicht überein. Ihre vorhandenen Daten wurden behalten.",
+        "portfolioIncomplete": "La Première Brique hat ein unvollständiges Portfolio geliefert. Ihre vorhandenen Daten wurden behalten.",
         "formatChanged": "Das Format der Website von La Première Brique hat sich geändert. Ihre vorhandenen Daten wurden behalten.",
         "invalidData": "La Première Brique hat inkonsistente Daten geliefert. Ihre vorhandenen Daten wurden behalten.",
         "serverError": "La Première Brique ist nicht erreichbar. Bitte erneut versuchen."
@@ -2620,6 +2640,7 @@
         "sessionExpired": "Die Sitzung ist abgelaufen. Melde Dich erneut an.",
         "formatChanged": "Die Website der Bank sieht nicht mehr wie erwartet aus. Es wurde nichts importiert.",
         "invalidSessionState": "Die gespeicherte Sitzung ist unbrauchbar. Melde Dich erneut an.",
+        "unreachable": "Picsou konnte nicht mit der Bank kommunizieren. Prüfe Deine Verbindung oder versuche es später erneut.",
         "serverError": "Etwas ist schiefgelaufen. Versuche es später erneut."
       },
       "keypad": {
@@ -2851,7 +2872,7 @@
       "netPayHint": "Beide Angaben stehen auf deiner Gehaltsabrechnung.",
       "monthlyNetBeforeTax": "Monatliches Netto vor Steuern (€)",
       "withholdingTaxRate": "Quellensteuersatz (%)",
-      "netIncomeDerived": "Monatliches Netto:",
+      "netIncomeDerived": "Monatliches Netto",
       "savingsCapacity": "Monatliche Sparfähigkeit (€)",
       "riskProfile": "Risikoprofil",
       "risk": {

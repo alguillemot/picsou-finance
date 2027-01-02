@@ -208,7 +208,7 @@ function TermsCard({ loan, onEdit }: { loan: PeerLoanDetail; onEdit: () => void 
             <FactRow label={t('peerLoan.forecast.plannedInterest')} value={money.amount(loan.plannedInterest)} />
           )}
           {loan.linkedAccountId != null && loan.linkedAccountName && (
-            <FactRow wide label={t('peerLoan.fields.linkedAccount')} value={<><Link href={`/accounts/${loan.linkedAccountId}`}>{loan.linkedAccountName}</Link></>} />
+            <FactRow wide label={t('peerLoan.fields.linkedAccount')} value={<><Link type="inherit" href={`/accounts/${loan.linkedAccountId}`}>{loan.linkedAccountName}</Link></>} />
           )}
           {loan.note && (
             <FactRow wide label={t('peerLoan.fields.note')} value={loan.note} />

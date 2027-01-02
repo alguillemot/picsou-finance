@@ -127,9 +127,8 @@ export function AnalysisPage() {
               diversification.isError ? (
                 <ErrorState title={t('analysis.error')} onRetry={() => void diversification.refetch()} />
               ) : diversification.isLoading ? (
-                <div className="grid items-start gap-4 lg:grid-cols-2" aria-busy="true">
-                  <Skeleton height={400} index={0} />
-                  <Skeleton height={400} index={1} />
+                <div aria-busy="true">
+                  <Skeleton height={480} />
                 </div>
               ) : diversification.data ? (
                 <DiversificationSection data={diversification.data} />

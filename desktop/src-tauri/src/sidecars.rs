@@ -559,7 +559,7 @@ mod tests {
         std::fs::create_dir_all(dir.join("runtime")).unwrap();
         std::fs::write(
             dir.join("runtime/sidecars-unavailable.json"),
-            r#"["amex-auth","bnp-auth","revolut-auth","future-bank-auth","../x"]"#,
+            r#"["amex-auth","bnp-auth","premiere-brique-auth","revolut-auth","future-bank-auth","../x"]"#,
         )
         .unwrap();
         let layout = Layout {

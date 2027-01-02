@@ -8,8 +8,8 @@ use wiremock::matchers::{body_partial_json, header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::support::{
-    admin, answer, app_with_sidecar, assert_left_alone, balances, count, d, keep_by_hand, member,
-    n, settle,
+    admin, answer, app_with_sidecar, assert_left_alone, balances, count, d, during_a_pairing,
+    keep_by_hand, member, n, settle,
 };
 
 const URL: &str = "REVOLUT_AUTH_URL";
@@ -1269,14 +1269,13 @@ async fn renaming_a_pocket_updates_the_wallet_side_legs_ending_in_its_raw_id() {
     .fetch_one(&app.state.db)
     .await
     .unwrap();
-    let renamed = client
+    let request = client
         .put(&format!("/api/accounts/{pocket_id}"))
         .json(&json!({
             "name": "Vacances", "type": "CHECKING", "provider": "Revolut",
             "currency": "EUR", "isManual": false, "currentBalance": 10
-        }))
-        .send()
-        .await;
+        }));
+    let renamed = during_a_pairing(&app, member_id, request.send()).await;
     assert_eq!(renamed.status, 200, "{}", renamed.text());
 
     let wallet_label: Option<String> = picsou::db::query_scalar(

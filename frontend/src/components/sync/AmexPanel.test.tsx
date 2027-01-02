@@ -95,6 +95,23 @@ describe('AmexPanel', () => {
     expect(await screen.findByText('sync.amex.webview.connect')).toBeInTheDocument()
   })
 
+  it('says American Express cannot be reached when its sign-in window has no page to show', async () => {
+    apiGet.mockImplementation((url: string) => {
+      if (url === '/amex/status') return Promise.resolve({ data: { ...DISCONNECTED, webviewLoginSupported: true } })
+      if (url === '/amex/webview/status/wv-amex-down') {
+        return Promise.resolve({ data: { status: 'FAILED', errorCode: 'UPSTREAM_UNAVAILABLE' } })
+      }
+      return Promise.reject(new Error(`unexpected ${url}`))
+    })
+    apiPost.mockResolvedValue({ data: { processId: 'wv-amex-down', status: 'WAITING_LOGIN' } })
+
+    renderPanel()
+    fireEvent.click(await screen.findByRole('button', { name: 'sync.amex.webview.connect' }))
+
+    expect(await screen.findByText('sync.amex.errors.serverError', {}, { timeout: 5000 })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'sync.amex.webview.connect' })).toBeEnabled()
+  })
+
   it('polls WebView status on Desktop and transitions smoothly into syncing', async () => {
     let statusCalls = 0
     apiGet.mockImplementation((url: string) => {

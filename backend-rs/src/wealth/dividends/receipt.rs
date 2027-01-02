@@ -21,7 +21,7 @@ use crate::ledger::model::{
     Account, AccountHolding, AccountType, CategoryKind, Transaction, TransactionType,
 };
 use crate::ledger::transfers::DividendClassifier;
-use crate::ledger::{access, accounts, categorize, holdings, transactions};
+use crate::ledger::{access, accounts, categorize, holdings, members, transactions};
 
 const LOOKBACK_DAYS: u64 = 45;
 const EX_TO_PAYMENT_MAX_DAYS: u64 = 60;
@@ -464,6 +464,7 @@ pub async fn classify_recent(
         return Ok(0);
     }
     let mut db_tx = db.begin().await?;
+    members::lock_no_key(&mut db_tx, member_id).await?;
     let ids: Vec<i64> = changed.iter().map(|(_, credit)| credit.id).collect();
     // A credit the member filed since it was read is not a dividend to them, and one a sync corrected
     // may match none: no later pass would take the type back.

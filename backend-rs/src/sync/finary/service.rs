@@ -602,6 +602,7 @@ async fn execute_in(
             .entry(account_key(Some(c.category), c.account.id.as_deref()))
             .or_insert(&c.account);
     }
+    members::lock_no_key(&mut *conn, member_id).await?;
     reject_shared_targets(conn, mappings, &by_key, member_id).await?;
     state.sync.finary.previews.remove(token);
 

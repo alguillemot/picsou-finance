@@ -251,7 +251,7 @@ function UpcomingCard({ occurrences, isLoading, isError, onRetry, net }: {
       {/* What the month ahead adds up to closes the list, as the total of a statement: it used
           to open it, in a sentence that also counted the rows and named the end date. */}
       {!isLoading && !isError && occurrences.length > 0 && (
-        <FactTable className="mt-3 border-t border-border pt-4">
+        <FactTable className="mt-3">
           <FactRow id="upcomingTotal" label={t('budget.recurring.upcomingTotal', { date: until })} value={total} />
         </FactTable>
       )}

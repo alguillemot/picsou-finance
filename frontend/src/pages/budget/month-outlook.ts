@@ -56,7 +56,12 @@ export function monthOutlook(
         .filter((due) => due.dueDate >= today && due.dueDate <= flow.to)
         .sort((a, b) => a.dueDate.localeCompare(b.dueDate))
     : []
-  const upcomingTotal = cents(upcoming.reduce((sum, due) => sum + due.expectedAmount, 0))
+  const upcomingTotal = cents(upcoming.reduce((sum, due) => {
+    const key = `${due.seriesId}:${due.dueDate}`
+    const overlap = due.creditCardPayment ? (flow.cardSettlementOverlap?.[key] ?? 0) : 0
+    const alreadyCounted = Math.min(Math.max(0, -due.expectedAmount), Math.max(0, overlap))
+    return sum + due.expectedAmount + alreadyCounted
+  }, 0))
   return {
     from: flow.from,
     to: flow.to,

@@ -1,6 +1,6 @@
 # Feature: American Express France sidecar
 
-> Last updated: 2026-12-18
+> Last updated: 2026-12-27
 
 ## Context
 
@@ -77,7 +77,7 @@ The backend never sends a keep list it could not read: if the session query fail
 call. A later login reuses a kept profile (it keeps the trusted-device cookie on purpose); it does
 not delete it.
 - **On a manual login the member types the password in the sidecar's Firefox.** The sidecar never sees it as a value: it only reads the session store and cookies once logged in. With automatic reconnection (opt-in, Docker) it does receive the stored login and password: the backend decrypts them and sends them in the body of `POST /remote/relogin`, the sidecar types them over VNC, and neither logs nor keeps them. The backend reads them under the relogin start lock, so a login saved during the run is the one sent, and its sidecar client refuses redirects, so a sidecar answering 307 or 308 cannot have the login or the sidecar key resent elsewhere. When the member saves them, the backend clears both parsed values from memory, whether the request is accepted or refused. The raw HTTP body and the JSON parser's own buffer are not cleared: every route shares that reader, and the bytes live only as long as the request (#1485).
-- **Desktop does not use this sidecar.** It serves AMEX natively through its WebView bridge; the desktop manifest excludes `amex-auth` explicitly.
+- **Desktop does not use this sidecar.** It serves AMEX natively through its WebView bridge; the desktop manifest excludes `amex-auth` explicitly. On macOS, a sign-in page that cannot be loaded ends the attempt with `UPSTREAM_UNAVAILABLE`, not as a window the member closed ([how](desktop-app.md#bank-connectors--sidecars-589)).
 
 The current card balance is inferred from the servicing balances. When `remaining_statement_balance_amount` is present: balance = remaining + total debits - unapplied credits, where unapplied credits = `max(0, total_payments_credits_amount - (statement_balance_amount - remaining))`. Credits already absorbed into `remaining` are not subtracted twice (e.g. a direct debit not counted in `total_payments_credits_amount`). If the statement balance is absent, no credit is treated as absorbed. When `remaining_statement_balance_amount` is absent, the legacy fallback applies: statement balance + total debits - payments/credits. Known limits: a refund posted after the statement date while `remaining` is already 0 is treated as absorbed by the statement; and when `remaining` exceeds the statement balance (fees/interest added), the formula equals the legacy one. Posted and pending transaction lists are merged, with posted transactions taking precedence when an identifier overlaps.
 

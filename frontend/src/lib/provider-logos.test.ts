@@ -192,6 +192,7 @@ describe('providerLogoUrl', () => {
     ['CIC', '/providers/cic.svg'],
     ['Crédit Mutuel', '/providers/credit-mutuel.svg'],
     ['Crédit Mutuel Épargne Salariale', '/providers/credit-mutuel.svg'],
+    ['Société Générale', '/providers/societe-generale.svg'],
   ])('gives the accounts of %s their bank\'s logo', (provider, url) => {
     expect(providerLogoUrl(provider)).toBe(url)
   })
@@ -218,7 +219,6 @@ describe('providerLogoUrl', () => {
     expect(providerLogoUrl('Sogecap')).toBeNull()
     expect(providerLogoUrl('Swiss Life')).toBeNull()
     expect(providerLogoUrl('Crédit Agricole')).toBeNull()
-    expect(providerLogoUrl('Société Générale')).toBeNull()
   })
 })
 

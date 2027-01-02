@@ -24,6 +24,7 @@ use crate::ledger::prices::{PriceNeeds, PriceRead};
 use crate::ledger::sidecar::{SourceSyncResult, SyncStatus};
 use crate::ledger::sync_values::{java_is_blank, java_trim};
 use crate::ledger::valuation::{self, SnapshotContext};
+use crate::sync::after_import;
 
 /// Stamped on every imported account so Sync All and deletion can find the connection.
 pub const PROVIDER: &str = "SimpleFIN";
@@ -148,12 +149,16 @@ pub async fn delete_connection<'e>(
 
 /// The manual sync: the accounts it updated, as AccountResponse JSON.
 pub async fn sync(state: &AppState, member_id: i64) -> AppResult<Vec<serde_json::Value>> {
+    let started = state.clock.now();
     let Some(stored) = connection::find_by_member(&state.db, member_id).await? else {
         return Err(
             SyncError::new("No SimpleFIN connection. Connect with a setup token first.").into(),
         );
     };
-    Ok(sync_with_connection(state, &stored, member_id).await?)
+    let _under_way = after_import::under_way(state);
+    let updated = sync_with_connection(state, &stored, member_id).await?;
+    after_import::run(state, member_id, started).await;
+    Ok(updated)
 }
 
 /// The scheduler and Sync All entry point: reports failures instead of returning them.

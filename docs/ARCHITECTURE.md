@@ -65,9 +65,9 @@ backend-rs/
 
 desktop/
 ├── src-tauri/src/       the shell: supervisor.rs (in-process backend, data folder, secrets),
-│                        sidecars.rs (Chromium sidecars on demand), webview_bank/ (BNP, AMEX and
-│                        Revolut sign-in in the OS WebView), upgrade.rs (backup before an update),
-│                        update.rs, i18n.rs
+│                        sidecars.rs (Chromium sidecars on demand), webview_bank/ (BNP, AMEX,
+│                        Revolut and La Première Brique sign-in in the OS WebView), upgrade.rs
+│                        (backup before an update), update.rs, i18n.rs
 ├── ui/                  the loading and error page
 └── scripts/             fetch_runtime.py assembles CPython and the Chromium sidecars
 ```

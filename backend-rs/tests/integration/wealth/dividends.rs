@@ -7,6 +7,7 @@ use picsou::testing::{Client, TestApp};
 use serde_json::Value;
 
 use super::support::{account, d};
+use crate::connectors::support::during_a_pairing;
 
 struct Fixture {
     app: TestApp,
@@ -241,13 +242,11 @@ async fn a_recent_credit_is_classified_once_then_listed_as_received() {
     let today = f.app.state.clock.today();
     let now = f.app.state.clock.now();
     let classifier = f.app.state.ledger.dividends.clone();
-    assert_eq!(
-        classifier
-            .classify_recent(&f.app.state.db, f.member, today, now)
-            .await
-            .unwrap(),
-        1
-    );
+    // The default categories are created on their first read, which locks the member too.
+    f.admin.get("/api/categories").send().await;
+    let first = classifier.classify_recent(&f.app.state.db, f.member, today, now);
+    let first = during_a_pairing(&f.app, f.member, first).await;
+    assert_eq!(first.unwrap(), 1);
     assert_eq!(
         classifier
             .classify_recent(&f.app.state.db, f.member, today, now)

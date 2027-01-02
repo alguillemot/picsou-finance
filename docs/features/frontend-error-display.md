@@ -1,6 +1,6 @@
 # Feature: Frontend Error Display (`formatApiError` / `safeBackendMessage`)
 
-> Last updated: 2026-12-22
+> Last updated: 2027-01-02
 
 ## Context
 
@@ -106,6 +106,14 @@ is an allowlisted code. An unknown code falls back to a translated message.
 `ConnectorDiagnostic.tsx` uses the same code filter for the optional disclosure
 in Sync all and in connector error cards. Opening the code sends no request.
 
+While the bank waits for the member (an approval in its app, a code, its own sign-in window), a panel
+shows only the error of that attempt: the `waiting` argument of `useSidecarErrors`. The status is still
+read meanwhile, and a phone that comes back from the bank's app often fails that read. It says nothing of
+the login, and in `SidecarSessionPanel` and `DegiroPanel` the Retry of its card resets the panel, which
+gives up a login about to succeed. The last failed import stays unsaid too. An answer about the attempt
+itself (refused, expired, wrong code) still shows at once. `DegiroPanel` has its own error state and
+follows the same rule. The Trade Republic and Revolut pages never show a failed status read.
+
 ### Key files
 
 - `frontend/src/lib/errors.ts` — `safeBackendMessage`, `extractErrorMessage`,
@@ -192,6 +200,9 @@ Used by:
 - `frontend/src/pages/error/{ErrorScreen,ServerErrorPage}.test.tsx`,
   `frontend/src/app/{routes,error-shell}.test.tsx` — the titles, Back only with in-app history,
   the home link, the status kept only when it is three digits, the shell for a member only.
+- `frontend/src/components/sync/{SidecarSessionPanel,DegiroPanel}.test.tsx` and
+  `frontend/src/pages/sync/{BnpTab,LbpTab,CaisseEpargneTab}.test.tsx` — a status read that fails
+  while the bank waits for the member shows no error and leaves the attempt as it was.
 - No integration test wires this through a real Axios call — by design; the
   helpers are pure functions and the contract is asserted at the unit level.
 

@@ -261,6 +261,13 @@ def parse_portfolio_export(data: bytes, today: date) -> dict[str, Any]:
     }
 
 
+def empty_portfolio() -> dict[str, Any]:
+    """What `parse_portfolio_export` gives for a member with no loan, when LPB sends no file."""
+    return {
+        "currency": "EUR", "loans": [], "instalments": [], "loansTotalEur": Decimal("0.00"), "scheduleMatches": True,
+    }
+
+
 def _instalments(rows: list[list[str]]) -> list[dict[str, Any]]:
     """Every instalment of the schedule sheet, paid or scheduled, gross of tax.
 

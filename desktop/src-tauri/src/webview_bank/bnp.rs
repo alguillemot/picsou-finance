@@ -24,9 +24,9 @@ use tauri::{
 use uuid::Uuid;
 
 use super::{
-    EvalPollError, PENDING_SENTINEL, ReadBodyError, check_navigation_scheme,
+    EvalPollError, PENDING_SENTINEL, ReadBodyError, SignInAttempts, check_navigation_scheme,
     document_ready_complete, enforce_main_frame_url, is_allowed_main_frame_with,
-    is_domain_or_subdomain, poll_webview_slot, read_capped_text,
+    is_domain_or_subdomain, next_page, poll_webview_slot, read_capped_text,
 };
 
 use super::bnp_parsers::{
@@ -453,22 +453,6 @@ impl BnpWebviewManager {
         }
     }
 
-    fn mark_cancelled_if_active(&self, process_id: &str) {
-        let mut procs = self.processes.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(entry) = procs.get_mut(process_id) {
-            if matches!(
-                entry.status,
-                ProcessStatus::WaitingLogin | ProcessStatus::Fetching
-            ) {
-                entry.status = ProcessStatus::Cancelled;
-                tracing::info!(
-                    "BNP WebView login cancelled by user (brand={})",
-                    entry.brand.name
-                );
-            }
-        }
-    }
-
     fn mark_fetching(&self, process_id: &str) -> bool {
         let mut procs = self.processes.lock().unwrap_or_else(|e| e.into_inner());
         let Some(entry) = procs.get_mut(process_id) else {
@@ -496,25 +480,6 @@ impl BnpWebviewManager {
             }
         }
         false
-    }
-
-    fn mark_failed(&self, process_id: &str, error_code: &'static str) {
-        let mut procs = self.processes.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(entry) = procs.get_mut(process_id) {
-            if matches!(
-                entry.status,
-                ProcessStatus::WaitingLogin | ProcessStatus::Fetching
-            ) {
-                entry.status = ProcessStatus::Failed { error_code };
-            }
-        }
-    }
-
-    fn is_waiting(&self, process_id: &str) -> bool {
-        let procs = self.processes.lock().unwrap_or_else(|e| e.into_inner());
-        procs
-            .get(process_id)
-            .is_some_and(|e| matches!(e.status, ProcessStatus::WaitingLogin))
     }
 
     fn remember_snapshot(
@@ -563,29 +528,10 @@ impl BnpWebviewManager {
     }
 
     async fn watch_login(self: Arc<Self>, process_id: String, brand: Brand, window: WebviewWindow) {
-        let deadline = Instant::now() + LOGIN_TTL;
-        loop {
-            if !self.is_waiting(&process_id) {
-                // Failed or cancelled from elsewhere (its time ran out, the page left the
-                // bank): nobody watches the window any more, so it must not stay open.
-                let _ = window.destroy();
-                return;
-            }
-            if Instant::now() >= deadline {
-                tracing::warn!("BNP WebView login timed out (brand={})", brand.name);
-                self.mark_failed(&process_id, "AUTH_ATTEMPT_EXPIRED");
-                let _ = window.destroy();
-                return;
-            }
-
-            let current_url = match window.url() {
-                Ok(url) => url,
-                Err(_) => {
-                    self.mark_cancelled_if_active(&process_id);
-                    return;
-                }
-            };
-
+        let deadline = tokio::time::Instant::now() + LOGIN_TTL;
+        while let Some(current_url) =
+            next_page(brand.name, &*self, &process_id, deadline, &window).await
+        {
             if on_site(&current_url, brand) {
                 let path = current_url.path();
                 if !document_ready_complete(&window).await {
@@ -854,6 +800,43 @@ impl BnpWebviewManager {
                 }
             })?;
         bnp_parsers::loads(&text).map_err(|e| ApiError::new(StatusCode::BAD_GATEWAY, e.0))
+    }
+}
+
+impl SignInAttempts for BnpWebviewManager {
+    fn is_waiting(&self, process_id: &str) -> bool {
+        let procs = self.processes.lock().unwrap_or_else(|e| e.into_inner());
+        procs
+            .get(process_id)
+            .is_some_and(|e| matches!(e.status, ProcessStatus::WaitingLogin))
+    }
+
+    fn mark_failed(&self, process_id: &str, error_code: &'static str) {
+        let mut procs = self.processes.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(entry) = procs.get_mut(process_id) {
+            if matches!(
+                entry.status,
+                ProcessStatus::WaitingLogin | ProcessStatus::Fetching
+            ) {
+                entry.status = ProcessStatus::Failed { error_code };
+            }
+        }
+    }
+
+    fn mark_cancelled_if_active(&self, process_id: &str) {
+        let mut procs = self.processes.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(entry) = procs.get_mut(process_id) {
+            if matches!(
+                entry.status,
+                ProcessStatus::WaitingLogin | ProcessStatus::Fetching
+            ) {
+                entry.status = ProcessStatus::Cancelled;
+                tracing::info!(
+                    "BNP WebView login cancelled by user (brand={})",
+                    entry.brand.name
+                );
+            }
+        }
     }
 }
 
@@ -1461,6 +1444,33 @@ pub(crate) fn random_hex(num_bytes: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::webview_bank::{FakeWindow, Shown};
+
+    #[tokio::test(start_paused = true)]
+    async fn a_page_that_cannot_be_loaded_is_not_a_window_the_member_closed() {
+        for (shown, status, error_code, seconds) in [
+            (Shown::Nothing, "FAILED", Some("UPSTREAM_UNAVAILABLE"), 3),
+            (Shown::Closed, "CANCELLED", None, 0),
+        ] {
+            let manager = BnpWebviewManager::new();
+            manager.processes.lock().unwrap().insert(
+                "p".to_owned(),
+                ProcessEntry {
+                    brand: BNP_BRAND,
+                    status: ProcessStatus::WaitingLogin,
+                    window_label: "w".to_owned(),
+                    created_at: Instant::now(),
+                },
+            );
+            let (page, after) = FakeWindow::new(vec![(0, shown)]).follow(&manager).await;
+            assert_eq!((page, after), (None, seconds));
+            let ended = manager.get_status("p").unwrap();
+            assert_eq!(
+                (ended.status, ended.error_code.as_deref()),
+                (status, error_code)
+            );
+        }
+    }
 
     #[test]
     fn a_snapshot_arriving_after_the_attempt_failed_does_not_revive_it() {

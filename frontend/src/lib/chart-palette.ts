@@ -1,11 +1,11 @@
 /**
- * Solid, theme-stable colours for a breakdown's proportional bars and stacked bands.
+ * Solid, theme-stable colours for proportional bars, donuts and treemaps.
  *
- * Shared by the charts that tell slices apart by colour (a holding's sectors, the projection's
- * allocation): two palettes would read as two unrelated charts of the same thing.
+ * Shared so the sector breakdown of one ETF and the sector breakdown of a whole portfolio use
+ * the same visual language: two palettes would read as two unrelated charts of the same thing.
  *
  * CSS values rather than Tailwind classes, because Recharts paints through `fill` and the
- * bars through `backgroundColor`; a class name is useless to both. The values are indirections
+ * treemap through `backgroundColor`; a class name is useless to both. The values are indirections
  * to `--slice-N` in `index.css`, so there is still exactly one definition per colour.
  */
 export const SLICE_PALETTE = [
@@ -28,6 +28,11 @@ export const SLICE_PALETTE = [
  */
 export function sliceColor(index: number): string {
   return SLICE_PALETTE[Math.min(Math.max(index, 0), SLICE_PALETTE.length - 1)]
+}
+
+/** The ink for a label drawn on the slice at `index`: white or Forest, whichever keeps 4.5:1. */
+export function sliceInk(index: number): string {
+  return index < 4 ? 'var(--slice-ink-strong)' : 'var(--slice-ink-soft)'
 }
 
 /** The remainder a top-N breakdown does not name. */

@@ -125,7 +125,7 @@ export function LbpPanel({ onConnected }: LbpPanelProps = {}) {
   const {
     error, setError, setLocalError, formatSyncError, formatError,
     statusError, visibleError, visibleErrorCode, canReportError,
-  } = useSidecarErrors("sync.lbp", status, signIn.signingIn)
+  } = useSidecarErrors("sync.lbp", status, signIn.signingIn, !connected && authState === "AWAITING_APP")
 
   const startFirstSync = useCallback(() => {
     if (firstSyncStarted.current) return

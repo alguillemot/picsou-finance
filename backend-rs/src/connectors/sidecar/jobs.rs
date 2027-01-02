@@ -39,22 +39,23 @@ pub struct Refused(pub &'static str);
 pub struct Jobs {
     executors: Mutex<HashMap<&'static str, Arc<Executor>>>,
     running: Arc<AtomicUsize>,
-    idle: Arc<Notify>,
+    ended: Arc<Notify>,
     locals: Mutex<HashMap<&'static str, Arc<dyn Any + Send + Sync>>>,
 }
 
-struct Running {
+/// A job queued or running, until dropped.
+#[must_use]
+pub struct Running {
     executor: Arc<Executor>,
     running: Arc<AtomicUsize>,
-    idle: Arc<Notify>,
+    ended: Arc<Notify>,
 }
 
 impl Drop for Running {
     fn drop(&mut self) {
         self.executor.accepted.fetch_sub(1, Ordering::SeqCst);
-        if self.running.fetch_sub(1, Ordering::SeqCst) == 1 {
-            self.idle.notify_waiters();
-        }
+        self.running.fetch_sub(1, Ordering::SeqCst);
+        self.ended.notify_waiters();
     }
 }
 
@@ -66,8 +67,33 @@ impl Jobs {
         pool: Pool,
         job: impl Future<Output = ()> + Send + 'static,
     ) -> Result<(), Refused> {
-        let executor = self
-            .executors
+        let executor = self.executor(name, pool);
+        let capacity = executor.pool.workers + executor.pool.queue;
+        if executor.accepted.fetch_add(1, Ordering::SeqCst) >= capacity {
+            executor.accepted.fetch_sub(1, Ordering::SeqCst);
+            return Err(Refused(name));
+        }
+        let guard = self.accepted(&executor);
+        tokio::spawn(async move {
+            let _guard = guard;
+            let Ok(_permit) = executor.permits.clone().acquire_owned().await else {
+                return;
+            };
+            job.await;
+        });
+        Ok(())
+    }
+
+    /// Counts work that its caller awaits, and that no executor runs, as a job of `name` until the
+    /// answer is dropped.
+    pub fn under_way(&self, name: &'static str) -> Running {
+        let executor = self.executor(name, Pool::SINGLE_WORKER);
+        executor.accepted.fetch_add(1, Ordering::SeqCst);
+        self.accepted(&executor)
+    }
+
+    fn executor(&self, name: &'static str, pool: Pool) -> Arc<Executor> {
+        self.executors
             .lock()
             .expect("executor registry")
             .entry(name)
@@ -78,26 +104,17 @@ impl Jobs {
                     pool,
                 })
             })
-            .clone();
-        let capacity = executor.pool.workers + executor.pool.queue;
-        if executor.accepted.fetch_add(1, Ordering::SeqCst) >= capacity {
-            executor.accepted.fetch_sub(1, Ordering::SeqCst);
-            return Err(Refused(name));
-        }
+            .clone()
+    }
+
+    /// The end of a job its executor has already counted.
+    fn accepted(&self, executor: &Arc<Executor>) -> Running {
         self.running.fetch_add(1, Ordering::SeqCst);
-        let guard = Running {
+        Running {
             executor: executor.clone(),
             running: self.running.clone(),
-            idle: self.idle.clone(),
-        };
-        tokio::spawn(async move {
-            let _guard = guard;
-            let Ok(_permit) = executor.permits.clone().acquire_owned().await else {
-                return;
-            };
-            job.await;
-        });
-        Ok(())
+            ended: self.ended.clone(),
+        }
     }
 
     /// Process-local state a connector keeps beside its jobs (logins waiting for their second
@@ -117,8 +134,25 @@ impl Jobs {
     /// Resolves once no submitted job is queued or running.
     pub async fn wait_idle(&self) {
         loop {
-            let notified = self.idle.notified();
+            let notified = self.ended.notified();
             if self.running.load(Ordering::SeqCst) == 0 {
+                return;
+            }
+            notified.await;
+        }
+    }
+
+    /// Resolves once no job is queued or running under another name than `name`.
+    pub async fn wait_for_others(&self, name: &str) {
+        loop {
+            let notified = self.ended.notified();
+            let busy = self
+                .executors
+                .lock()
+                .expect("executor registry")
+                .iter()
+                .any(|(other, e)| *other != name && e.accepted.load(Ordering::SeqCst) > 0);
+            if !busy {
                 return;
             }
             notified.await;

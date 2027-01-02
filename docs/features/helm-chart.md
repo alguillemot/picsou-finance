@@ -13,7 +13,7 @@ same published images, same configuration surface, Kubernetes-native exposure an
 
 One release creates:
 
-- **app** — a `Recreate` Deployment of `ghcr.io/cloeille/picsou-finance` (one non-root Spring Boot
+- **app** — a `Recreate` Deployment of `ghcr.io/picsou-finance/picsou-finance` (one non-root Spring Boot
   process), a `/data` PVC and a `ClusterIP` Service on 8080. Rendering
   rejects more than one replica; zero is supported for maintenance. Custom pod labels
   cannot override the three selector labels on the app or migration pod.

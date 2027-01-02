@@ -68,8 +68,8 @@ jobs:
                                  'backend-rs/migrations/**', 'backend-rs/src/main.rs',
                                  'backend-rs/src/db/release_cli.rs', 'backend-rs/src/db/flyway.rs',
                                  'backend-rs/src/db/schema.rs', 'backend-rs/src/db/schema.tsv']
-            # test_compose.py also reads the health check of the shared sidecar base.
-            docker-compose: [*workflows, 'docker/**', 'services/base/Dockerfile']
+            # test_compose.py also reads the health check of the shared sidecar base and the chart's image address.
+            docker-compose: [*workflows, 'docker/**', 'services/base/Dockerfile', 'charts/picsou/values.yaml']
             backend-rs: &backend-rs [*workflows, 'backend-rs/**']
             frontend: [*workflows, 'frontend/**']
             # The entrypoint tests read each Camoufox sidecar's runtime parameters.
@@ -520,11 +520,11 @@ jobs:
           $page = (Invoke-WebRequest "http://127.0.0.1:$port/" -UseBasicParsing -TimeoutSec 5).Content
           if ($page -notmatch '<div id="root"') { throw 'the SPA is not served' }
           # /actuator/info tells the SPA it runs in the desktop app and which banks the app lacks:
-          # none of the three Camoufox banks, which sign in through the OS WebView instead.
+          # none of the Camoufox banks, which sign in through the OS WebView instead.
           # Actuator answers application/vnd.spring-boot.actuator.v3+json, which Invoke-WebRequest leaves as bytes.
           $info = (Invoke-RestMethod "http://127.0.0.1:$port/actuator/info" -TimeoutSec 5).app
           "desktop: $($info.desktop), unavailable: $($info.'desktop-unavailable')"
-          if ("$($info.desktop)" -ne 'true' -or "$($info.'desktop-unavailable')" -match 'bnp-auth|amex-auth|revolut-auth') { throw 'the desktop flags are wrong' }
+          if ("$($info.desktop)" -ne 'true' -or "$($info.'desktop-unavailable')" -match 'bnp-auth|amex-auth|revolut-auth|premiere-brique-auth') { throw 'the desktop flags are wrong' }
           # Chromium is fetched in the background right after the start, before any sync asks.
           $t0 = Get-Date
           foreach ($try in 1..60) { if (Test-Path "$data/browsers/chromium_headless_shell-*/INSTALLATION_COMPLETE") { break }; Start-Sleep 5 }
@@ -645,8 +645,8 @@ jobs:
           port=$(cat "$data/desktop-port")
           curl -fs "http://127.0.0.1:$port/api/setup/status"; echo
           curl -fs "http://127.0.0.1:$port/" | grep -q '<div id="root"'
-          # The OS WebView signs in to the three Camoufox banks, so the app lacks none of them.
-          curl -fs "http://127.0.0.1:$port/actuator/info" | jq -e '(.app.desktop | tostring) == "true" and (.app["desktop-unavailable"] | test("bnp-auth|amex-auth|revolut-auth") | not)'
+          # The OS WebView signs in to the Camoufox banks, so the app lacks none of them.
+          curl -fs "http://127.0.0.1:$port/actuator/info" | jq -e '(.app.desktop | tostring) == "true" and (.app["desktop-unavailable"] | test("bnp-auth|amex-auth|revolut-auth|premiere-brique-auth") | not)'
           # Chromium is fetched right after the start; the one-off installer then exits.
           for try in $(seq 1 60); do ls "$data"/browsers/chromium_headless_shell-*/INSTALLATION_COMPLETE >/dev/null 2>&1 && break; sleep 5; done
           ls "$data"/browsers/chromium_headless_shell-*/INSTALLATION_COMPLETE

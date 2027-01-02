@@ -531,6 +531,11 @@ pub async fn update(
         .await;
 
     let mut tx = state.db.begin().await?;
+    if existing.parent_account_id.is_some() {
+        // A new name is written on both sides of the pocket's transfers, which a pairing locks in
+        // another order.
+        members::lock_no_key(&mut tx, auth.member_id).await?;
+    }
     let mut account =
         super::scale::fixed(accounts::lock_or_throw(&mut tx, id, auth.member_id).await?);
     let name_changed = req.name() != account.name;

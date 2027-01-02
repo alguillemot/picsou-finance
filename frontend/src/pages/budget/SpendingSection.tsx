@@ -49,8 +49,7 @@ function YearSummary({ flow }: { flow: CashflowFlowResponse }) {
     { key: 'net', label: t('budget.cashflow.net'), value: flow.net, signed: true },
   ]
   return (
-    // A row of the wrapping line it sits on: without a basis, a container query has no width to read.
-    <FactTable className="min-w-0 flex-[1_1_20rem]">
+    <FactTable>
       {parts.map((part) => (
         <FactRow
           key={part.key}
@@ -251,18 +250,14 @@ export function SpendingSection() {
               those who want to follow every euro from income to spending. */}
           {flowOpen && (
             <div id="budget-flow-diagram" className="flex flex-col gap-4">
-              {(showTransferToggle || period === 'YTD') && (
-                <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
-                  {period === 'YTD' && <YearSummary flow={flow.data} />}
-                  {showTransferToggle && (
-                    <Switch
-                      label={t('budget.flow.includeTransfers')}
-                      value={includeTransfers}
-                      onChange={setIncludeTransfers}
-                      size="sm"
-                    />
-                  )}
-                </div>
+              {period === 'YTD' && <YearSummary flow={flow.data} />}
+              {showTransferToggle && (
+                <Switch
+                  label={t('budget.flow.includeTransfers')}
+                  value={includeTransfers}
+                  onChange={setIncludeTransfers}
+                  size="sm"
+                />
               )}
               {!hasFlow || !displayedFlow ? (
                 <Text color="secondary" className="py-6 text-center">{t('budget.flow.empty')}</Text>

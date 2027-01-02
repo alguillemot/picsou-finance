@@ -1,51 +1,47 @@
-import type { ReactNode } from 'react'
+import { Children, createContext, isValidElement, use, type CSSProperties, type ReactNode } from 'react'
 import { InfoTip } from '@astryxdesign/core/InfoTip'
 import { Text } from '@astryxdesign/core/Text'
 import { cn } from '@/lib/utils'
+import { layoutFacts } from './fact-layout'
+
+/** The tile's own spans, one per number of tiles a line can hold: `--span-2` to `--span-5`. */
+const SpanContext = createContext<CSSProperties>({})
+
+const cssVariables = (name: string, values: Record<number, number>) =>
+  Object.fromEntries(Object.entries(values).map(([fit, value]) => [`--${name}-${fit}`, value])) as CSSProperties
 
 /**
- * A card's secondary figures: each one a cell, its name above its value, a hairline between two
- * cells.
+ * A card's secondary figures: each one a tile, its name above its value.
  *
- * Two layouts came before it. Figures side by side with nothing between them read as one run of
+ * Three layouts came before it. Figures side by side with nothing between them read as one run of
  * unrelated numbers. One figure a line, its name at one edge of the card and its value at the
- * other, sent the eye across a thousand pixels of nothing to pair the two. Here a value sits under
- * its own name, and the hairline says where one figure ends and the next begins.
+ * other, sent the eye across a thousand pixels of nothing to pair the two. Cells with a hairline
+ * between them left the last line ragged and the figures adrift in the card. A tile holds its
+ * figure on its own ground, so nothing else has to separate two of them: no hairline, not even
+ * above the table.
  *
- * Two columns on a phone or in a narrow panel, then as many as fit, all of one width: the cells of
- * two cards line up, and two figures stay together at the start of a wide card. `isPair` keeps the
- * two columns at every width: for a card of half a page with never more than two figures, whose
- * names wrapped in a third of it beside an empty column. A figure alone in its table, or last and
- * alone on its line in two columns, takes the whole line: its name wrapped beside an empty cell.
+ * One column in a very narrow panel, two on a phone, then up to five as the card widens. Every line
+ * is full, with tiles of one width (see `layoutFacts`), so a figure alone takes the whole line.
+ * Children are `FactRow`s, or nothing: a component around one would hide its `wide` from the count.
  */
-export function FactTable({
-  children,
-  className,
-  label,
-  isPair = false,
-}: {
-  children: ReactNode
-  className?: string
-  label?: string
-  isPair?: boolean
-}) {
+export function FactTable({ children, className, label }: { children: ReactNode; className?: string; label?: string }) {
+  const facts = Children.toArray(children).filter((child) => isValidElement<FactRowProps>(child))
+  const { columns, spans } = layoutFacts(facts.map((fact) => (fact.props.wide ? 2 : 1)))
   return (
-    // Every cell draws the hairline at its start. The grid is shifted by that hairline and its
-    // padding, so a first column's text sits on the card's edge and its hairline falls outside
-    // this box, which clips it. The 4px left around keep the focus ring of a link or an info icon.
-    <div className={cn('@container [clip-path:inset(-4px)]', className)}>
+    <div className={cn('@container', className)}>
       <dl
         aria-label={label}
+        style={cssVariables('columns', columns)}
         className={cn(
-          '-ml-[calc(1.25rem+1px)] grid grid-cols-2 gap-y-5',
-          !isPair && '@min-[22rem]:grid-cols-[repeat(auto-fill,minmax(11rem,1fr))]',
-          '[&>:only-child]:col-span-full',
-          // Under 31.6rem the grid has two columns: a third takes 33rem, less the shift above. A wide
-          // cell takes a line of its own, so the count of cells no longer tells which one is alone.
-          '@max-[31.6rem]:[&:not(:has(>.col-span-2))>:last-child:nth-child(odd)]:col-span-2',
+          'grid gap-2',
+          // About 11rem a tile: the width of a six-figure amount with its cents.
+          '@min-[17rem]:grid-cols-[repeat(var(--columns-2),minmax(0,1fr))]',
+          '@min-[34rem]:grid-cols-[repeat(var(--columns-3),minmax(0,1fr))]',
+          '@min-[45rem]:grid-cols-[repeat(var(--columns-4),minmax(0,1fr))]',
+          '@min-[56rem]:grid-cols-[repeat(var(--columns-5),minmax(0,1fr))]',
         )}
       >
-        {children}
+        {facts.map((fact, i) => <SpanContext key={fact.key} value={cssVariables('span', spans[i])}>{fact}</SpanContext>)}
       </dl>
     </div>
   )
@@ -58,29 +54,33 @@ interface FactRowProps {
   value: ReactNode
   /** A short note on the value, under it: what share of the value a debt is. */
   detail?: ReactNode
-  /** A value in words (an address, a note, an account's name): two cells wide. */
+  /** A value in words (an address, a note, an account's name): it counts for two tiles. */
   wide?: boolean
   /** Stable id for tests and styles, as `data-fact`. */
   id?: string
 }
 
-export function FactRow({ label, help, value, detail, wide = false, id }: FactRowProps) {
+export function FactRow({ label, help, value, detail, id }: FactRowProps) {
+  const spans = use(SpanContext)
   return (
     // The name and the value share the grid's own rows: beside a name that wraps, the values of a
-    // line of cells still stand level.
+    // line of tiles still stand level.
     <div
       className={cn(
-        'row-span-2 grid min-w-0 grid-rows-subgrid gap-y-1 border-l border-border pr-2 pl-5',
-        wide && 'col-span-2',
+        'row-span-2 grid min-w-0 grid-rows-subgrid gap-y-1 rounded-xl bg-muted px-3 py-3 @min-[34rem]:px-4',
+        '@min-[17rem]:col-span-(--span-2) @min-[34rem]:col-span-(--span-3)',
+        '@min-[45rem]:col-span-(--span-4) @min-[56rem]:col-span-(--span-5)',
       )}
+      style={spans}
       data-fact={id}
     >
-      <dt className="flex min-w-0 items-center gap-1.5 self-end">
-        <Text type="label" color="secondary">{label}</Text>
+      {/* Both are held to the tile's width: a flex item grows to its longest word rather than break it. */}
+      <dt className="flex min-w-0 items-center gap-1.5 self-start break-words">
+        <span className="min-w-0"><Text type="label" color="secondary">{label}</Text></span>
         {help && <InfoTip label={help.label} content={help.content} />}
       </dt>
-      <dd className="flex min-w-0 flex-col items-start gap-0.5 break-words">
-        <Text weight="semibold" hasTabularNumbers>{value}</Text>
+      <dd className="flex min-w-0 flex-col items-start gap-0.5 break-words *:max-w-full">
+        <Text type="large" weight="semibold" hasTabularNumbers>{value}</Text>
         {detail && <Text type="supporting" color="secondary">{detail}</Text>}
       </dd>
     </div>

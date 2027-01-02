@@ -2619,9 +2619,9 @@ Wise failures), 429
 
 ### 16e. La Première Brique — `/api/premiere-brique`
 
-One session per member, kept by the `premiere-brique-auth` sidecar (Camoufox) as the browser's
-cookies, encrypted. Signing in is one call with the LPB e-mail and password; no password is
-stored, and nothing signs in again on its own (LPB's form carries a reCAPTCHA). An import writes
+One session per member, kept as the browser's cookies, encrypted. Signing in is one call with the LPB
+e-mail and password through the `premiere-brique-auth` sidecar (Camoufox), or, on Picsou Desktop, a
+window on LPB's own page (`/webview/*`); no password is stored, and nothing signs in again on its own (LPB's form carries a reCAPTCHA). An import writes
 one `CROWDFUNDING` account with a line per project still owing capital and per subscription to a
 project still collecting, and the wallet as a `CHECKING` account. A member who never lent,
 has nothing collecting and no older account per loan gets only the wallet: that is a full import. See
@@ -2645,6 +2645,44 @@ LPB's reCAPTCHA refused the sign-in; try again later), 429, 502
 
 ---
 
+#### `POST /api/premiere-brique/webview/start`
+
+- **Auth:** Required
+- **Rate limit:** Per IP — 10 / 15 min
+
+Picsou Desktop only. Opens LPB's sign-in page in a native window, for 5 minutes.
+
+**Response `200`:** `{ "processId": "…", "status": "WAITING_LOGIN" }`
+
+**Errors:** 404 (not Picsou Desktop), 422 (`SESSION_EXPIRED`: the connection was removed while the
+window was opening), 429, 502
+
+---
+
+#### `GET /api/premiere-brique/webview/status/{processId}`
+
+- **Auth:** Required, the member who opened the window
+
+**Response `200`:** `status` is `WAITING_LOGIN`, `SYNCING` (the session is stored and its first import
+queued; `session` is the `SessionStatusResponse`), `CANCELLED` (the window was closed) or `FAILED`
+(with `errorCode`). Every status but the first ends the attempt.
+
+**Errors:** 404 (not Picsou Desktop), 422 (`SESSION_EXPIRED`: no such window for this member, or it
+expired)
+
+---
+
+#### `POST /api/premiere-brique/webview/cancel/{processId}`
+
+- **Auth:** Required, the member who opened the window
+
+**Response `200`:** `{ "cancelled": true }` once the window is closed, `false` when the member has no
+such window.
+
+**Errors:** 404 (not Picsou Desktop)
+
+---
+
 #### `POST /api/premiere-brique/sync`
 
 - **Auth:** Required
@@ -2663,7 +2701,8 @@ same import with the stored session.
 `lastSyncCompletedAt` and `lastSyncError` (one of `INVALID_CREDENTIALS`, `SESSION_EXPIRED`,
 `CAPTCHA_BLOCKED`, `RATE_LIMITED`, `INVALID_SESSION_STATE`, `PORTFOLIO_INCOMPLETE`,
 `UPSTREAM_FORMAT_CHANGED`, `UPSTREAM_UNAVAILABLE`, `INVALID_DATA`, `INTERNAL_ERROR`).
-`SESSION_EXPIRED` and `INVALID_SESSION_STATE` end the session: sign in again.
+`SESSION_EXPIRED` and `INVALID_SESSION_STATE` end the session: sign in again. On Picsou Desktop,
+`webviewLoginSupported: true` says to sign in through `/webview/start`.
 
 ---
 

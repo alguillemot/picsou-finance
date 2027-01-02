@@ -2,7 +2,7 @@
 //! manual add and edit, delete), the "what changed" activity feed with its undo, and the
 //! upcoming-payments calendar. Detection is in [super::detection].
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -228,15 +228,67 @@ async fn lock_series<'e>(db: impl DbExec<'e>, id: i64, member_id: i64) -> AppRes
     .ok_or_else(series_not_found)
 }
 
-/// The series the member follows.
-pub async fn followed<'e>(db: impl DbExec<'e>, member_id: i64) -> sqlx::Result<HashSet<i64>> {
-    let ids: Vec<i64> = crate::db::query_scalar(
-        "SELECT id FROM recurring_series WHERE member_id = $1 AND status = 'CONFIRMED'",
+/// The series the member follows, and how often each is paid.
+pub async fn followed<'e>(
+    db: impl DbExec<'e>,
+    member_id: i64,
+) -> sqlx::Result<HashMap<i64, RecurringCadence>> {
+    let rows: Vec<(i64, RecurringCadence)> = crate::db::query_as(
+        "SELECT id, cadence::text AS cadence FROM recurring_series \
+         WHERE member_id = $1 AND status = 'CONFIRMED'",
     )
     .bind(member_id)
     .fetch_all(db)
     .await?;
-    Ok(ids.into_iter().collect())
+    Ok(rows.into_iter().collect())
+}
+
+/// The label of each series that is no longer a suggestion, by id.
+pub async fn answered<'e>(
+    db: impl DbExec<'e>,
+    member_id: i64,
+) -> sqlx::Result<HashMap<i64, String>> {
+    let rows: Vec<(i64, String)> = crate::db::query_as(
+        "SELECT id, label FROM recurring_series WHERE member_id = $1 AND status <> 'SUGGESTED'",
+    )
+    .bind(member_id)
+    .fetch_all(db)
+    .await?;
+    Ok(rows.into_iter().collect())
+}
+
+/// A suggestion the member neither answered nor edited, made of dividends only. The detection gives no
+/// category: one that has it was filed by the member.
+const DIVIDEND_SUGGESTION: &str = "member_id = $1 AND status = 'SUGGESTED' AND edited = FALSE \
+    AND amount_typed = FALSE AND category_id IS NULL \
+    AND EXISTS (SELECT 1 FROM \"transaction\" t WHERE t.recurring_series_id = recurring_series.id) \
+    AND NOT EXISTS (SELECT 1 FROM \"transaction\" t WHERE t.recurring_series_id = recurring_series.id \
+    AND (t.tx_type IS NULL OR t.tx_type <> 'DIVIDEND'))";
+
+pub async fn has_dividend_suggestions<'e>(
+    db: impl DbExec<'e>,
+    member_id: i64,
+) -> sqlx::Result<bool> {
+    let ids: Vec<i64> = crate::db::query_scalar(&format!(
+        "SELECT id FROM recurring_series WHERE {DIVIDEND_SUGGESTION}"
+    ))
+    .bind(member_id)
+    .fetch_all(db)
+    .await?;
+    Ok(!ids.is_empty())
+}
+
+/// Deletes the suggestions made before the detection left dividends out; returns their ids.
+pub async fn delete_dividend_suggestions<'e>(
+    db: impl DbExec<'e>,
+    member_id: i64,
+) -> sqlx::Result<Vec<i64>> {
+    crate::db::query_scalar(&format!(
+        "DELETE FROM recurring_series WHERE {DIVIDEND_SUGGESTION} RETURNING id"
+    ))
+    .bind(member_id)
+    .fetch_all(db)
+    .await
 }
 
 /// Lets the detection bring the series up to date again: a payment came that the member's edit did not

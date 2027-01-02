@@ -64,6 +64,22 @@ test.describe('Analysis', () => {
     await expect(zones.getByText('États-Unis', { exact: true })).toBeVisible()
   })
 
+  test('should draw the breakdowns as tiles and keep that choice', async ({ page }) => {
+    await page.goto('/analysis')
+    await page.getByRole('tab', { name: 'Diversification' }).click()
+    await page.getByRole('radio', { name: 'Compartiments' }).click()
+    const zones = page.getByRole('region', { name: 'Zones géographiques' })
+    // A tile by its name, the legend's button carrying the same one under it.
+    const tile = zones.getByRole('button', { name: /^États-Unis/ }).first()
+    await tile.click()
+    await expect(tile).toHaveAttribute('aria-pressed', 'true')
+    await expect(zones.getByText('iShares Core MSCI World')).toBeVisible()
+
+    await page.reload()
+    await page.getByRole('tab', { name: 'Diversification' }).click()
+    await expect(page.getByRole('radio', { name: 'Compartiments' })).toBeChecked()
+  })
+
   test('should state what the breakdown could not classify', async ({ page }) => {
     await page.goto('/analysis')
     await page.getByRole('tab', { name: 'Diversification' }).click()

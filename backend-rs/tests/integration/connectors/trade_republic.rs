@@ -16,8 +16,9 @@ use wiremock::matchers::{body_json, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::support::{
-    admin, answer, app_with_sidecar, assert_left_alone, count, d, edit_account, fail, keep_by_hand,
-    member, session_of, settle,
+    MONTHLY, OLD_TRANSFER, admin, answer, app_with_sidecar, assert_left_alone, count, d,
+    edit_account, fail, keep_by_hand, member, old_month, series, session_of, settle,
+    store_old_credit,
 };
 
 const URL: &str = "TR_AUTH_URL";
@@ -1195,6 +1196,51 @@ async fn an_upload_without_the_file_part_is_a_400() {
         response.json()["detail"],
         "Required part 'file' is not present."
     );
+}
+
+#[tokio::test]
+async fn the_transactions_csv_finds_its_recurring_payments() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, _) = admin(&app).await;
+    let accounts = upload(&client, "/api/tr/import", "Cash TR,CHECKING,10").await;
+    let path = format!(
+        "/api/tr/accounts/{}/transactions/import-csv",
+        accounts.json()[0]["id"]
+    );
+    let rows = MONTHLY.map(|day| {
+        format!(
+            "{day}T10:00:00Z,{day},DEFAULT,CASH,CARD_PAYMENT,,,,,,-10.00,0,0,EUR,,,,SPOTIFY,{day}"
+        )
+    });
+    let csv = export(&rows.each_ref().map(String::as_str));
+
+    let imported = upload(&client, &path, &csv).await;
+
+    assert_eq!(imported.json()["inserted"], 4, "{}", imported.text());
+    assert_eq!(series(&app, &client).await, ["SPOTIFY"]);
+}
+
+#[tokio::test]
+async fn the_transactions_csv_pairs_a_transfer_with_the_side_the_member_already_had() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_old_credit(&app, member_id).await;
+    let accounts = upload(&client, "/api/tr/import", "Cash TR,CHECKING,10").await;
+    let path = format!(
+        "/api/tr/accounts/{}/transactions/import-csv",
+        accounts.json()[0]["id"]
+    );
+    let row = format!(
+        "{OLD_TRANSFER}T10:00:00Z,{OLD_TRANSFER},DEFAULT,CASH,CUSTOMER_OUTBOUND_REQUEST,,,,,,\
+         -500.00,0,0,EUR,,,,Jane Doe,out-1"
+    );
+
+    let imported = upload(&client, &path, &export(&[&row])).await;
+
+    assert_eq!(imported.json()["inserted"], 1, "{}", imported.text());
+    assert_eq!(old_month(&client).await, (d("0"), d("0")));
 }
 
 #[tokio::test]

@@ -1,8 +1,10 @@
-//! Integration tests for Phase 3B native sidecars (Natixis Interépargne, BoursoBank, Linxea).
+//! Integration tests for Phase 3B native sidecars (Natixis Interépargne, BoursoBank, Linxea) and
+//! for the La Première Brique reader Picsou Desktop uses.
 
 mod bourso;
 mod linxea;
 mod natixis;
+mod premiere_brique;
 
 /// Report where a synthetic fixture leaked without copying other captured values into CI.
 #[track_caller]

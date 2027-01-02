@@ -1,13 +1,14 @@
 //! Reusable native Tauri WebView bank connector bridge (`127.0.0.1` loopback HTTP).
 //!
 //! Hosts interactive WebView bank connectors inside `picsou-desktop` for BNP Paribas / Hello bank!,
-//! American Express, and Revolut. Every route except health checks requires the shared
-//! `X-Picsou-Sidecar-Key` (`APP_SIDECAR_API_KEY`) verified in constant time.
+//! American Express, Revolut and La Première Brique. Every route except health checks requires the
+//! shared `X-Picsou-Sidecar-Key` (`APP_SIDECAR_API_KEY`) verified in constant time.
 
 pub mod amex;
 pub mod amex_parsers;
 pub mod bnp;
 pub mod bnp_parsers;
+pub mod premiere_brique;
 mod renewal;
 pub mod revolut;
 pub mod revolut_parsers;
@@ -25,16 +26,22 @@ use axum::routing::{delete, get, post};
 use serde::Deserialize;
 use serde_json::json;
 use subtle::ConstantTimeEq;
-use tauri::{AppHandle, Url, WebviewWindow};
+use tauri::{AppHandle, Manager, Url, WebviewWindow};
 use tokio::sync::oneshot;
 
 use crate::supervisor::LOOPBACK;
 use amex::AmexWebviewManager;
 use bnp::{ApiError, BnpWebviewManager};
+use premiere_brique::PremiereBriqueWebviewManager;
 use revolut::RevolutWebviewManager;
 
 /// Sidecar services natively served by this WebView bridge on Desktop (removed from unavailable).
-pub const PROVIDED_SERVICES: &[&str] = &["bnp-auth", "amex-auth", "revolut-auth"];
+pub const PROVIDED_SERVICES: &[&str] = &[
+    "bnp-auth",
+    "amex-auth",
+    "revolut-auth",
+    "premiere-brique-auth",
+];
 
 const API_KEY_HEADER: &str = "X-Picsou-Sidecar-Key";
 const AUTH_CHALLENGE: &str = "Picsou-Sidecar-Key";
@@ -45,6 +52,7 @@ struct BridgeState {
     bnp: Arc<BnpWebviewManager>,
     amex: Arc<AmexWebviewManager>,
     revolut: Arc<RevolutWebviewManager>,
+    premiere_brique: Arc<PremiereBriqueWebviewManager>,
 }
 
 /// Running loopback WebView bridge; dropping or calling `stop` shuts down the HTTP server and
@@ -55,6 +63,7 @@ pub struct WebviewBridge {
     bnp: Arc<BnpWebviewManager>,
     amex: Arc<AmexWebviewManager>,
     revolut: Arc<RevolutWebviewManager>,
+    premiere_brique: Arc<PremiereBriqueWebviewManager>,
     shutdown: Option<oneshot::Sender<()>>,
 }
 
@@ -71,10 +80,15 @@ impl WebviewBridge {
         format!("{}/revolut", self.url)
     }
 
+    pub fn premiere_brique_url(&self) -> String {
+        format!("{}/premiere-brique", self.url)
+    }
+
     pub fn stop(&mut self) {
         self.bnp.close_all(&self.app);
         self.amex.close_all(&self.app);
         self.revolut.close_all(&self.app);
+        self.premiere_brique.close_all(&self.app);
         if let Some(tx) = self.shutdown.take() {
             let _ = tx.send(());
         }
@@ -90,12 +104,14 @@ pub fn start(app: AppHandle, api_key: String) -> io::Result<WebviewBridge> {
     let bnp = Arc::new(BnpWebviewManager::new());
     let amex = Arc::new(AmexWebviewManager::new());
     let revolut = Arc::new(RevolutWebviewManager::new());
+    let premiere_brique = Arc::new(PremiereBriqueWebviewManager::new());
     let state = Arc::new(BridgeState {
         app: app.clone(),
         api_key,
         bnp: Arc::clone(&bnp),
         amex: Arc::clone(&amex),
         revolut: Arc::clone(&revolut),
+        premiere_brique: Arc::clone(&premiere_brique),
     });
 
     let (shutdown_tx, shutdown_rx) = oneshot::channel();
@@ -133,6 +149,7 @@ pub fn start(app: AppHandle, api_key: String) -> io::Result<WebviewBridge> {
         bnp,
         amex,
         revolut,
+        premiere_brique,
         shutdown: Some(shutdown_tx),
     })
 }
@@ -174,6 +191,24 @@ fn build_router(state: Arc<BridgeState>) -> axum::Router {
         .route(
             "/revolut/session/{member_id}",
             delete(revolut_delete_session),
+        )
+        // La Première Brique
+        .route("/premiere-brique/health", get(health))
+        .route(
+            "/premiere-brique/webview/start",
+            post(premiere_brique_webview_start),
+        )
+        .route(
+            "/premiere-brique/webview/status/{process_id}",
+            get(premiere_brique_webview_status),
+        )
+        .route(
+            "/premiere-brique/webview/cancel/{process_id}",
+            post(premiere_brique_webview_cancel),
+        )
+        .route(
+            "/premiere-brique/portfolio",
+            post(premiere_brique_portfolio),
         )
         .with_state(state)
 }
@@ -394,6 +429,141 @@ pub(crate) async fn poll_webview_slot(
             return Err(EvalPollError::Timeout);
         }
         tokio::time::sleep(sleep_for).await;
+    }
+}
+
+/// How long a sign-in window may show no page at all before its bank is taken for unreachable.
+const BLANK_TTL: Duration = Duration::from_secs(3);
+/// How long before a window without a page is looked at again.
+const BLANK_RECHECK: Duration = Duration::from_millis(600);
+
+/// What a sign-in window shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Shown {
+    Page(Url),
+    /// Open, without a page: its first one failed to load. `WKWebView` (macOS) then has no
+    /// address, which `WebviewWindow::url` tells with the same error as for a closed window.
+    Nothing,
+    Closed,
+}
+
+impl Shown {
+    /// Reads the answer of `WebviewWindow::url`: only the app can tell which of the two an error is.
+    fn from_url<E>(url: Result<Url, E>, still_open: impl FnOnce() -> bool) -> Self {
+        match url {
+            Ok(url) => Self::Page(url),
+            Err(_) if still_open() => Self::Nothing,
+            Err(_) => Self::Closed,
+        }
+    }
+}
+
+/// What following a sign-in needs of its window.
+pub(crate) trait SignInWindow {
+    fn shown(&self) -> Shown;
+    fn close(&self);
+}
+
+impl SignInWindow for WebviewWindow {
+    fn shown(&self) -> Shown {
+        Shown::from_url(self.url(), || {
+            self.app_handle().get_webview_window(self.label()).is_some()
+        })
+    }
+
+    fn close(&self) {
+        let _ = self.destroy();
+    }
+}
+
+/// What following a sign-in needs of the attempts its bank keeps.
+pub(crate) trait SignInAttempts {
+    /// Whether the member has yet to sign in.
+    fn is_waiting(&self, process_id: &str) -> bool;
+    fn mark_failed(&self, process_id: &str, error_code: &'static str);
+    fn mark_cancelled_if_active(&self, process_id: &str);
+}
+
+/// The page a sign-in window shows while its bank still waits for the member. None once the
+/// attempt is over, with the reason recorded and the window closed.
+pub(crate) async fn next_page(
+    bank: &'static str,
+    attempts: &impl SignInAttempts,
+    process_id: &str,
+    deadline: tokio::time::Instant,
+    window: &impl SignInWindow,
+) -> Option<Url> {
+    let asked = tokio::time::Instant::now();
+    loop {
+        if !attempts.is_waiting(process_id) {
+            // Failed or cancelled from elsewhere (its time ran out, the page left the bank):
+            // nobody watches the window any more, so it must not stay open.
+            break;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            tracing::warn!(bank, "WebView login timed out");
+            attempts.mark_failed(process_id, "AUTH_ATTEMPT_EXPIRED");
+            break;
+        }
+        match window.shown() {
+            Shown::Page(url) => return Some(url),
+            Shown::Closed => {
+                attempts.mark_cancelled_if_active(process_id);
+                break;
+            }
+            Shown::Nothing if asked.elapsed() >= BLANK_TTL => {
+                tracing::warn!(bank, "WebView login page could not be loaded");
+                attempts.mark_failed(process_id, "UPSTREAM_UNAVAILABLE");
+                break;
+            }
+            Shown::Nothing => tokio::time::sleep(BLANK_RECHECK).await,
+        }
+    }
+    window.close();
+    None
+}
+
+/// A window that shows each thing from a given second on, for the tests of the banks.
+#[cfg(test)]
+pub(crate) struct FakeWindow {
+    opened: tokio::time::Instant,
+    shows: Vec<(u64, Shown)>,
+    closed: std::cell::Cell<bool>,
+}
+
+#[cfg(test)]
+impl FakeWindow {
+    pub(crate) fn new(shows: Vec<(u64, Shown)>) -> Self {
+        Self {
+            opened: tokio::time::Instant::now(),
+            shows,
+            closed: std::cell::Cell::new(false),
+        }
+    }
+
+    /// Follows the window as attempt `p` of a bank: the page it gets, and after how many seconds.
+    pub(crate) async fn follow(&self, attempts: &impl SignInAttempts) -> (Option<Url>, u64) {
+        let deadline = self.opened + Duration::from_secs(300);
+        let page = next_page("test", attempts, "p", deadline, self).await;
+        assert_eq!(
+            self.closed.get(),
+            page.is_none(),
+            "only an attempt that is over closes it"
+        );
+        (page, self.opened.elapsed().as_secs())
+    }
+}
+
+#[cfg(test)]
+impl SignInWindow for FakeWindow {
+    fn shown(&self) -> Shown {
+        let now = self.opened.elapsed().as_secs();
+        let shown = self.shows.iter().rev().find(|(from, _)| *from <= now);
+        shown.expect("something from the start").1.clone()
+    }
+
+    fn close(&self) {
+        self.closed.set(true);
     }
 }
 
@@ -739,9 +909,138 @@ async fn revolut_delete_session(
     (StatusCode::OK, Json(json!({ "cleared": cleared }))).into_response()
 }
 
+// ─── La Première Brique routes ───────────────────────────────────────────────
+
+async fn premiere_brique_webview_start(
+    State(state): State<Arc<BridgeState>>,
+    headers: HeaderMap,
+) -> Response {
+    if !sidecar_key_valid(&headers, &state.api_key) {
+        return unauthorized_response();
+    }
+    match state.premiere_brique.start_login(state.app.clone()).await {
+        Ok(reply) => (StatusCode::OK, Json(reply)).into_response(),
+        Err(err) => error_response(err),
+    }
+}
+
+async fn premiere_brique_webview_status(
+    State(state): State<Arc<BridgeState>>,
+    headers: HeaderMap,
+    Path(process_id): Path<String>,
+) -> Response {
+    if !sidecar_key_valid(&headers, &state.api_key) {
+        return unauthorized_response();
+    }
+    match state.premiere_brique.get_status(&process_id) {
+        Ok(reply) => (StatusCode::OK, Json(reply)).into_response(),
+        Err(err) => error_response(err),
+    }
+}
+
+async fn premiere_brique_webview_cancel(
+    State(state): State<Arc<BridgeState>>,
+    headers: HeaderMap,
+    Path(process_id): Path<String>,
+) -> Response {
+    if !sidecar_key_valid(&headers, &state.api_key) {
+        return unauthorized_response();
+    }
+    let cancelled = state.premiere_brique.cancel(&state.app, &process_id);
+    (StatusCode::OK, Json(json!({ "cancelled": cancelled }))).into_response()
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct PremiereBriquePortfolioRequest {
+    session_state: String,
+}
+
+async fn premiere_brique_portfolio(
+    State(state): State<Arc<BridgeState>>,
+    headers: HeaderMap,
+    Json(body): Json<PremiereBriquePortfolioRequest>,
+) -> Response {
+    if !sidecar_key_valid(&headers, &state.api_key) {
+        return unauthorized_response();
+    }
+    match state.premiere_brique.portfolio(&body.session_state).await {
+        Ok(reply) => (StatusCode::OK, Json(reply)).into_response(),
+        Err(err) => (err.status, Json(err.to_json_body())).into_response(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// How an attempt ended, None while the member is waited for.
+    #[derive(Default)]
+    struct Attempt(std::cell::Cell<Option<&'static str>>);
+
+    impl SignInAttempts for Attempt {
+        fn is_waiting(&self, _: &str) -> bool {
+            self.0.get().is_none()
+        }
+
+        fn mark_failed(&self, _: &str, error_code: &'static str) {
+            self.0.set(Some(error_code));
+        }
+
+        fn mark_cancelled_if_active(&self, _: &str) {
+            self.0.set(Some("CANCELLED"));
+        }
+    }
+
+    fn login_page() -> Shown {
+        Shown::Page(Url::parse("https://bank.example/login").unwrap())
+    }
+
+    #[test]
+    fn a_window_without_an_address_is_closed_only_once_the_app_lost_it() {
+        let url = Url::parse("https://bank.example/login").unwrap();
+        assert_eq!(Shown::from_url(Ok::<_, ()>(url), || true), login_page());
+        assert_eq!(Shown::from_url(Err(()), || true), Shown::Nothing);
+        assert_eq!(Shown::from_url(Err(()), || false), Shown::Closed);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_page_slow_to_start_is_waited_for() {
+        let attempt = Attempt::default();
+        let window = FakeWindow::new(vec![(0, Shown::Nothing), (2, login_page())]);
+        let (page, after) = window.follow(&attempt).await;
+        assert_eq!((page.map(Shown::Page), after), (Some(login_page()), 2));
+        assert!(attempt.is_waiting("p"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_window_closed_while_it_shows_nothing_is_closed_by_the_member() {
+        let attempt = Attempt::default();
+        let window = FakeWindow::new(vec![(0, Shown::Nothing), (1, Shown::Closed)]);
+        let (page, after) = window.follow(&attempt).await;
+        assert_eq!((page, after), (None, 1));
+        assert_eq!(attempt.0.get(), Some("CANCELLED"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_attempt_ended_from_elsewhere_keeps_its_reason_and_closes_the_window() {
+        let attempt = Attempt::default();
+        attempt.mark_failed("p", "UPSTREAM_FORMAT_CHANGED");
+        let (page, _) = FakeWindow::new(vec![(0, login_page())])
+            .follow(&attempt)
+            .await;
+        assert_eq!(page, None);
+        assert_eq!(attempt.0.get(), Some("UPSTREAM_FORMAT_CHANGED"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_sign_in_left_alone_expires() {
+        let attempt = Attempt::default();
+        let window = FakeWindow::new(vec![(0, login_page())]);
+        tokio::time::advance(Duration::from_secs(300)).await;
+        assert_eq!(window.follow(&attempt).await.0, None);
+        assert_eq!(attempt.0.get(), Some("AUTH_ATTEMPT_EXPIRED"));
+    }
 
     #[test]
     fn sidecar_key_check_requires_exact_match_and_sets_challenge() {
@@ -762,10 +1061,11 @@ mod tests {
     }
 
     #[test]
-    fn provided_services_covers_all_three_webview_banks() {
+    fn provided_services_covers_every_webview_bank() {
         assert!(PROVIDED_SERVICES.contains(&"bnp-auth"));
         assert!(PROVIDED_SERVICES.contains(&"amex-auth"));
         assert!(PROVIDED_SERVICES.contains(&"revolut-auth"));
+        assert!(PROVIDED_SERVICES.contains(&"premiere-brique-auth"));
     }
 
     #[test]

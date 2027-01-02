@@ -2,13 +2,16 @@
 //! series for every regular one, with a confidence score, silent auto-confirmation of a
 //! high-confidence fixed amount, price-change tracking and transaction back-links. An IGNORED
 //! series is never resurrected and auto-confirmation only promotes a SUGGESTED one. An income, or a
-//! series the member follows, may stray from its rhythm or amount ([`Latitude`]).
+//! series the member follows, may stray from its rhythm or amount ([`Latitude`]). A payment made once a
+//! year is looked for further back, and only suggested ([`analyse_yearly`]). A dividend is no recurring
+//! payment, unless the member already has a series of it ([`without_new_dividends`]).
 //!
 //! Java computes the ratios and the score in double; they are computed here in Decimal, which
 //! agrees except where a value lands within rounding noise of a threshold.
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::hash::Hash;
 use std::ops::RangeInclusive;
 
 use chrono::{Datelike, Days, Months, NaiveDate};
@@ -20,12 +23,17 @@ use super::repo;
 use crate::AppState;
 use crate::db::{AsDbHandle, DbHandle};
 use crate::error::AppResult;
-use crate::ledger::model::{AccountType, RecurringCadence, Transaction};
+use crate::ledger::model::{AccountType, RecurringCadence, Transaction, TransactionType};
 use crate::ledger::sync_values::{java_is_blank, java_trim};
-use crate::ledger::{accounts, merchants, transfers};
+use crate::ledger::{accounts, members, merchants, transfers};
 
 const MIN_OCCURRENCES: usize = 3;
 const LOOKBACK_DAYS: u64 = 400;
+/// Two years and a little more: a payment made once a year is seen with the two before it. Nothing older
+/// is read.
+pub const YEARLY_LOOKBACK_DAYS: u64 = 800;
+/// How far from its date of the year before a yearly payment may come.
+const YEARLY_SLACK_DAYS: i64 = 14;
 const RECENT_WINDOW: usize = 4;
 /// How far apart the due day typed by hand and the detected one may be.
 const TYPED_DUE_DAYS: i64 = 3;
@@ -115,23 +123,27 @@ fn payee_label(tx: &Transaction) -> Option<String> {
     resolved_label(tx)
 }
 
+/// The items of each key, in the order the keys first come.
+fn in_first_seen_order<K: Clone + Eq + Hash, T>(
+    items: impl Iterator<Item = (K, T)>,
+) -> Vec<(K, Vec<T>)> {
+    let mut places: HashMap<K, usize> = HashMap::new();
+    let mut groups: Vec<(K, Vec<T>)> = Vec::new();
+    for (key, item) in items {
+        let place = *places.entry(key.clone()).or_insert(groups.len());
+        if place == groups.len() {
+            groups.push((key, Vec::new()));
+        }
+        groups[place].1.push(item);
+    }
+    groups
+}
+
 /// Groups by identity in first-seen order, each group by date then id.
 pub fn group_by_identity(transactions: Vec<Transaction>) -> Vec<Vec<Transaction>> {
-    let mut keys: Vec<String> = Vec::new();
-    let mut groups: Vec<Vec<Transaction>> = Vec::new();
-    for tx in transactions {
-        let key = identity_key(&tx);
-        if key.is_empty() {
-            continue;
-        }
-        match keys.iter().position(|k| *k == key) {
-            Some(i) => groups[i].push(tx),
-            None => {
-                keys.push(key);
-                groups.push(vec![tx]);
-            }
-        }
-    }
+    let keyed = transactions.into_iter().map(|tx| (identity_key(&tx), tx));
+    let groups = in_first_seen_order(keyed.filter(|(key, _)| !key.is_empty()));
+    let mut groups: Vec<Vec<Transaction>> = groups.into_iter().map(|(_, group)| group).collect();
     for group in &mut groups {
         group.sort_by_key(|t| (t.date, t.id));
     }
@@ -535,6 +547,73 @@ fn analyse_with(txs: &[Transaction], latitude: Latitude) -> Option<Candidate> {
     }
     let spans = spans(&gaps, median_gap, latitude)?;
     let cadence = cadence_from_median_days(median_gap)?;
+    candidate(txs, latitude, cadence, median_gap, &spans)
+}
+
+/// How many days a payment comes after its date one year after another one.
+fn days_past_a_year(before: NaiveDate, date: NaiveDate) -> i64 {
+    (date - recurring::next(RecurringCadence::Yearly, before)).num_days()
+}
+
+/// Whether payments the member does not follow are made once a year. Three of them take two years to
+/// come, so two are enough, but they say less: both amounts must be close, whatever the direction. The
+/// payee has no other payment.
+fn is_once_a_year(txs: &[Transaction]) -> bool {
+    let amounts: Vec<Decimal> = txs.iter().map(|t| t.amount).collect();
+    let close = || classify_amounts(&amounts, median_amount(&amounts)) == AmountClass::Fixed;
+    let mut pairs = txs.windows(2);
+    pairs.all(|pair| days_past_a_year(pair[0].date, pair[1].date).abs() <= YEARLY_SLACK_DAYS)
+        && (txs.len() >= MIN_OCCURRENCES || close())
+}
+
+/// The payments of a yearly series the member follows: from one it already counts, the one that comes
+/// closest to its date each year, and nothing the payee is paid in between. Like any followed series, it
+/// may stray by 30% of its period, but so far from its date only the usual amount tells it from a fee.
+fn year_after_year(payments: &[Transaction], series: i64) -> Vec<Transaction> {
+    let allowed = Decimal::from(365) * interval_tolerance();
+    let from = |first: &Transaction| {
+        let mut kept = vec![first.clone()];
+        while let Some(last) = kept.last() {
+            let days_off = |t: &Transaction| days_past_a_year(last.date, t.date).abs();
+            let stands_for_it = |t: &&Transaction| {
+                days_off(t) <= YEARLY_SLACK_DAYS
+                    || Decimal::from(days_off(t)) <= allowed
+                        && in_line((last.amount, last.amount), t.amount)
+            };
+            let next = payments.iter().filter(stands_for_it);
+            let Some(next) = next.min_by_key(|t| days_off(t)).cloned() else {
+                break;
+            };
+            kept.push(next);
+        }
+        kept
+    };
+    let counted = payments
+        .iter()
+        .filter(|t| t.recurring_series_id == Some(series));
+    // Of equals, the one that starts from the latest payment counted.
+    counted.map(from).max_by_key(Vec::len).unwrap_or_default()
+}
+
+/// The yearly series these payments form. The last one is not over a year old, or it stopped.
+fn analyse_yearly(txs: &[Transaction], latitude: Latitude, today: NaiveDate) -> Option<Candidate> {
+    let stopped = days_past_a_year(txs.last()?.date, today) > YEARLY_SLACK_DAYS;
+    if txs.len() < 2 || stopped {
+        return None;
+    }
+    let spans = vec![1; txs.len() - 1];
+    let year = Decimal::from(365);
+    candidate(txs, latitude, RecurringCadence::Yearly, year, &spans)
+}
+
+/// The series of payments whose dates are regular, unless their amounts are not.
+fn candidate(
+    txs: &[Transaction],
+    latitude: Latitude,
+    cadence: RecurringCadence,
+    median_gap: Decimal,
+    spans: &[u32],
+) -> Option<Candidate> {
     let amounts: Vec<Decimal> = txs.iter().map(|t| t.amount).collect();
     let recent = &amounts[amounts.len().saturating_sub(RECENT_WINDOW)..];
     let expected = median_amount(recent);
@@ -556,16 +635,21 @@ fn analyse_with(txs: &[Transaction], latitude: Latitude) -> Option<Candidate> {
     };
     let min = amounts.iter().copied().min().unwrap_or(expected);
     let max = amounts.iter().copied().max().unwrap_or(expected);
-    let confidence = confidence(&gaps, median_gap, recent, expected, txs.len());
+    let confidence = confidence(&day_gaps(txs), median_gap, recent, expected, txs.len());
     let is_varying_income =
         expected.is_sign_positive() && classify_amounts(&amounts, expected) != AmountClass::Fixed;
     let auto_confirm = !variable
         && !is_varying_income
         && latitude == Latitude::Strict
+        && cadence != RecurringCadence::Yearly
         && txs.len() >= AUTO_CONFIRM_MIN_OCCURRENCES
         && confidence >= auto_confirm_confidence();
     let last = txs.last()?;
-    let (next_due, due_margin_days) = next_due(txs, &spans, cadence, median_gap)?;
+    let (next_due, due_margin_days) = next_due(txs, spans, cadence, median_gap)?;
+    // A median follows a new price after a few payments: years, when there is one a year.
+    let follows_price = cadence == RecurringCadence::Yearly
+        && classify_amounts(recent, expected) != AmountClass::Unstable;
+    let expected = if follows_price { last.amount } else { expected };
     // As the columns keep them: the calendar shows them without storing them.
     let cents = |v: Decimal| v.round_dp_with_strategy(2, RoundingStrategy::MidpointAwayFromZero);
     Some(Candidate {
@@ -620,36 +704,42 @@ fn internal_transfers(
         .collect()
 }
 
-/// The regular series among the transactions. Identities that differ only by their references are one
-/// series when their payments in one direction, taken together, are regular, unless two of them are
-/// regular alone, or one at another cadence, or they already belong to two series. Those are contracts
-/// with one payee, and each identity stands for itself. Internal transfers are not joined: both legs
-/// bear the member's name, and one would be an income. A series that joins an identity regular alone
-/// keeps the label of that one. Identities regular alone come first, then the income.
-///
-/// What is not regular that way is looked at again with the [`Latitude`] an income or a followed series
-/// has. It comes last, so that it never takes the name of a regular one. `paid_back` are the accounts
-/// whose money in pays a debt back. What a followed payee pays back is no payment of the series, however
-/// often it does: those already counted tell the direction.
-fn candidates(
-    transactions: Vec<Transaction>,
-    transfers: &HashSet<i64>,
-    paid_back: &HashSet<i64>,
-    followed: &HashSet<i64>,
+/// What the detection knows of the payments beside their dates and amounts.
+struct Context {
+    /// The payments that only move money between two accounts of the member.
+    transfers: HashSet<i64>,
+    /// The accounts whose money in pays a debt back.
+    paid_back: HashSet<i64>,
+    /// The series the member follows, and how often each is paid.
+    followed: HashMap<i64, RecurringCadence>,
     today: NaiveDate,
-) -> Vec<Detected> {
-    let is_transfer = |t: &Transaction| transfers.contains(&t.id);
-    let followed_expense = |group: &[Transaction]| {
-        let series = group.iter().rev().find_map(|t| t.recurring_series_id);
-        let series = series.filter(|id| followed.contains(id))?;
+}
+
+impl Context {
+    fn is_transfer(&self, t: &Transaction) -> bool {
+        self.transfers.contains(&t.id)
+    }
+
+    /// The series of the group, when the member follows it.
+    fn followed_series(&self, group: &[Transaction]) -> Option<(i64, RecurringCadence)> {
+        let series = group.iter().rev().find_map(|t| t.recurring_series_id)?;
+        Some((series, *self.followed.get(&series)?))
+    }
+
+    /// Whether the series the member follows is an expense, when the group is one. Its payee may pay it
+    /// back, however often: the payments already counted tell the direction.
+    fn followed_expense(&self, group: &[Transaction]) -> Option<bool> {
+        let (series, _) = self.followed_series(group)?;
         let counted = group
             .iter()
             .filter(|t| t.recurring_series_id == Some(series));
         let counted: Vec<Decimal> = counted.map(|t| t.amount).collect();
         Some(median_amount(&counted).is_sign_negative())
-    };
-    let followed_payments = |group: &[Transaction]| {
-        let expense = followed_expense(group)?;
+    }
+
+    /// The payments of the series the member follows, when the group is one, and how far they may stray.
+    fn followed_payments(&self, group: &[Transaction]) -> Option<(Latitude, Vec<Transaction>)> {
+        let expense = self.followed_expense(group)?;
         let same_way = group
             .iter()
             .filter(|t| t.amount.is_sign_negative() == expense);
@@ -658,15 +748,95 @@ fn candidates(
         } else {
             Latitude::Income
         };
-        Some((latitude, same_way.cloned().collect::<Vec<_>>()))
+        Some((latitude, same_way.cloned().collect()))
+    }
+
+    /// The group when it is an income: money moved between two accounts of the member is none, unless they
+    /// said it is one.
+    fn income(&self, group: &[Transaction]) -> Option<(Latitude, Vec<Transaction>)> {
+        let is_income = |t: &Transaction| {
+            t.amount > Decimal::ZERO
+                && !self.is_transfer(t)
+                && !self.paid_back.contains(&t.account_id)
+        };
+        let all = group.iter().all(is_income);
+        all.then(|| (Latitude::Income, group.to_vec()))
+    }
+
+    /// Whether the payments go one way. A followed series leaves out what goes the other way by itself.
+    fn fit_in_one(&self, all: &[Transaction]) -> bool {
+        let is_expense = |t: &Transaction| t.amount.is_sign_negative();
+        self.followed_expense(all).is_some()
+            || all.iter().all(is_expense)
+            || !all.iter().any(is_expense)
+    }
+
+    /// The identities of each payee, in first-seen order. Paid and paying, it counts as two.
+    fn by_payee(&self, transactions: Vec<Transaction>) -> Vec<Vec<Vec<Transaction>>> {
+        let groups = group_by_identity(transactions).into_iter();
+        let keyed = groups.filter_map(|group| {
+            let latest = group.last()?;
+            let expense = self.followed_expense(&group);
+            let expense = expense.unwrap_or(latest.amount.is_sign_negative());
+            let name = normalise(payee_label(latest).as_deref());
+            Some(((expense, name), group))
+        });
+        let payees = in_first_seen_order(keyed).into_iter();
+        payees.map(|(_, groups)| groups).collect()
+    }
+}
+
+/// The payments made once a year, among those that belong to no series found in the recent ones. Money
+/// that moves once a year between two accounts of the member, or pays a debt back, is a coincidence
+/// unless they follow it.
+fn yearly(transactions: &[Transaction], found: &[Detected], context: &Context) -> Vec<Detected> {
+    let regular: HashSet<i64> = found
+        .iter()
+        .flat_map(|(_, group)| group)
+        .map(|t| t.id)
+        .collect();
+    let others = transactions.iter().filter(|t| !regular.contains(&t.id));
+    let is_bill = |t: &Transaction| t.amount.is_sign_negative() && !context.is_transfer(t);
+    let once_a_year = |group: &[Transaction]| {
+        let (latitude, kept) = match context.followed_series(group) {
+            Some((series, RecurringCadence::Yearly)) => {
+                let (latitude, payments) = context.followed_payments(group)?;
+                (latitude, year_after_year(&payments, series))
+            }
+            // What is left of a series paid more often does not make it a yearly one.
+            Some(_) => return None,
+            None if !is_once_a_year(group) => return None,
+            None => context.income(group).or_else(|| {
+                let bills = group.iter().all(is_bill);
+                bills.then(|| (Latitude::Strict, group.to_vec()))
+            })?,
+        };
+        let candidate = analyse_yearly(&kept, latitude, context.today)?;
+        Some((candidate, kept))
     };
-    // Money moved between two accounts of the member is no income, unless they said it is one.
-    let is_income = |t: &Transaction| {
-        t.amount > Decimal::ZERO && !is_transfer(t) && !paid_back.contains(&t.account_id)
-    };
+    let mut yearly = Vec::new();
+    for groups in context.by_payee(others.cloned().collect()) {
+        let (one, alone) = series_of_payee(&groups, context, &once_a_year);
+        yearly.extend(one.map_or(alone, |one| vec![one]));
+    }
+    yearly.retain(|(c, _)| !java_is_blank(&c.label));
+    yearly
+}
+
+/// The regular series among the transactions. Identities that differ only by their references are one
+/// series when their payments in one direction, taken together, are regular, unless two of them are
+/// regular alone, or one at another cadence, or they already belong to two series. Those are contracts
+/// with one payee, and each identity stands for itself. Internal transfers are not joined: both legs
+/// bear the member's name, and one would be an income. A series that joins an identity regular alone
+/// keeps the label of that one. Identities regular alone come first, then the income.
+///
+/// What is not regular that way is looked at again with the [`Latitude`] an income or a followed series
+/// has. It comes last, so that it never takes the name of a regular one.
+fn candidates(transactions: Vec<Transaction>, context: &Context) -> Vec<Detected> {
+    let today = context.today;
     let whole = |group: &[Transaction]| Some((analyse(group)?, group.to_vec()));
     let strict = |group: &[Transaction]| {
-        let Some((_, kept)) = followed_payments(group) else {
+        let Some((_, kept)) = context.followed_payments(group) else {
             return whole(group);
         };
         let candidate = analyse(&kept)?;
@@ -678,11 +848,9 @@ fn candidates(
     let loose = |group: &[Transaction]| {
         strict(group)
             .or_else(|| {
-                let followed = followed_payments(group);
+                let followed = context.followed_payments(group);
                 let is_new = followed.is_none();
-                let income = || (Latitude::Income, group.to_vec());
-                let (latitude, all) =
-                    followed.or_else(|| group.iter().all(is_income).then(income))?;
+                let (latitude, all) = followed.or_else(|| context.income(group))?;
                 let regular = without_extras(&all);
                 if is_new && !dates_agree(&regular, all.len() - regular.len()) {
                     return None;
@@ -693,40 +861,20 @@ fn candidates(
             // Followed, it may be regular only with what the payee paid back.
             .or_else(|| whole(group))
     };
-    let mut payees: Vec<(_, Vec<Vec<Transaction>>)> = Vec::new();
-    for group in group_by_identity(transactions) {
-        let Some(latest) = group.last() else { continue };
-        let payee = (
-            followed_expense(&group).unwrap_or(latest.amount.is_sign_negative()),
-            normalise(payee_label(latest).as_deref()),
-        );
-        match payees.iter_mut().find(|(key, _)| *key == payee) {
-            Some((_, groups)) => groups.push(group),
-            None => payees.push((payee, vec![group])),
-        }
-    }
     let mut found = Vec::new();
     let mut joined = Vec::new();
     let mut strayed = Vec::new();
-    for ((expense, _), groups) in payees {
-        // A followed series leaves out what goes the other way by itself.
-        let fits = |all: &[Transaction]| {
-            followed_expense(all).is_some()
-                || all.iter().all(|t| t.amount.is_sign_negative() == expense)
-        };
-        let series_of_payee = |analyse: &dyn Fn(&[Transaction]) -> Option<Detected>| {
-            series_of_payee(&groups, &fits, &is_transfer, analyse)
-        };
-        match series_of_payee(&strict) {
+    for groups in context.by_payee(transactions) {
+        match series_of_payee(&groups, context, &strict) {
             (Some(one), _) => joined.push(one),
             (None, alone) if alone.is_empty() => {
-                let (one, alone) = series_of_payee(&loose);
+                let (one, alone) = series_of_payee(&groups, context, &loose);
                 strayed.extend(one.map_or(alone, |one| vec![one]));
             }
             (None, alone) => {
                 // The bank may start to change the references of a payee whose amounts or days vary too:
                 // together, its payments then go on after the ones regular alone.
-                let (one, _) = series_of_payee(&loose);
+                let (one, _) = series_of_payee(&groups, context, &loose);
                 let last_alone = alone.iter().map(|(c, _)| c.last_seen).max();
                 if let Some(one) = one.filter(|(one, _)| Some(one.last_seen) > last_alone) {
                     strayed.push(one);
@@ -751,13 +899,13 @@ fn candidates(
     found
 }
 
-/// The series one payee's identities form together, when they fit in one, or else those each forms alone.
+/// The series one payee's identities form together, when they go one way, or else those each forms alone.
 fn series_of_payee(
     groups: &[Vec<Transaction>],
-    fits: &dyn Fn(&[Transaction]) -> bool,
-    is_transfer: &dyn Fn(&Transaction) -> bool,
+    context: &Context,
     analyse: &dyn Fn(&[Transaction]) -> Option<Detected>,
 ) -> (Option<Detected>, Vec<Detected>) {
+    let is_transfer = |t: &Transaction| context.is_transfer(t);
     let merged = (groups.len() > 1).then(|| {
         let mut all = groups.concat();
         all.sort_by_key(|t| (t.date, t.id));
@@ -775,7 +923,7 @@ fn series_of_payee(
         alone.len() < 2
             && series.len() < 2
             && !alone.iter().any(|(_, group)| group.iter().any(is_transfer))
-            && fits(all)
+            && context.fit_in_one(all)
     };
     let together = merged.filter(one_contract).and_then(|all| {
         let (mut candidate, all) = analyse(&all)?;
@@ -795,13 +943,15 @@ fn series_of_payee(
     (together, alone)
 }
 
-/// What the payments of the last 400 days say, before anything is written.
+/// What the payments say, before anything is written.
 struct Findings {
     candidates: Vec<Detected>,
     /// The [`unlinked_copies`] that are in no candidate.
     copies: BTreeMap<i64, i64>,
-    /// The series with a payment whose rate is not known yet.
+    /// The series with a payment that was not read: a dividend, or one whose rate is not known yet.
     left_out_of: HashSet<i64>,
+    /// The date of the last dividend, by account and payee.
+    last_dividends: HashMap<(i64, String), NaiveDate>,
 }
 
 impl Findings {
@@ -809,12 +959,72 @@ impl Findings {
     fn lack_the_last_of(&self, series: &Series, c: &Candidate) -> bool {
         self.left_out_of.contains(&series.id) && series.last_seen_date > Some(c.last_seen)
     }
+
+    /// Dividends start no series. Neither does the older income of a payee whose last payment is a
+    /// dividend in the same account: only the recent dividends are recognised, so it most likely is one
+    /// too, unless its type says otherwise. A wage of that payee comes in another account.
+    fn are_dividends(&self, group: &[Transaction]) -> bool {
+        let before_a_dividend = |t: &Transaction| {
+            let last = |name| self.last_dividends.get(&(t.account_id, name));
+            names(t)
+                .into_iter()
+                .filter_map(last)
+                .any(|date| *date >= t.date)
+        };
+        group.iter().all(is_dividend)
+            || group.iter().all(may_be_dividend) && group.last().is_some_and(before_a_dividend)
+    }
 }
 
+fn is_dividend(t: &Transaction) -> bool {
+    t.tx_type == Some(TransactionType::Dividend)
+}
+
+/// A dividend, or a credit that may be one nobody recognised.
+fn may_be_dividend(t: &Transaction) -> bool {
+    let untold = matches!(t.tx_type, None | Some(TransactionType::Deposit));
+    is_dividend(t) || untold && t.amount.is_sign_positive()
+}
+
+/// The names a payment's series may bear.
+fn names(t: &Transaction) -> [String; 2] {
+    [identity_key(t), normalise(payee_label(t).as_deref())]
+}
+
+/// The dividend calendar already announces the dividends, from the shares held. Only those of a payee
+/// the member has a series of (`answered`, labels by id) are read, so that it still follows them. Its
+/// payments tell: a fee or an interest of the same payee is another series, which the dividends would
+/// make irregular. Without any, as when it was typed by hand, its label does.
+fn without_new_dividends(
+    transactions: Vec<Transaction>,
+    mut answered: HashMap<i64, String>,
+) -> Vec<Transaction> {
+    let mut followed = HashSet::new();
+    let mut paid = HashSet::new();
+    for t in &transactions {
+        if let Some(id) = t.recurring_series_id.filter(|id| answered.contains_key(id)) {
+            paid.insert(id);
+            if may_be_dividend(t) {
+                followed.extend(names(t));
+            }
+        }
+    }
+    answered.retain(|id, _| !paid.contains(id));
+    followed.extend(answered.values().map(|label| normalise(Some(label))));
+    followed.remove("");
+    transactions
+        .into_iter()
+        .filter(|t| !is_dividend(t) || names(t).iter().any(|n| followed.contains(n)))
+        .collect()
+}
+
+/// Looks at the last 400 days, and 800 for what is paid once a year.
 async fn find(state: &AppState, member_id: i64, today: NaiveDate) -> AppResult<Findings> {
-    let from = today
-        .checked_sub_days(Days::new(LOOKBACK_DAYS))
-        .unwrap_or(NaiveDate::MIN);
+    let days_ago = |days: u64| {
+        let day = today.checked_sub_days(Days::new(days));
+        day.unwrap_or(NaiveDate::MIN)
+    };
+    let from = days_ago(YEARLY_LOOKBACK_DAYS);
     let transactions = repo::member_between(&state.db, member_id, from, today).await?;
     // A series keeps its amount in euros: a payment without a rate waits for a later run.
     let booked: Vec<(i64, Option<i64>)> = transactions
@@ -822,12 +1032,6 @@ async fn find(state: &AppState, member_id: i64, today: NaiveDate) -> AppResult<F
         .map(|t| (t.id, t.recurring_series_id))
         .collect();
     let transactions = repo::known_in_eur(&*state.ledger.prices, today, transactions).await;
-    let known: HashSet<i64> = transactions.iter().map(|t| t.id).collect();
-    let left_out_of: HashSet<i64> = booked
-        .into_iter()
-        .filter(|(id, _)| !known.contains(id))
-        .filter_map(|(_, series)| series)
-        .collect();
     let categories: Vec<i64> = transactions.iter().filter_map(|t| t.category_id).collect();
     let categories = transfers::transfer_category_ids(&state.db, &categories).await?;
     let visible = accounts::find_visible_by_member(&state.db, member_id).await?;
@@ -841,10 +1045,33 @@ async fn find(state: &AppState, member_id: i64, today: NaiveDate) -> AppResult<F
         AccountType::PeerLoan,
         AccountType::CreditCard,
     ]);
+    // With the dividends: one may be the other leg of a transfer.
     let transfers = internal_transfers(&transactions, &categories, &loans);
-    let followed = recurring::followed(&state.db, member_id).await?;
+    let answered = recurring::answered(&state.db, member_id).await?;
+    let mut last_dividends = HashMap::new();
+    for t in transactions.iter().filter(|t| is_dividend(t)) {
+        // By date, so the last one stays.
+        last_dividends.extend(names(t).map(|name| ((t.account_id, name), t.date)));
+    }
+    let transactions = without_new_dividends(transactions, answered);
+    let known: HashSet<i64> = transactions.iter().map(|t| t.id).collect();
+    let left_out_of: HashSet<i64> = booked
+        .into_iter()
+        .filter(|(id, _)| !known.contains(id))
+        .filter_map(|(_, series)| series)
+        .collect();
+    let context = Context {
+        transfers,
+        paid_back,
+        followed: recurring::followed(&state.db, member_id).await?,
+        today,
+    };
     let mut copies = unlinked_copies(&transactions);
-    let candidates = candidates(transactions, &transfers, &paid_back, &followed, today);
+    let recent = transactions
+        .iter()
+        .filter(|t| t.date >= days_ago(LOOKBACK_DAYS));
+    let mut candidates = candidates(recent.cloned().collect(), &context);
+    candidates.extend(yearly(&transactions, &candidates, &context));
     for t in candidates.iter().flat_map(|(_, group)| group) {
         copies.remove(&t.id);
     }
@@ -852,21 +1079,30 @@ async fn find(state: &AppState, member_id: i64, today: NaiveDate) -> AppResult<F
         candidates,
         copies,
         left_out_of,
+        last_dividends,
     })
 }
 
-/// Scans the last 400 days and upserts the detected series; returns how many were written.
+/// Upserts the detected series; returns how many were written.
 pub async fn detect(state: &AppState, member_id: i64, today: NaiveDate) -> AppResult<i32> {
     // The grouping and the analysis are CPU only: done before the write transaction, so
     // SQLite's writer is held for the writes alone.
     let findings = find(state, member_id, today).await?;
     let candidates = &findings.candidates;
-    if candidates.is_empty() && findings.copies.is_empty() {
+    if candidates.is_empty()
+        && findings.copies.is_empty()
+        && !recurring::has_dividend_suggestions(&state.db, member_id).await?
+    {
         return Ok(0);
     }
     let mut upserted = 0;
     let mut conn = state.db.begin().await?;
+    // Before any row: a sync takes the member first, and a new series needs them after the rows of
+    // the others are linked. Two detections at once would also start the same series twice.
+    members::lock_no_key(&mut conn, member_id).await?;
     let mut series = recurring::lock_by_label(&mut conn.as_handle(), member_id).await?;
+    let deleted = recurring::delete_dividend_suggestions(&mut conn.as_handle(), member_id).await?;
+    series.retain(|_, s| !deleted.contains(&s.id));
     let mut labels: HashSet<String> = series.keys().cloned().collect();
     let stored: HashSet<i64> = series.values().map(|s| s.id).collect();
     let existing = assign(&mut series, candidates, today);
@@ -874,8 +1110,9 @@ pub async fn detect(state: &AppState, member_id: i64, today: NaiveDate) -> AppRe
     let detected: Vec<_> = candidates
         .iter()
         .zip(existing)
-        .filter(|((c, _), existing)| {
-            existing.is_some() || labels.insert(recurring::label_key(&c.label))
+        .filter(|((c, group), existing)| {
+            existing.is_some()
+                || !findings.are_dividends(group) && labels.insert(recurring::label_key(&c.label))
         })
         .collect();
     let held = held_back(&series, &detected, today);
@@ -888,7 +1125,10 @@ pub async fn detect(state: &AppState, member_id: i64, today: NaiveDate) -> AppRe
         let suggested = existing
             .as_ref()
             .is_none_or(|s| s.status == RecurringStatus::Suggested);
-        let auto_confirm = suggested && candidate.auto_confirm && !held.contains(&i);
+        let auto_confirm = suggested
+            && candidate.auto_confirm
+            && !held.contains(&i)
+            && !findings.are_dividends(group);
         if upsert(
             state,
             &mut conn.as_handle(),
@@ -1043,14 +1283,23 @@ fn assign(
     existing
 }
 
-/// Takes the series with the candidate's label when it fits.
+/// Takes the series with the candidate's label when it fits. Two payments a year apart do not change
+/// the cadence of a series the member follows.
 fn labelled(
     series: &mut HashMap<String, Series>,
     c: &Candidate,
     fits: impl Fn(&Series) -> bool,
 ) -> Option<Series> {
     let key = recurring::label_key(&c.label);
-    if fits(series.get(&key)?) {
+    let keeps_cadence = |s: &Series| {
+        c.cadence != RecurringCadence::Yearly
+            || s.cadence == c.cadence
+            || s.status != RecurringStatus::Confirmed
+    };
+    if series
+        .get(&key)
+        .is_some_and(|s| fits(s) && keeps_cadence(s))
+    {
         series.remove(&key)
     } else {
         None

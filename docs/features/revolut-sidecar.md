@@ -1,6 +1,6 @@
 # Feature: Revolut Sidecar Connector
 
-> Last updated: 2026-12-23
+> Last updated: 2026-12-27
 > Status: ⚠️ Code shipped + unit-tested; live end-to-end coverage still depends on a real Revolut
 > approval session.
 
@@ -341,6 +341,9 @@ Unattended: a Revolut session cannot outlive the member's presence, so the sched
   the WebView login is the only way in, so after **Forget** the tab must return to the connect
   card even though the wallets stay; an expired WebView session after a restart reports
   `SESSION_EXPIRED` and the tab asks to reconnect in the user's language.
+- **On Picsou Desktop, a Revolut that cannot be reached is an error, not a cancelled sign-in.** On
+  macOS, a sign-in page that cannot be loaded ends the attempt with `UPSTREAM_UNAVAILABLE`
+  ([how](desktop-app.md#bank-connectors--sidecars-589)).
 - **Future phases (Invest / Revolut X)** are separate surfaces with stricter auth: `invest.revolut.com`
   (`/api/retail/trading/accounts`, `/trading-access/portfolios/<id>`, `/trading/v2/users/<id>/SECURITY/allocation`,
   `/trading/transactions`) and `exchange.revolut.com` (Revolut X crypto). Both need extra in-memory headers

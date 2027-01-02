@@ -24,6 +24,7 @@ use crate::ledger::snapshots;
 use crate::ledger::sync_values::java_is_blank;
 use crate::ledger::transactions;
 use crate::ledger::valuation;
+use crate::sync::after_import;
 use crate::transfer::preview_store::PreviewStore;
 
 const MAX_ACCOUNT_NAME: usize = 100;
@@ -1012,6 +1013,7 @@ pub async fn execute(
     member_id: i64,
     request: &ImportRequest,
 ) -> AppResult<ImportResult> {
+    let started = state.clock.now();
     let token = request.file_token.as_deref().unwrap_or_default();
     let entry = store
         .get(token, member_id)
@@ -1083,6 +1085,7 @@ pub async fn execute(
     match outcome {
         Ok(counts) => {
             store.complete(token, &entry);
+            after_import::run(state, member_id, started).await;
             Ok(counts)
         }
         Err(e) => {

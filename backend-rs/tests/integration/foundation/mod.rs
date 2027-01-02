@@ -1,6 +1,7 @@
 //! Foundation tests: routing, migrations, security chain, setup and authentication.
 
 mod actuator;
+mod after_import;
 mod auth;
 mod clock_stamps;
 mod crypto;

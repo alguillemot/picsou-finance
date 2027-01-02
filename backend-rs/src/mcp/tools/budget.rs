@@ -409,7 +409,7 @@ pub fn specs() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "detect_recurring_series",
-            description: "Re-run recurring detection over the authenticated member's transactions of the last 400 days. Creates new SUGGESTED series, refreshes amounts and due dates of existing ones, and may auto-confirm a high-confidence suggestion. Never changes a CONFIRMED or IGNORED decision. Returns how many series were created or refreshed.",
+            description: "Re-run recurring detection over the authenticated member's transactions of the last 400 days, or 800 for yearly payments. Creates new SUGGESTED series, refreshes amounts and due dates of existing ones, and may auto-confirm a high-confidence suggestion. Never changes a CONFIRMED or IGNORED decision. Returns how many series were created or refreshed.",
             scope: "budget:recurring-write",
             input_schema: schema_empty(),
         },

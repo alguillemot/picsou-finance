@@ -1,1 +1,0 @@
-- **The desktop window follows the theme chosen in Picsou.** With Picsou set to dark on a Mac in light mode, the title bar stayed white above a dark page. It now has the colour of the page, in both themes, and the window opens in that colour from the first moment.

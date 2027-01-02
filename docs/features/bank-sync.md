@@ -442,11 +442,21 @@ code. A removal records itself before its `DELETE`, never between that compariso
 Paribas, La Banque Postale, Crédit Mutuel, CIC and Natixis keep a login attempt between two requests
 and drop that attempt instead.
 
-A sync locks its connection's row, then writes the accounts. Some lock the family member before
-both: Yomoni, Louve, Interactive Brokers, and the connectors built with
-`SyncTemplate::new(.., true)`. An account deletion takes the same locks in the same order
-(`ConnectionRemoval::lock_connection`, `ledger/locks.rs`), otherwise PostgreSQL ends one of the
-two as a deadlock.
+Every sync and every import that stores transactions locks the family member before its first
+account or transaction. The pairing of transfers, the dividend and PayPal passes, the recurring
+detection and the rules do the same. Each takes the transactions in an order of its own: without that
+lock, two of them at once could each hold a row the other wants, and PostgreSQL would fail one of
+them. `members::lock_no_key` is enough, and lets a request insert a row that refers to the member
+meanwhile. `SyncTemplate::commit` and `categorize::load_context_on` take it for their callers.
+`tests/integration/foundation/after_import.rs` fails for a module that stores transactions without
+it.
+
+A sync then locks its connection's row, then writes the accounts. SimpleFIN locks its connection
+first: nothing asks for that row once it holds the member. Yomoni, Louve, Interactive Brokers and
+the connectors built with `SyncTemplate::new(.., true)` take the stronger `members::lock`, which the
+deletion of one of their accounts takes as well. An account deletion takes the locks in the same
+order (`ConnectionRemoval::lock_connection`, `ledger/locks.rs`), otherwise PostgreSQL ends one of
+the two as a deadlock.
 
 Connections made with a token or an API key (Wise, SimpleFIN, the crypto exchanges) have no login,
 but follow the same two rules: `Removals::commit_unless_removed` stores the connection only if it

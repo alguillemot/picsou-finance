@@ -3,8 +3,8 @@ import { setupLocale } from './helpers'
 
 // The net worth card ends level with the to-do and month cards beside it. The room that column
 // leaves over goes to the curve, never to a blank band under the balance sheet. The balance sheet
-// reads as cells: an amount under its label, level with its neighbour's, a hairline between two of
-// them (bare figures side by side read as one run of numbers).
+// reads as tiles: an amount under its label, level with its neighbour's, each on a ground of its own
+// (bare figures side by side read as one run of numbers).
 
 async function balanceSheet(page: Page, { tallerTodo = false } = {}) {
   await setupLocale(page)
@@ -27,17 +27,19 @@ async function balanceSheet(page: Page, { tallerTodo = false } = {}) {
     const c = card.getBoundingClientRect()
     const g = table.getBoundingClientRect()
     return {
+      cardGround: getComputedStyle(card).backgroundColor,
+      width: g.width,
       blankBelow: c.bottom - g.bottom,
       rightGap: c.right - g.right,
-      cells: [...table.children].map((cell) => {
-        const box = cell.getBoundingClientRect()
-        const label = cell.querySelector('dt')!.getBoundingClientRect()
-        const value = cell.querySelector('dd')!.getBoundingClientRect()
+      tiles: [...table.children].map((tile) => {
+        const box = tile.getBoundingClientRect()
+        const label = tile.querySelector('dt')!.getBoundingClientRect()
+        const value = tile.querySelector('dd')!.getBoundingClientRect()
         return {
           left: box.left - c.left,
           right: box.right - c.left,
           top: box.top - g.top,
-          hairline: parseFloat(getComputedStyle(cell).borderLeftWidth),
+          ground: getComputedStyle(tile).backgroundColor,
           labelLeft: label.left - c.left,
           labelBottom: label.bottom - g.top,
           valueLeft: value.left - c.left,
@@ -57,26 +59,31 @@ test('a taller column beside the net worth card grows its curve, not a blank ban
 })
 
 for (const width of [1440, 375]) {
-  test(`the balance sheet sets each amount under its label, a hairline between two, at ${width} px`, async ({ page }) => {
+  test(`the balance sheet sets each amount under its label, in tiles that fill the card, at ${width} px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 })
-    const { cells } = await balanceSheet(page)
+    const { tiles, cardGround, width: tableWidth } = await balanceSheet(page)
     // Owned, owed and the monthly repayments: the demo has a loan.
-    expect(cells).toHaveLength(3)
-    for (const cell of cells) {
-      expect(cell.valueTop).toBeGreaterThanOrEqual(cell.labelBottom)
-      expect(Math.abs(cell.valueLeft - cell.labelLeft)).toBeLessThan(1)
+    expect(tiles).toHaveLength(3)
+    for (const tile of tiles) {
+      expect(tile.ground).not.toBe(cardGround)
+      expect(tile.valueTop).toBeGreaterThanOrEqual(tile.labelBottom)
+      expect(Math.abs(tile.valueLeft - tile.labelLeft)).toBeLessThan(1)
       // "1 337 € par mois" on one line, even on a phone.
-      expect(cell.valueHeight).toBeLessThan(32)
+      expect(tile.valueHeight).toBeLessThan(32)
     }
-    // Two amounts on one line: level, apart, and a hairline where the second cell starts.
-    const [first, second, third] = cells
+    // Two amounts on one line: level, and apart.
+    const [first, second, third] = tiles
     expect(second.top).toBe(first.top)
     expect(Math.abs(second.valueTop - first.valueTop)).toBeLessThan(1)
-    expect(second.left).toBeGreaterThanOrEqual(first.right)
-    expect(second.hairline).toBeGreaterThan(0)
-    // Alone under them on a phone, the third takes the whole line rather than half of it.
-    if (width === 375) expect(third.right).toBeCloseTo(second.right, 0)
-    // The first label stands on the card's 20 px edge, its own hairline out of sight.
-    expect(Math.round(first.labelLeft)).toBe(20)
+    expect(second.left).toBeGreaterThan(first.right)
+    // The tiles start on the card's 20 px edge and leave no hole: three on one line, or two and one.
+    expect(Math.round(first.left)).toBe(20)
+    if (width === 375) {
+      expect(third.top).toBeGreaterThan(first.top)
+      expect(third.right - third.left).toBeCloseTo(tableWidth, 0)
+    } else {
+      expect(third.top).toBe(first.top)
+      expect(third.right - first.left).toBeCloseTo(tableWidth, 0)
+    }
   })
 }

@@ -6,13 +6,15 @@
 //! only when each leg is the other's single candidate; a leg categorised by hand never takes part.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use async_trait::async_trait;
-use chrono::{DateTime, Days, NaiveDate, Utc};
+use chrono::{DateTime, Days, NaiveDate, SubsecRound, Utc};
 use rust_decimal::Decimal;
 
 use super::accounts;
 use super::categorize::{self, TRANSFER_SLUG};
+use super::merchants::KnowledgeBase;
 use super::model::{AccountType, CategoryKind, Transaction, TransactionType};
 use super::transactions;
 use crate::db::{AsDbHandle, Db, DbExec, DbTx};
@@ -92,7 +94,7 @@ async fn pair_on(
     may_pair: impl Fn(&Transaction, &Transaction) -> bool,
     now: DateTime<Utc>,
 ) -> sqlx::Result<usize> {
-    // Locks the member, which an import does before it writes rows. The accounts and the legs are
+    // Locks the member, which every import does before it writes rows. The accounts and the legs are
     // read after it: they include every rival such an import stored.
     let Some(target) = categorize::categories_by_slug_on(&mut tx.as_handle(), member_id, now)
         .await?
@@ -118,8 +120,11 @@ async fn pair_on(
             .into_iter()
             .filter(is_candidate)
             .collect();
+    let categories: HashSet<i64> = legs.iter().filter_map(|leg| leg.category_id).collect();
+    let categories: Vec<i64> = categories.into_iter().collect();
+    let mut transfer = transfer_category_ids(&mut *tx, &categories).await?;
     let in_window = |leg: &Transaction| leg.date >= from && leg.date <= to;
-    let pairs: Vec<(usize, usize)> = unique_pairs(&legs)
+    let pairs: Vec<(usize, usize)> = unique_pairs(&legs, &transfer)
         .into_iter()
         .filter(|&(debit, credit)| in_window(&legs[debit]) && in_window(&legs[credit]))
         .filter(|&(debit, credit)| may_pair(&legs[debit], &legs[credit]))
@@ -127,19 +132,17 @@ async fn pair_on(
     if pairs.is_empty() {
         return Ok(0);
     }
-    let current: Vec<i64> = pairs
-        .iter()
-        .flat_map(|&(debit, credit)| [legs[debit].category_id, legs[credit].category_id])
-        .flatten()
-        .collect();
-    let already_transfer = transfer_category_ids(&mut *tx, &current).await?;
-    let is_filed = |i: usize| {
-        legs[i]
-            .category_id
-            .is_some_and(|id| already_transfer.contains(&id))
-    };
+    let by_rule = categories_by_rule(&mut *tx, member_id, &legs, &pairs, now).await?;
+    let categories: Vec<i64> = by_rule.values().copied().collect();
+    transfer.extend(transfer_category_ids(&mut *tx, &categories).await?);
+    let is_filed = |i: usize| legs[i].category_id.is_some_and(|id| transfer.contains(&id));
+    let filed_by_rule = |i: usize| by_rule.get(&i).copied().filter(|id| transfer.contains(id));
+    // The next recategorization files it, and the pairing that follows takes no such row of a file.
+    let is_left_to_a_rule =
+        |i: usize| legs[i].is_manual && by_rule.contains_key(&i) && filed_by_rule(i).is_none();
     let pairs: Vec<(usize, usize)> = pairs
         .into_iter()
+        .filter(|&(debit, credit)| !is_left_to_a_rule(debit) && !is_left_to_a_rule(credit))
         .filter(|&(debit, credit)| !(is_filed(debit) && is_filed(credit)))
         .collect();
     // A leg the member filed or a sync corrected since it was read may be no transfer any more:
@@ -152,7 +155,7 @@ async fn pair_on(
     let as_read = |i: usize| {
         automatic
             .get(&legs[i].id)
-            .is_some_and(|now| is_same_leg(&legs[i], now))
+            .is_some_and(|now| is_same_leg(&legs[i], now, &transfer))
     };
     let to_file: Vec<usize> = pairs
         .into_iter()
@@ -165,7 +168,7 @@ async fn pair_on(
         let Some(mut leg) = automatic.remove(&legs[i].id) else {
             continue;
         };
-        leg.category_id = Some(target.id);
+        leg.category_id = Some(filed_by_rule(i).unwrap_or(target.id));
         leg.ai_suggested_category_id = None;
         leg.ai_confidence = None;
         transactions::update(&mut *tx, &leg).await?;
@@ -174,11 +177,41 @@ async fn pair_on(
     Ok(changed)
 }
 
+/// The category a rule or a brand gives each leg of `pairs` that has none. Some files and banks leave
+/// their rows to the next recategorization, which reads none that has a category: whatever the pairing
+/// does to such a row first is for good.
+async fn categories_by_rule(
+    tx: &mut DbTx<'_>,
+    member_id: i64,
+    legs: &[Transaction],
+    pairs: &[(usize, usize)],
+    now: DateTime<Utc>,
+) -> sqlx::Result<HashMap<usize, i64>> {
+    let unfiled: Vec<usize> = pairs
+        .iter()
+        .flat_map(|&(debit, credit)| [debit, credit])
+        .filter(|&i| legs[i].category_id.is_none())
+        .collect();
+    if unfiled.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let brands = Arc::new(KnowledgeBase::load_on(&mut tx.as_handle()).await?);
+    let context = categorize::load_context_on(&mut tx.as_handle(), brands, member_id, now).await?;
+    Ok(unfiled
+        .into_iter()
+        .filter_map(|i| {
+            let mut row = legs[i].clone();
+            categorize::auto_categorize(&mut row, &context);
+            row.category_id.map(|category| (i, category))
+        })
+        .collect())
+}
+
 /// Indices of the (debit, credit) pairs in which each leg is the other's only candidate. Every
 /// cash leg counts as a candidate, a manual, typed or same-account one included, so it makes a
 /// group ambiguous; the pair is then taken only when both legs are pairable and sit on two
 /// different accounts.
-fn unique_pairs(legs: &[Transaction]) -> Vec<(usize, usize)> {
+fn unique_pairs(legs: &[Transaction], transfer: &HashSet<i64>) -> Vec<(usize, usize)> {
     let mut credits_by_key: HashMap<(String, Decimal), Vec<usize>> = HashMap::new();
     for (i, leg) in legs.iter().enumerate() {
         if leg.amount > Decimal::ZERO {
@@ -213,8 +246,8 @@ fn unique_pairs(legs: &[Transaction]) -> Vec<(usize, usize)> {
         })
         .filter(|&(debit, credit)| {
             debit_count_by_credit[&credit] == 1
-                && is_pairable(&legs[debit])
-                && is_pairable(&legs[credit])
+                && is_pairable(&legs[debit], transfer)
+                && is_pairable(&legs[credit], transfer)
                 && legs[debit].account_id != legs[credit].account_id
         })
         .collect()
@@ -238,9 +271,12 @@ fn is_candidate(tx: &Transaction) -> bool {
 }
 
 /// Uncategorised or auto-categorised cash legs. A hand-entered row saved with a category before
-/// category_manual existed carries the user's choice all the same; a trade leg is not a transfer.
-fn is_pairable(tx: &Transaction) -> bool {
-    !(tx.category_manual || (tx.is_manual && tx.category_id.is_some()))
+/// category_manual existed carries the user's choice all the same, unless it is one of the `transfer`
+/// categories: pairing gives a row of a file one, and the other side may be stored anew. A trade leg
+/// is not a transfer.
+fn is_pairable(tx: &Transaction, transfer: &HashSet<i64>) -> bool {
+    let has_other_category = tx.category_id.is_some_and(|id| !transfer.contains(&id));
+    !(tx.category_manual || (tx.is_manual && has_other_category))
         && matches!(
             tx.tx_type,
             None | Some(TransactionType::Deposit) | Some(TransactionType::Withdrawal)
@@ -248,14 +284,14 @@ fn is_pairable(tx: &Transaction) -> bool {
 }
 
 /// Whether a leg still makes the pair it was read for: a new label, for instance, changes nothing.
-fn is_same_leg(read: &Transaction, now: &Transaction) -> bool {
+fn is_same_leg(read: &Transaction, now: &Transaction, transfer: &HashSet<i64>) -> bool {
     key(now) == key(read)
         && now.amount == read.amount
         && now.date == read.date
         && now.account_id == read.account_id
         && now.category_id == read.category_id
         && is_candidate(now)
-        && is_pairable(now)
+        && is_pairable(now, transfer)
 }
 
 /// String.equalsIgnoreCase: char by char, equal after upper-casing or after lower-casing the
@@ -318,7 +354,8 @@ impl DividendClassifier for NoDividendClassifier {
 /// budget, then pairs transfers, so neither a recognised dividend nor a copy is ever paired; the
 /// PayPal pass runs again after, so a PayPal row pairing just took gives its copy back at once.
 /// Pairing and the PayPal pass look back LOOKBACK_DAYS, or to the oldest row stored since
-/// `import_started` and the other leg it may have before it: a connector may read a year at once.
+/// `import_started` and the other leg it may have before it: a connector may read a year at once, a
+/// file several.
 /// Past LOOKBACK_DAYS, a pair needs a leg this import stored, and a bank row an earlier sync left out
 /// of the budget stays out unless pairing takes its PayPal row. That takes the copies the first PayPal
 /// pass found: when it fails, only recent legs are paired, and older ones wait for a recategorization.
@@ -332,8 +369,10 @@ pub async fn after_import(
     today: NaiveDate,
     now: DateTime<Utc>,
 ) {
+    // The database keeps microseconds: a row stored at this very instant would read as an older one.
+    let import_started = import_started.trunc_subsecs(6);
     let recent = today - Days::new(LOOKBACK_DAYS);
-    let from = match transactions::oldest_synced_since(db, member_id, import_started).await {
+    let from = match transactions::oldest_stored_since(db, member_id, import_started).await {
         Ok(oldest) => oldest.map_or(recent, |date| recent.min(date - Days::new(MAX_DAY_GAP))),
         Err(e) => {
             tracing::error!("Import window unknown for member {member_id}: {e}");

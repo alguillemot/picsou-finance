@@ -4,6 +4,9 @@
 //! carries a reCAPTCHA, so an expired session waits for the member and `CAPTCHA_BLOCKED` is never
 //! retried. The session is rewritten on every read, so each import stores the refreshed one.
 //!
+//! Picsou Desktop ships no such browser: the member signs in on LPB's page in a native window
+//! (`webview`) and the exports are read by `native_sidecars::premiere_brique`.
+//!
 //! An import writes one `CROWDFUNDING` account with a line per loan still owing capital and per
 //! subscription to a project still collecting (LPB lists the loan only once the collection
 //! closes), and the wallet as a `CHECKING` account. Values are LPB's own figures: the capital
@@ -16,14 +19,16 @@ mod names;
 mod portfolio;
 mod sync;
 mod wallet;
+mod webview;
 
 use axum::Json as AxumJson;
-use axum::extract::State;
+use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 
 pub use names::display_name;
+pub(crate) use sync::project_key;
 
 /// The ticker of the loans account's line for a loan, from its product and project key: the
 /// same function writes the line.
@@ -31,12 +36,14 @@ pub fn line_ticker(product: &str, project_key: &str) -> String {
     portfolio::loan_ticker(&(product.to_owned(), project_key.to_owned()))
 }
 pub use sync::{get_status, queue_sync, recover_interrupted_syncs, resync_reporting};
+pub use webview::{close as close_windows, forget_member};
 
 use super::sidecar::SessionStatusResponse;
+use super::sidecar::keypad::no_store;
 use super::sidecar::web::consume;
 use crate::AppState;
 use crate::auth::Auth;
-use crate::error::AppResult;
+use crate::error::{AppError, AppResult};
 use crate::http::client_ip::ClientIp;
 use crate::http::json::{Errors, Json, Validate};
 use crate::http::rate_limit::policies;
@@ -50,6 +57,15 @@ const SYNC_RATE_LIMITED: &str =
 pub fn register(routes: &mut Routes) {
     routes
         .post("/api/premiere-brique/auth", authenticate)
+        .post("/api/premiere-brique/webview/start", webview_start)
+        .get(
+            "/api/premiere-brique/webview/status/{processId}",
+            webview_status,
+        )
+        .post(
+            "/api/premiere-brique/webview/cancel/{processId}",
+            webview_cancel,
+        )
         .post("/api/premiere-brique/sync", sync_now)
         .get("/api/premiere-brique/status", status)
         .delete("/api/premiere-brique/session", clear);
@@ -96,6 +112,57 @@ async fn authenticate(
     )
     .await?;
     Ok(AxumJson(status))
+}
+
+/// Opens LPB's sign-in page in a native window (Picsou Desktop only).
+async fn webview_start(
+    State(state): State<AppState>,
+    auth: Auth,
+    ip: ClientIp,
+) -> AppResult<Response> {
+    consume(
+        &state,
+        &policies::PREMIERE_BRIQUE_WEBVIEW,
+        &ip,
+        AUTH_RATE_LIMITED,
+    )?;
+    Ok(no_store(webview::start(&state, auth.member_id).await?))
+}
+
+async fn webview_status(
+    State(state): State<AppState>,
+    auth: Auth,
+    Path(process_id): Path<String>,
+) -> AppResult<Response> {
+    validate_process_id(&process_id)?;
+    Ok(no_store(
+        webview::status(&state, &process_id, auth.member_id).await?,
+    ))
+}
+
+async fn webview_cancel(
+    State(state): State<AppState>,
+    auth: Auth,
+    Path(process_id): Path<String>,
+) -> AppResult<Response> {
+    validate_process_id(&process_id)?;
+    Ok(no_store(
+        webview::cancel(&state, &process_id, auth.member_id).await?,
+    ))
+}
+
+/// The id goes into the path of the call to the bridge.
+fn validate_process_id(process_id: &str) -> AppResult<()> {
+    let valid = (1..=128).contains(&process_id.len())
+        && process_id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+    if valid {
+        return Ok(());
+    }
+    Err(AppError::BadRequest(
+        "The La Première Brique request is not valid".to_owned(),
+    ))
 }
 
 async fn sync_now(State(state): State<AppState>, auth: Auth, ip: ClientIp) -> AppResult<Response> {

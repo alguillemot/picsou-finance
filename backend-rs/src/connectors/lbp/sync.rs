@@ -29,6 +29,7 @@ use crate::ledger::sidecar::{SidecarBank, SidecarErrorCode, SourceSyncResult, Sy
 use crate::ledger::sync_values::{clean, java_is_blank, limit};
 use crate::ledger::valuation::{self, SnapshotContext};
 use crate::ledger::{members, transactions};
+use crate::sync::after_import;
 
 const BANK: SidecarBank = SidecarBank::Lbp;
 pub const PROVIDER: &str = "La Banque Postale";
@@ -681,6 +682,7 @@ fn kind(error: &JobError) -> &'static str {
 }
 
 async fn execute(state: &AppState, job: SyncJob) {
+    let started = state.clock.now();
     let member_id = job.member_id;
     match mark_running(state, &job).await {
         Ok(true) => {}
@@ -703,6 +705,7 @@ async fn execute(state: &AppState, job: SyncJob) {
     .await;
     match outcome {
         Ok(Some(accounts)) => {
+            after_import::run(state, member_id, started).await;
             tracing::info!(
                 "La Banque Postale sync completed (member={member_id}; accounts={accounts})"
             );
@@ -924,6 +927,7 @@ fn prepare_transactions(raw: Vec<TransactionData>) -> Result<Vec<PreparedTransac
 
 async fn commit(state: &AppState, job: &SyncJob, prepared: &Prepared) -> JobResult<Option<usize>> {
     let mut tx = state.db.begin().await?;
+    members::lock_no_key(&mut tx, job.member_id).await?;
     let Some(mut current) =
         session::find_by_id_and_member_for_update(&mut tx, job.session_id, job.member_id).await?
     else {

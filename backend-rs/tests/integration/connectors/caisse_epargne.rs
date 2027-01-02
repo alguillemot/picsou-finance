@@ -973,6 +973,40 @@ async fn an_immediate_debit_cards_operations_count_again_once_its_parent_is_dele
 }
 
 #[tokio::test]
+async fn cashflow_reports_only_the_part_of_a_card_settlement_counted_in_the_cycle() {
+    let sidecar = MockServer::start().await;
+    let (app, client, member_id) = app(&sidecar).await;
+    let snapshot = json!({ "accounts": [
+        account("1", "CURRENT_ACCOUNT", "1000", json!({})),
+        account("5", "CARD", "-100", json!({ "cardNature": "DEFERRED_DEBIT", "parentExternalId": "1", "nextDueDate": "2026-01-25", "transactions": [
+            tx("prior-cycle", "2025-12-30", "-40", "SHOP", json!({ "dueDate": "2026-01-25" })),
+            tx("current-cycle", "2026-01-04", "-70", "SHOP", json!({ "dueDate": "2026-01-25" })),
+            tx("refund", "2026-01-08", "10", "REFUND", json!({ "dueDate": "2026-01-25" })),
+            tx("other-settlement", "2026-01-10", "-25", "SHOP", json!({ "dueDate": "2026-02-25" })),
+        ] })),
+    ] });
+    let status = sync_with(&sidecar, &app, &client, member_id, snapshot).await;
+    assert_eq!(status["syncStatus"], "SUCCESS", "{status}");
+
+    let calendar = client.get("/api/recurring/calendar").send().await;
+    assert_eq!(calendar.status, 200, "{}", calendar.text());
+    let calendar = calendar.json();
+    let payment = &calendar[0];
+    assert_eq!(payment["creditCardPayment"], true, "{calendar}");
+    assert_eq!(d(&payment["expectedAmount"].to_string()), d("-100"));
+
+    let flow = client
+        .get("/api/cashflow/flow?anchor=2026-01-15")
+        .send()
+        .await;
+    assert_eq!(flow.status, 200, "{}", flow.text());
+    let flow = flow.json();
+    let key = format!("{}:2026-01-25", payment["seriesId"]);
+    assert_eq!(d(&flow["expense"].to_string()), d("95"));
+    assert_eq!(d(&flow["cardSettlementOverlap"][key].to_string()), d("60"));
+}
+
+#[tokio::test]
 async fn a_deferred_card_settlement_is_tagged_as_an_internal_transfer_once() {
     let sidecar = MockServer::start().await;
     let (app, client, member_id) = app(&sidecar).await;

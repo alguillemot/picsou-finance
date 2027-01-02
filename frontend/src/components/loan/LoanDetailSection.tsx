@@ -119,7 +119,7 @@ function LoanTermsCard({ summary, debt }: { summary: LoanSummary; debt: DebtInfo
         )}
         <FactRow label={t('debt.paidSoFar')} value={money.amount(summary.totalRepaid)} />
         {linked && (
-          <FactRow wide label={t(linked.type === 'REAL_ESTATE' ? 'debt.financedProperty' : 'debt.paidFrom')} value={<><Link href={`/accounts/${linked.id}`}>{linked.name}</Link></>} />
+          <FactRow wide label={t(linked.type === 'REAL_ESTATE' ? 'debt.financedProperty' : 'debt.paidFrom')} value={<><Link type="inherit" href={`/accounts/${linked.id}`}>{linked.name}</Link></>} />
         )}
       </FactTable>
     </Card>

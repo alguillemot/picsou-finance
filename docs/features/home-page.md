@@ -24,9 +24,9 @@ queries): three columns from about 1040 px of content, two from about 670 px, on
   fewer than two readings, no change is claimed and no curve is drawn. On the wide grid the card
   ends level with the to-do and month cards beside it: the curve takes the room that column
   leaves over (220 px at least), so no blank band sits under the balance sheet. The balance sheet is
-  cells (`FactTable`), each label above its amount with a hairline between two cells: bare figures
-  side by side read as one run (2026-12-17 design pass), and one figure a line across the card set
-  each amount too far from its label (2026-12-26).
+  tiles (`FactTable`), each label above its amount on a ground of its own: bare figures side by side
+  read as one run (2026-12-17 design pass), one figure a line across the card set each amount too far
+  from its label (2026-12-26), and hairlines between cells left them adrift (2026-12-27).
 - **To do** (`TodoCard`, built by `buildTodo` in `home-todo.ts`), in order of urgency: one line for
   every failed bank connection (opens the sync dialog), the transactions to categorize (links to
   `/budget/transactions?show=toReview`), the recurring payments detection found and nobody has

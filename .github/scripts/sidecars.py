@@ -90,7 +90,8 @@ def select(every, files):
     ]
 
 
-# Camoufox sidecars need a headful browser (Xvfb in Docker): not in the desktop app v1.
+# Camoufox sidecars need a headful browser (Xvfb in Docker), which the desktop app does not ship. Its
+# WebView bridge serves BNP Paribas and La Première Brique instead; the others stay unavailable there.
 DESKTOP_EXCLUDED_BASES = {"camoufox"}
 # amex-auth and revolut-auth are on the python base but need Firefox, Xvnc and POSIX process groups.
 # The desktop app serves AMEX and Revolut natively through its WebView bridge

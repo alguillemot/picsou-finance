@@ -169,7 +169,7 @@ export function BpceSessionPanel({
   const {
     error, setError, formatSyncError, formatError,
     statusError, visibleError, visibleErrorCode, canReportError,
-  } = useSidecarErrors(translationPrefix, status, signIn.signingIn)
+  } = useSidecarErrors(translationPrefix, status, signIn.signingIn, !connected && authState === "AWAITING_APP")
 
   const startFirstSync = useCallback(() => {
     if (firstSyncStarted.current) return

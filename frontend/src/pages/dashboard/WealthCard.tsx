@@ -100,7 +100,7 @@ export function WealthCard({ data, mode, onModeChange, range, now }: WealthCardP
         {/* The balance sheet behind the figure, whatever the mode: shown only when there is
             debt, since without it "you own" repeats the net worth. */}
         {totalLiabilities > 0 && (
-          <FactTable className="border-t border-border pt-4">
+          <FactTable>
             <FactRow
               id="owned"
               label={t('dashboard.owned')}

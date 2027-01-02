@@ -9,6 +9,7 @@ use crate::db::Db;
 use chrono::{DateTime, Utc};
 use rust_decimal::Decimal;
 
+use super::members;
 use super::merchants::{self, KnowledgeBase};
 use super::model::{
     BudgetSettings, CATEGORY_COLUMNS, CATEGORY_RETURNING, CategorizationRule, Category,
@@ -282,11 +283,10 @@ async fn seed_if_empty(
     now: DateTime<Utc>,
 ) -> sqlx::Result<()> {
     // Serializes two first reads of the same new member on PostgreSQL, which would otherwise both
-    // see no category and collide on (member_id, slug). SQLite already has a single writer.
-    crate::db::query("SELECT id FROM family_member WHERE id = $1 FOR UPDATE")
-        .bind(member_id)
-        .execute(&mut *conn)
-        .await?;
+    // see no category and collide on (member_id, slug). SQLite already has a single writer. The syncs
+    // and the pairing that load the categories in their transaction also count on it for the lock they
+    // need before their first row: it is taken whether or not there is something to seed.
+    members::lock_no_key(&mut *conn, member_id).await?;
     let exists: bool =
         crate::db::query_scalar("SELECT EXISTS(SELECT 1 FROM category WHERE member_id = $1)")
             .bind(member_id)

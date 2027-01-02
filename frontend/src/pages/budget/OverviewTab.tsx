@@ -42,8 +42,7 @@ interface Fact {
  * on savings, a savings stock among the month's flows, and an "upcoming (30 d)" whose total mixed
  * the pay coming in with the bills going out.
  *
- * The parts are the cells of a table, each under its own name. From 48rem the table stands beside
- * the amount it adds up to, and under it below.
+ * The parts are tiles under the amount they add up to.
  */
 function OutlookCard({ outlook }: { outlook: MonthOutlook }) {
   const { t } = useTranslation()
@@ -70,35 +69,33 @@ function OutlookCard({ outlook }: { outlook: MonthOutlook }) {
 
   return (
     <Card padding={5}>
-      <div className="@container">
-        <div className="grid grid-cols-1 items-start gap-5 @[48rem]:grid-cols-2 @[48rem]:gap-10">
-          <div className="flex min-w-0 flex-col gap-1.5">
-            <div className="flex items-center gap-1.5">
-              <Text type="label" color="secondary">{t(outlook.current ? 'budget.outlook.title' : 'budget.outlook.titlePast')}</Text>
-              <InfoTip label={t('budget.outlook.helpLabel')} content={t('budget.outlook.help')} />
-            </div>
-            {/* Red only when the cycle ends short: spending past what came in is an overrun. */}
-            <Text type="display-1" weight="semibold" hasTabularNumbers>
-              <span className={cn(short && NEGATIVE_AMOUNT_CLASS)}>
-                {short ? '-' : ''}{money.amount(Math.abs(outlook.leftAtEnd))}
-              </span>
-            </Text>
-            {/* The date alone: the help says how the amount is reached, the sign whether it is
-                left or missing. */}
-            <Text color="secondary">{t(outlook.current ? 'budget.outlook.atDate' : 'budget.outlook.cycleEnd', { date })}</Text>
+      <div className="flex flex-col gap-5">
+        <div className="flex min-w-0 flex-col gap-1.5">
+          <div className="flex items-center gap-1.5">
+            <Text type="label" color="secondary">{t(outlook.current ? 'budget.outlook.title' : 'budget.outlook.titlePast')}</Text>
+            <InfoTip label={t('budget.outlook.helpLabel')} content={t('budget.outlook.help')} />
           </div>
-          <FactTable label={t(outlook.current ? 'budget.outlook.title' : 'budget.outlook.titlePast')}>
-            {facts.map((fact) => (
-              <FactRow
-                key={fact.id}
-                id={fact.id}
-                label={fact.label}
-                // Money in is green; money out stays ink: spending is not an error.
-                value={<CurrencyDisplay value={fact.value} showSign colorBySign="inflow" className="whitespace-nowrap" />}
-              />
-            ))}
-          </FactTable>
+          {/* Red only when the cycle ends short: spending past what came in is an overrun. */}
+          <Text type="display-1" weight="semibold" hasTabularNumbers>
+            <span className={cn(short && NEGATIVE_AMOUNT_CLASS)}>
+              {short ? '-' : ''}{money.amount(Math.abs(outlook.leftAtEnd))}
+            </span>
+          </Text>
+          {/* The date alone: the help says how the amount is reached, the sign whether it is
+              left or missing. */}
+          <Text color="secondary">{t(outlook.current ? 'budget.outlook.atDate' : 'budget.outlook.cycleEnd', { date })}</Text>
         </div>
+        <FactTable label={t(outlook.current ? 'budget.outlook.title' : 'budget.outlook.titlePast')}>
+          {facts.map((fact) => (
+            <FactRow
+              key={fact.id}
+              id={fact.id}
+              label={fact.label}
+              // Money in is green; money out stays ink: spending is not an error.
+              value={<CurrencyDisplay value={fact.value} showSign colorBySign="inflow" className="whitespace-nowrap" />}
+            />
+          ))}
+        </FactTable>
       </div>
     </Card>
   )
@@ -217,7 +214,7 @@ function UpcomingCard({ outlook }: { outlook: MonthOutlook }) {
       )}
       {/* The same date bounds it as the dues above, so the label leaves it out. */}
       {dividends > 0 && (
-        <FactTable className="mt-3 border-t border-border pt-4">
+        <FactTable className="mt-3">
           <FactRow
             id="dividends"
             label={t('budget.overview.dividendsLabel')}

@@ -88,6 +88,11 @@ pub fn is_subscription(ticker: &str) -> bool {
     ticker.starts_with(SUBSCRIPTION_PREFIX)
 }
 
+/// Whether a stored line is a loan's, one the member still has money in.
+pub(super) fn is_loan(ticker: &str) -> bool {
+    ticker.starts_with(TICKER_PREFIX) && !is_subscription(ticker)
+}
+
 /// The lines a snapshot writes: a project's loans add up into one line (the sidecar may list it
 /// under two collection dates), and a repaid project gets none. `subscriptions` is None when this
 /// read cannot be trusted with them: the subscription lines known before it (`stored`) are then

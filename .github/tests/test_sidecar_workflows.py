@@ -1160,7 +1160,7 @@ class CiJobSelectionTest(unittest.TestCase):
             "backend-rs/src/sidecars.tsv": {
                 "backend-rs", "desktop", "helm-chart", "workflow-inventory",
             },
-            "charts/picsou/values.yaml": {"helm-chart"},
+            "charts/picsou/values.yaml": {"docker-compose", "helm-chart"},
             "desktop/src-tauri/src/supervisor.rs": {"desktop", "desktop-windows", "desktop-macos"},
             "desktop/src-tauri/Cargo.lock": {
                 "desktop", "desktop-windows", "desktop-macos", "workflow-inventory",
@@ -1769,7 +1769,7 @@ class SharedSidecarBaseTest(unittest.TestCase):
                         {compose[s]["profiles"][0] for s in users} | {"all-connectors"},
                     )
                     self.assertEqual(base["scale"], 0)
-                    self.assertEqual(base["image"], f"ghcr.io/cloeille/picsou-finance/sidecar-{target}:${{PICSOU_TAG:-latest}}")
+                    self.assertEqual(base["image"], f"ghcr.io/picsou-finance/picsou-finance/sidecar-{target}:${{PICSOU_TAG:-latest}}")
             for service in _shared_base_services():
                 target = _sidecar_base(service)
                 with self.subTest(compose_file=path.relative_to(ROOT), service=service):

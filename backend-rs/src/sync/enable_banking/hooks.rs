@@ -181,26 +181,9 @@ impl AccountResponses for BaseAccountResponse {
     }
 }
 
-/// RecurringDetectionService.detect, run after a sync (track T3 owns the budget).
-#[async_trait::async_trait]
-pub trait RecurringDetection: Send + Sync {
-    async fn detect(&self, state: &AppState, member_id: i64, today: NaiveDate) -> AppResult<()>;
-}
-
-/// No recurring detection: nothing to refresh.
-pub struct NoRecurringDetection;
-
-#[async_trait::async_trait]
-impl RecurringDetection for NoRecurringDetection {
-    async fn detect(&self, _state: &AppState, _member_id: i64, _today: NaiveDate) -> AppResult<()> {
-        Ok(())
-    }
-}
-
 pub struct Hooks {
     pub config: Arc<dyn ConfigSource>,
     pub accounts: Arc<dyn AccountResponses>,
-    pub recurring: Arc<dyn RecurringDetection>,
     /// The connector's countries cache: the last non-empty list and when it was fetched.
     pub(super) countries: Mutex<Option<(Vec<String>, DateTime<Utc>)>>,
 }
@@ -210,7 +193,6 @@ impl Hooks {
         Self {
             config: Arc::new(AppSettingConfig),
             accounts: Arc::new(BaseAccountResponse),
-            recurring: Arc::new(NoRecurringDetection),
             countries: Mutex::new(None),
         }
     }

@@ -117,11 +117,19 @@
     --chart-3: oklch(0.508 0.118 165.612);
     --chart-4: oklch(0.555 0.128 164.4);
     --chart-5: oklch(0.596 0.145 163.225);
+    /* The projection's two filled bands: the payments as the deep ground, the gains lighter over
+       them. Named apart from the ramp, whose order turns over on dark: there the payments would be
+       the brightest slab of the page. */
+    --projection-paid: var(--slice-3);
+    --projection-gain: var(--slice-7);
     --chart-area-opacity: 0.18;
 
     /* Slice colours: the app's one green, from the largest slice to the smallest, so a breakdown
        reads as data rather than as ten unrelated hues; each slice's name carries its identity.
-       One definition serves the proportional bars and the stacked bands alike. */
+       The steps jump between 4 and 5 so a label drawn on a slice keeps 4.5:1: white on the four
+       deepest (--slice-ink-strong, up to L 0.54), Forest ink on the six palest
+       (--slice-ink-soft, from L 0.64). One definition serves the proportional bar, the donut
+       and the treemap alike. */
     --slice-1: oklch(0.37 0.075 167);
     --slice-2: oklch(0.425 0.09 166.5);
     --slice-3: oklch(0.48 0.106 166);
@@ -132,6 +140,8 @@
     --slice-8: oklch(0.79 0.1 164);
     --slice-9: oklch(0.835 0.08 164);
     --slice-10: oklch(0.875 0.06 164);
+    --slice-ink-strong: oklch(1 0 0);
+    --slice-ink-soft: oklch(0.256 0.046 168.5);
     --radius: 0.625rem;
     /* Shared page header geometry: every header reserves the same height, one line of title or
        of buttons beside it, so the first card starts at the same place on every page. */
@@ -194,12 +204,15 @@
        the foreground overshoot arc above it (the goal calendar). chart-5 rose with the card. */
     --chart-4: oklch(0.58 0.145 163.225);
     --chart-5: oklch(0.55 0.118 165.612);
+    --projection-paid: var(--slice-9);
+    --projection-gain: var(--slice-5);
     /* The net-worth area's green wash lifts the dark card toward the darker series drawn over it,
        so it stays faint enough for the dashed invested line to keep 3:1. */
     --chart-area-opacity: 0.08;
 
     /* The same ramp lightest first, as --chart-1..5 does on dark, so the largest slice is the
-       brightest. */
+       brightest: Forest ink on the four lightest (from L 0.69), white on the six deepest (up to
+       L 0.535). */
     --slice-1: oklch(0.87 0.13 165);
     --slice-2: oklch(0.81 0.152 164);
     --slice-3: oklch(0.75 0.168 163);
@@ -210,6 +223,8 @@
     --slice-8: oklch(0.415 0.09 166.5);
     --slice-9: oklch(0.375 0.078 167);
     --slice-10: oklch(0.34 0.066 167);
+    --slice-ink-strong: oklch(0.256 0.046 168.5);
+    --slice-ink-soft: oklch(1 0 0);
     --sidebar: oklch(0.22 0 0);
     --sidebar-foreground: oklch(0.93 0 0);
     --sidebar-primary: oklch(0.75 0.13 166);

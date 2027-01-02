@@ -31,7 +31,7 @@ interface PropertyValuationCardProps {
  * value, so a toast announces it rather than a sentence that stays; one it did not apply (manual
  * mode) is a different figure, shown for comparison.
  *
- * Every fact is a cell of one table, the estimate's details included: they used to come under two
+ * Every fact is a tile of one table, the estimate's details included: they used to come under two
  * lines of prose, and the reliability was said twice.
  */
 export function PropertyValuationCard({ accountId, metadata, confidence }: PropertyValuationCardProps) {

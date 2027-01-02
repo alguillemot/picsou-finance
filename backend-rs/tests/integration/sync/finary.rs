@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use wiremock::matchers::{body_string_contains, header, method, path, path_regex, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
+use crate::connectors::support::{MONTHLY, awaited_sync, during_a_pairing, series};
 use crate::native_sidecars_a::euro_info_login::capture_logs;
 
 type TxRow = (String, String, Decimal, Option<String>, Option<String>);
@@ -1309,6 +1310,68 @@ async fn auto_sync_executes_when_every_account_is_mapped() {
         r.json(),
         json!({"status": "NEEDS_MAPPING", "accountsSynced": 0, "newAccountCount": 2})
     );
+}
+
+/// Finary with a checking account that pays the same amount every month.
+async fn a_subscription() -> Finary {
+    let f = Finary::start().await;
+    f.ready().await;
+    f.accounts("checkings", json!([eur_checking("chk-1", "1000")]))
+        .await;
+    let rows: Vec<Value> = (0..)
+        .zip(MONTHLY)
+        .map(|(id, day)| {
+            json!({"id": id, "name": "SPOTIFY", "date": format!("{day}T10:00:00Z"), "value": -10,
+                   "transactionType": "debit", "currency": {"code": "EUR"}, "account": {"id": "chk-1"}})
+        })
+        .collect();
+    f.transactions("checkings", json!(rows)).await;
+    f
+}
+
+#[tokio::test]
+async fn execute_finds_the_recurring_payments() {
+    let f = a_subscription().await;
+    let token = f.preview().await["fileToken"].as_str().unwrap().to_owned();
+    let account = create_new("chk-1", "checkings", "Courant", "CHECKING", "EUR");
+
+    let import = f.execute(&token, json!([account]));
+    let ((status, result), waited_for) = awaited_sync(&f.app, import).await;
+    assert_eq!(status, 200, "{result}");
+
+    assert!(waited_for);
+    assert_eq!(series(&f.app, &f.admin).await, ["SPOTIFY"]);
+}
+
+#[tokio::test]
+async fn auto_sync_finds_the_recurring_payments() {
+    let f = a_subscription().await;
+    f.account("Courant", AccountType::Checking, |a| {
+        a.external_account_id = Some("finary_checkings_chk-1".into())
+    })
+    .await;
+
+    let ((), waited_for) = awaited_sync(&f.app, f.sync_later()).await;
+
+    assert!(waited_for);
+    assert_eq!(series(&f.app, &f.admin).await, ["SPOTIFY"]);
+}
+
+#[tokio::test]
+async fn a_sync_that_replaces_its_rows_can_overlap_a_pairing() {
+    let f = a_subscription().await;
+    let account = f.account("Courant", AccountType::Checking, |a| {
+        a.external_account_id = Some("finary_checkings_chk-1".into())
+    });
+    account.await;
+    f.sync_later().await;
+    // A row Finary still reports as it is stored is left alone.
+    picsou::db::query("UPDATE \"transaction\" SET amount = -9")
+        .execute(&f.app.state.db)
+        .await
+        .unwrap();
+
+    during_a_pairing(&f.app, f.member_id, f.sync_later()).await;
 }
 
 #[tokio::test]

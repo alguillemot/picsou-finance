@@ -46,7 +46,7 @@ lock-out limit.
 | `BnpAdapter` | Typed client of the sidecar; maps sidecar HTTP errors to `SidecarErrorCode`. |
 | `BnpSyncService` | `SidecarSyncTemplate` job: queued -> running -> success/failed, startup recovery, IBAN adoption, balance and transaction import, fail-closed rules. |
 | `BnpController` | `/api/bnp/{auth/initiate,auth/keypad,auth/complete,sync,status,session}`, per-IP rate limits (3 logins / 15 min, 5 keypad steps / 15 min, 10 SMS codes / 15 min; each in its own bucket, so a spent keypad budget never refuses a code the bank already sent). |
-| Frontend | `BnpPanel` (Sync tab and Add account): brand choice, the keypad's ten key buttons in place of the form (`ConnectorKeypad`), approval/code step, `BnpTab`. |
+| Frontend | `BnpPanel` (Sync tab and Add account): brand choice, the keypad's ten key buttons in place of the form (`ConnectorKeypad`), approval/code step, `BnpTab`. A status read that fails during that step shows no error (see [frontend-error-display.md](frontend-error-display.md#direct-bank-connector-failures)). |
 | Migration `V150` | Adds `BNP` and its error codes to the two CHECK constraints of `sidecar_session`, rebuilt from V149 (Banque Populaire and Trade Republic kept). |
 
 Security properties: strict host policy checked on every request and on every redirect hop (see
@@ -239,8 +239,10 @@ Picsou:
    into the encrypted `sessionState`, and the login window closes automatically.
 5. `GET /api/bnp/webview/status/{processId}` persists the encrypted session and queues the standard
    BNP sync (`POST /accounts`), while `POST /api/bnp/webview/cancel/{processId}` (or closing the window)
-   cancels cleanly. Subsequent refreshes reuse stored cookies over HTTP and return `401 SESSION_EXPIRED`
-   once the bank's ~15-24 min idle window expires, prompting a one-click reconnect.
+   cancels cleanly. On macOS, a login page that cannot be loaded ends the attempt with
+   `UPSTREAM_UNAVAILABLE` instead ([how](desktop-app.md#bank-connectors--sidecars-589)). Subsequent
+   refreshes reuse stored cookies over HTTP and return `401 SESSION_EXPIRED` once the bank's
+   ~15-24 min idle window expires, prompting a one-click reconnect.
 
 ## Verification boundary
 
