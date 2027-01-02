@@ -447,13 +447,14 @@ account or transaction. The pairing of transfers, the dividend and PayPal passes
 detection and the rules do the same. Each takes the transactions in an order of its own: without that
 lock, two of them at once could each hold a row the other wants, and PostgreSQL would fail one of
 them. `members::lock_no_key` is enough, and lets a request insert a row that refers to the member
-meanwhile. `SyncTemplate::commit` and `categorize::load_context_on` take it for their callers.
+meanwhile. `SyncTemplate::commit` and `categorize::load_context_on` take it for their callers;
+`snapshot::write`, for the snapshot hook and the external connectors, takes the stronger `members::lock`.
 `tests/integration/foundation/after_import.rs` fails for a module that stores transactions without
 it.
 
 A sync then locks its connection's row, then writes the accounts. SimpleFIN locks its connection
-first: nothing asks for that row once it holds the member. Yomoni, Louve, Interactive Brokers and
-the connectors built with `SyncTemplate::new(.., true)` take the stronger `members::lock`, which the
+first: nothing asks for that row once it holds the member. Yomoni, Louve, Interactive Brokers, the
+external connectors and those built with `SyncTemplate::new(.., true)` take `members::lock`, which the
 deletion of one of their accounts takes as well. An account deletion takes the locks in the same
 order (`ConnectionRemoval::lock_connection`, `ledger/locks.rs`), otherwise PostgreSQL ends one of
 the two as a deadlock.
