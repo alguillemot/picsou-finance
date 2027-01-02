@@ -102,8 +102,8 @@ async fn detect_changed(state: &AppState, member_id: i64) -> AppResult<()> {
     Ok(())
 }
 
-/// A hash of what a detection would read, which changes when a bank corrects a payment in place and
-/// when a missing exchange rate comes back, as well as with a new payment.
+/// A hash of what a detection would read, which changes when a payment is corrected or retyped in place
+/// and when a missing exchange rate comes back, as well as with a new payment.
 async fn payments(state: &AppState, member_id: i64, today: NaiveDate) -> AppResult<u64> {
     let from = today - Days::new(detection::YEARLY_LOOKBACK_DAYS);
     let rows = repo::member_between(&state.db, member_id, from, today).await?;
@@ -111,6 +111,7 @@ async fn payments(state: &AppState, member_id: i64, today: NaiveDate) -> AppResu
     for t in &rows {
         (t.id, t.date, t.amount, &t.native_currency, t.category_id).hash(&mut hasher);
         (&t.description, &t.counterparty, &t.merchant_label).hash(&mut hasher);
+        t.tx_type.map(|kind| kind.as_str()).hash(&mut hasher);
     }
     // The ids alone: a rate that moves is no news.
     for t in repo::known_in_eur(&*state.ledger.prices, today, rows).await {

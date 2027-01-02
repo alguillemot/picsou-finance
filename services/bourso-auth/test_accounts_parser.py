@@ -188,7 +188,182 @@ def insurance_panel(marker, card_id, name, balance):
 </div>"""
 
 
+def card(link, name, bank="BoursoBank", attached=""):
+    return f"""<li><a class="c-info-box__link-wrapper" href="{link}"
+        aria-label="Détails du compte {name} - Solde : 10,00 €">
+        <span class="c-info-box__account-label" data-brs-list-item-label>{name}</span>
+        <span class="c-info-box__account-sub-label" data-brs-list-item-label>{bank}</span>{attached}
+    </a></li>"""
+
+
+ATTACHED_CARDS = "<ul><li><div>Carte</div></li><li><div>Carte virtuelle</div></li></ul>"
+
+# The "other accounts" list (#346): every product in one list, after a card that
+# holds bank cards, under a tag whose quoted value holds a `>`.
+OTHER_ACCOUNTS_HTML = (
+    '<div><ul aria-label="Solde > 0" data-summary-others class="c-info-box">'
+    + card(f"/compte/cav/{'1' * 32}/", "Compte", attached=ATTACHED_CARDS)
+    + card(f"/compte/epargne/livret-a/{'2' * 32}/", "Livret A")
+    + card(f"/compte/pea/{'3' * 32}/", "PEA")
+    + card(f"/compte/ord/{'4' * 32}/", "Titres")
+    + card(f"/compte/assurance-vie/{'5' * 32}", "Contrat un")
+    + card(f"/compte/per/{'6' * 32}", "Contrat deux")
+    + card(f"/budget/compte/{'7' * 32}/", "Compte externe", bank="CIC")
+    + "</ul></div>"
+)
+
+
 class DashboardTest(unittest.TestCase):
+    def test_the_other_accounts_are_read_by_the_product_their_link_names(self):
+        accounts, third_party = parse_dashboard(OTHER_ACCOUNTS_HTML)
+        self.assertEqual(third_party, 1)
+        self.assertEqual(
+            [(a["type"], a["section"]) for a in accounts],
+            [
+                ("CHECKING", "banking"),
+                ("LIVRET_A", "savings"),
+                ("PEA", "trading"),
+                ("COMPTE_TITRES", "trading"),
+                ("ASSURANCE_VIE", "trading"),
+                ("PER", "trading"),
+            ],
+        )
+
+    def test_the_other_accounts_are_classified_by_their_own_card(self):
+        elsewhere = f'<a href="/compte/{"1" * 32}/">Voir</a>'
+        accounts, _ = parse_dashboard(elsewhere + OTHER_ACCOUNTS_HTML + elsewhere)
+        self.assertEqual(accounts[0]["section"], "banking")
+        self.assertEqual(accounts[0]["href"], f"/compte/cav/{'1' * 32}/")
+
+    def test_a_plain_link_outside_the_lists_does_not_block_an_other_account(self):
+        elsewhere = f'<footer><a href="/compte/cav/{"1" * 32}/">Voir</a></footer>'
+        loans = "<ul data-summary-loan><li data-summary-title>Crédits</li></ul>"
+        for html in (loans + elsewhere + OTHER_ACCOUNTS_HTML, OTHER_ACCOUNTS_HTML + loans + elsewhere):
+            with self.subTest(html=html[:60]):
+                self.assertEqual(len(parse_dashboard(html)[0]), 6)
+
+    def test_links_around_the_cards_do_not_hide_them(self):
+        first, second = (card(f"/compte/cav/{digit * 32}/", "Compte") for digit in "12")
+        bank_cards = "".join(
+            f'<li><a href="/compte/cav/{"1" * 32}/cartes/{name}/">Carte</a></li>' for name in ("a", "b")
+        )
+        for cards, count in (
+            (f'<li><a href="/compte/ouvrir/">Ouvrir</a><a href="/aide">Aide</a></li>{first}', 1),
+            (f"{first}<li><ul>{bank_cards}</ul></li>{second}", 2),
+        ):
+            for marker in ("bank", "others"):
+                with self.subTest(marker=marker, count=count):
+                    accounts, _ = parse_dashboard(f"<ul data-summary-{marker}>{cards}</ul>")
+                    self.assertEqual(len(accounts), count)
+
+    def test_an_unknown_product_in_the_other_accounts_fails_the_sync_and_names_its_link_only(self):
+        with self.assertRaises(AccountsFormatError) as raised:
+            parse_dashboard(OTHER_ACCOUNTS_HTML.replace("/compte/cav/", "/compte/inconnu/"))
+        self.assertEqual(raised.exception.code, FORMAT_CHANGED)
+        self.assertTrue(str(raised.exception).endswith(": /compte/inconnu/*/"), raised.exception)
+
+    def test_an_account_listed_in_its_own_section_too_keeps_it(self):
+        children = OTHER_ACCOUNTS_HTML.replace("data-summary-others", "data-summary-child")
+        # Listed first under `others`: the children's section still decides.
+        accounts, _ = parse_dashboard(OTHER_ACCOUNTS_HTML + children + DASHBOARD_HTML)
+        self.assertEqual(len(accounts), 3)
+
+    def test_an_account_another_list_names_but_does_not_give_is_not_imported_from_the_others(self):
+        account = card(f"/compte/cav/{'1' * 32}/", "Un")
+        others = f"<ul data-summary-others><li data-summary-title>Comptes</li>{account}</ul>"
+        self.assertEqual(len(parse_dashboard(others)[0]), 1)
+        # That list can be a child's: the account must not become the member's own.
+        for elsewhere in (
+            f"<ul data-summary-child>{account}",
+            f"<ul data-summary-child>{account}<li><ul data-summary-foobar></ul></li></ul>",
+            f"<ul data-summary-child>{account.replace('Solde : 10,00 €', '')}</ul>",
+            f"<ul data-summary-foobar>{account}</ul>",
+            f"<ul data-summary-child><li>Enfants</li></ul><ul>{account}</ul>",
+            f'<ul data-summary-child><li><a href="/compte/cav/{"1" * 32}/">Un</a></li></ul>',
+        ):
+            for html in (others + elsewhere, elsewhere + others):
+                with self.subTest(html=html):
+                    with self.assertRaises(AccountsFormatError) as raised:
+                        parse_dashboard(html)
+                    self.assertIn("1 account card(s)", str(raised.exception))
+
+    def test_a_card_never_takes_the_values_of_a_next_card_with_another_kind_of_link(self):
+        no_balance = card(f"/compte/cav/{'1' * 32}/", "Un").replace("Solde : 10,00 €", "")
+        for link in (f"/credit/immobilier/{'2' * 32}/", f"/compte/cav/{'2' * 32}/?rumroute=x", "/aide"):
+            for following in (card(link, "Deux"), card(link, "Deux").replace(f'href="{link}"', f"href='{link}'")):
+                with self.subTest(link=link):
+                    with self.assertRaises(AccountsFormatError) as raised:
+                        parse_dashboard(f"<ul data-summary-others>{no_balance}{following}</ul>")
+                    self.assertIn("1 account card(s)", str(raised.exception))
+
+    def test_a_card_never_takes_the_balance_of_the_next_one(self):
+        first, second = f"/compte/cav/{'1' * 32}/", f"/compte/cav/{'2' * 32}/"
+        no_balance = card(first, "Un").replace("Solde : 10,00 €", "")
+        listed_twice = f"<ul data-summary-bank>{card(second, 'Deux')}</ul>"
+        with self.assertRaises(AccountsFormatError) as raised:
+            parse_dashboard(f"<ul data-summary-bank>{no_balance}{card(second, 'Deux')}</ul>{listed_twice}")
+        self.assertIn("1 account card(s)", str(raised.exception))
+
+    def test_only_a_marker_that_is_an_attribute_starts_a_section(self):
+        cards = card(f"/compte/cav/{'1' * 32}/", "Un")
+        for html in (
+            f"<UL DATA-X='1' data-summary-bank>{cards}</ul>",
+            # Another marker on an inner tag does not end the list.
+            f"<ul data-summary-bank><li data-summary-title>Comptes</li>{cards}</ul>",
+            f"""<ul data-summary-bank><li title=" data-summary-loan">Comptes</li>{cards}</ul>""",
+        ):
+            with self.subTest(html=html[:50]):
+                self.assertEqual(len(parse_dashboard(html)[0]), 1)
+
+    def test_a_list_whose_end_is_unknown_fails_the_sync(self):
+        cards = card(f"/compte/cav/{'1' * 32}/", "Un")
+        for html in (
+            f"<ul data-summary-bank>{cards}",
+            # What follows an unclosed inner list could belong to someone else.
+            f"<ul data-summary-bank><li><ul></li>{cards}</ul>",
+            f"<ul data-summary-bank><li><ul data-summary-foobar>{cards}</ul></li></ul>",
+            f"<ul data-summary-bank><li><ul data-summary-loan></ul></li>{cards}</ul>",
+        ):
+            with self.subTest(html=html[:60]):
+                with self.assertRaises(AccountsFormatError) as raised:
+                    parse_dashboard(DASHBOARD_HTML + html)
+                self.assertIn("1 account card(s)", str(raised.exception))
+
+    def test_every_section_is_read_to_its_own_closing_tag(self):
+        for marker, product, kind in (
+            ("data-summary-bank", "cav", "CHECKING"),
+            ("data-summary-savings", "epargne/livret", "SAVINGS"),
+            ("data-summary-trading", "ord", "COMPTE_TITRES"),
+        ):
+            with self.subTest(marker=marker):
+                html = (
+                    f"<div><ul {marker}>"
+                    + card(f"/compte/{product}/{'1' * 32}/", "Un", attached=ATTACHED_CARDS)
+                    + card(f"/compte/{product}/{'2' * 32}/", "Deux")
+                    + "</ul></div>"
+                )
+                accounts, _ = parse_dashboard(html)
+                self.assertEqual([a["type"] for a in accounts], [kind, kind])
+
+    def test_an_unread_card_is_reported_by_its_place_and_never_by_its_account(self):
+        outside = card(f"/compte/cav/{'c0' * 16}/", "Exemple")
+        named = card(f"/compte/cav/exemple/123/{'c0' * 16}/", "Exemple")
+        for html, place in (
+            (named, "last marker loan, link /compte/cav/*/*/*/"),
+            (outside.replace("/cav/", "/0123456789/"), "last marker loan, link /compte/*/*/"),
+            (outside.replace("/cav/", f"/{'a' * 20}/"), "last marker loan, link /compte/*/*/"),
+            (f"<ul data-summary-foobar>{outside}</ul>", "last marker foobar, link /compte/cav/*/"),
+            (outside, "last marker loan, link /compte/cav/*/"),
+        ):
+            with self.subTest(place=place):
+                with self.assertRaises(AccountsFormatError) as raised:
+                    parse_dashboard(DASHBOARD_HTML + html)
+                self.assertEqual(raised.exception.code, FORMAT_CHANGED)
+                self.assertEqual(
+                    str(raised.exception),
+                    f"1 account card(s) on the dashboard did not parse ({place})",
+                )
+
     def test_parses_a_real_dashboard(self):
         accounts, third_party = parse_dashboard(DASHBOARD_HTML)
 

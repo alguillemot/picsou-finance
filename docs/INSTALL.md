@@ -26,9 +26,9 @@ You need [Docker](https://docs.docker.com/get-docker/) with Docker Compose v2.17
 source with `--build`).
 
 The images are published for amd64 and arm64, so there is nothing to compile. The app is
-`ghcr.io/cloeille/picsou-finance`, each connector `ghcr.io/cloeille/picsou-finance/<bank>-auth`. The project
-moved to the `Picsou-Finance` organization on 2026-12-26. Its next releases also go to
-`ghcr.io/picsou-finance/…`, and the address above [keeps receiving them](features/docker-deployment.md#two-addresses-since-the-move).
+`ghcr.io/picsou-finance/picsou-finance`, each connector `ghcr.io/picsou-finance/picsou-finance/<bank>-auth`. They
+were at `ghcr.io/cloeille/…` before 1.3.18: an install that names that address
+[keeps receiving the new versions](features/docker-deployment.md#two-addresses-since-the-move).
 
 ## Get the files
 
@@ -68,7 +68,7 @@ separated by commas:
 | La Banque Postale | `lbp` | Chromium |
 | La Première Brique | `premiere-brique` | Camoufox |
 | Revolut | `revolut` | Firefox, which you drive from Picsou |
-| Société Générale (from the release after 1.3.17) | `sg` | Chromium |
+| Société Générale | `sg` | Chromium |
 | Trade Republic | `tr` | Chromium |
 | All of them | `all-connectors` | |
 
@@ -277,9 +277,11 @@ On the first launch the app creates `JWT_SECRET` and `CRYPTO_ENCRYPTION_KEY` and
 first launch.
 
 **Which version you get.** `PICSOU_TAG` in `docker/.env` chooses it for the app and its connectors together: `latest`
-by default (also named `stable`, a release about every week or two), a fixed one such as `1.3.17`, or `nightly` to try the
-next version early. Back up before a nightly: it can change the database, and an older version then refuses to start, so
-you stay on `nightly` until the next release ([release channels](features/docker-deployment.md#release-channels)).
+by default (also named `stable`, a release about every week or two), a fixed one such as `1.3.18`, or `nightly` to try the
+next version early. A version before 1.3.18
+[needs the Compose files of its own tag](features/docker-deployment.md#two-addresses-since-the-move). Back up before a
+nightly: it can change the database, and an older version then refuses to start, so you stay on `nightly` until the next
+release ([release channels](features/docker-deployment.md#release-channels)).
 
 **Building from source**, for contributors: `docker compose -f docker/docker-compose.yml up --build`.
 
@@ -304,7 +306,7 @@ docker run -d --name picsou --restart unless-stopped \
   -p 8080:8080 \
   -e DATABASE_URL=sqlite:///data/picsou.db \
   -v picsou_data:/data \
-  ghcr.io/cloeille/picsou-finance:latest
+  ghcr.io/picsou-finance/picsou-finance:latest
 ```
 
 Everything is under `/data`: `picsou.db`, `.secrets/` and `keys/`. The banks work as [above](#choose-your-banks), with the
@@ -442,7 +444,7 @@ optional single PostgreSQL, network policies, and a job that migrates the databa
 your Ingress or Gateway.
 
 ```bash
-helm install picsou oci://ghcr.io/cloeille/charts/picsou -n picsou --create-namespace -f values.yaml
+helm install picsou oci://ghcr.io/picsou-finance/charts/picsou -n picsou --create-namespace -f values.yaml
 ```
 
 Each release publishes the chart under its version. Every push to `main` also publishes a pre-release (`--devel`) tied to

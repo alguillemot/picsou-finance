@@ -9,6 +9,7 @@ import {
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog"
 import { ConnectorErrorCard } from "./ConnectorDiagnostic"
 import {
+  useLostBoursoConfirmation,
   useProviderClear,
   useProviderComplete,
   useProviderInitiate,
@@ -18,7 +19,9 @@ import {
 import { useSignInAgain } from "@/features/sync/sign-in-again"
 import { extractTypedErrorCode } from "@/lib/connector-report"
 import { useSidecarErrors } from "@/features/sync/sidecar-errors"
+import { isLostConfirmation } from "@/features/sync/use-lost-confirmation"
 import { formatDate } from "@/lib/utils"
+import type { BoursoSessionStatus } from "@/types/api"
 
 /**
  * There is no OTP state: BoursoBank's app validation is the only second factor
@@ -57,25 +60,41 @@ export function BoursoPanel({ onConnected }: BoursoPanelProps = {}) {
     setAuthState("IDLE")
   }
 
+  const watchLostConfirmation = useLostBoursoConfirmation(authState === "AWAITING_APP")
+
+  const finishLogin = (session: BoursoSessionStatus) => {
+    notifyConnectedOnSuccess.current = true
+    resetAuth()
+    setCustomerId("")
+    setPassword("")
+    if (session.syncStatus === "SUCCESS") {
+      notifyConnectedOnSuccess.current = false
+      onConnected?.()
+    } else {
+      void status.refetch()
+    }
+    signIn.done()
+  }
+
   const awaitAppValidation = (id: string) => {
+    const sessionBefore = status.data
     setError(null)
     completeMutate(
       { processId: id },
       {
-        onSuccess: (result) => {
-          notifyConnectedOnSuccess.current = true
-          resetAuth()
-          setCustomerId("")
-          setPassword("")
-          if (result.syncStatus === "SUCCESS") {
-            notifyConnectedOnSuccess.current = false
-            onConnected?.()
-          } else {
-            void status.refetch()
-          }
-          signIn.done()
-        },
+        onSuccess: finishLogin,
         onError: (value) => {
+          if (isLostConfirmation(value)) {
+            // The waiting card stays: the session status tells whether the login went through.
+            watchLostConfirmation(sessionBefore, {
+              onConnected: finishLogin,
+              onTimeout: () => {
+                setError(t("sync.bourso.errors.appValidationTimeout"), "APP_VALIDATION_TIMEOUT")
+                setAuthState("ERROR")
+              },
+            })
+            return
+          }
           setError(formatError(value), extractTypedErrorCode(value))
           setAuthState("ERROR")
         },
@@ -121,7 +140,9 @@ export function BoursoPanel({ onConnected }: BoursoPanelProps = {}) {
         )}
       </ConnectorStatus>
 
-      {visibleError && (
+      {/* While the member validates, a status read that fails with the phone's network says nothing of
+          the login, and its retry would abandon it. */}
+      {visibleError && (connected || authState !== "AWAITING_APP") && (
         <ConnectorErrorCard
           message={visibleError}
           code={visibleErrorCode}

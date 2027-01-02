@@ -146,8 +146,8 @@ export const trApi = {
     api.post<TrAuthInitResponse>('/tr/auth/reconnect', { pin }).then(r => r.data),
 
   /**
-   * With no `tan` the request stays open while the member confirms in the Trade Republic app
-   * (up to ~150 s), hence the long timeout. With a `tan` it answers at once.
+   * The request stays open while the member confirms in the Trade Republic app (up to ~150 s), hence
+   * the long timeout: with no `tan`, or after an authenticator code. Only the 4-digit code answers at once.
    */
   completeAuth: (processId: string, tan?: string) =>
     api
@@ -232,10 +232,11 @@ export const boursoApi = {
       .then(r => r.data),
 
   // No code: the user approves the push in the BoursoBank app, and the request
-  // stays open until they do.
+  // stays open until they do (the backend waits up to 150 s). Bounded a little above
+  // that: one that never answers then counts as lost, and the panel follows the session.
   completeAuth: (processId: string) =>
     api
-      .post<BoursoSessionStatus>('/bourso/auth/complete', { processId })
+      .post<BoursoSessionStatus>('/bourso/auth/complete', { processId }, { timeout: 180_000 })
       .then(r => r.data),
 
   sync: () =>
@@ -244,6 +245,12 @@ export const boursoApi = {
   getStatus: () =>
     api
       .get<BoursoSessionStatus>('/bourso/status', { skipGlobalErrorRedirect: true })
+      .then(r => r.data),
+
+  /** One status read that gives up after `timeoutMs`, outside the query cache. */
+  getStatusWithin: (timeoutMs: number) =>
+    api
+      .get<BoursoSessionStatus>('/bourso/status', { skipGlobalErrorRedirect: true, timeout: timeoutMs })
       .then(r => r.data),
 
   clearSession: () =>
@@ -475,12 +482,18 @@ export const revolutApi = {
 // --- DEGIRO ---
 
 export const degiroApi = {
+  /** One status read that gives up after `timeoutMs`, outside the query cache. */
+  getStatusWithin: (timeoutMs: number) =>
+    api
+      .get<DegiroSessionStatus>('/degiro/status', { skipGlobalErrorRedirect: true, timeout: timeoutMs })
+      .then(r => r.data),
+
   initiateAuth: (username: string, password: string) =>
     api
       .post<DegiroAuthInitResponse>('/degiro/auth/initiate', { username, password })
       .then(r => r.data),
 
-  completeAuth: (processId: string, code: string) =>
+  completeAuth: (processId: string, code?: string) =>
     api
       .post<DegiroSessionStatus>('/degiro/auth/complete', { processId, code })
       .then(r => r.data),

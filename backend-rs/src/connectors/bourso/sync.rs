@@ -575,7 +575,8 @@ fn expired(message: &str) -> SyncError {
 }
 
 /// The stored session expired: logs in again with the stored credentials, once, and fetches with
-/// the fresh session. A login that asks for the app push cannot run unattended.
+/// the fresh session. A login that asks for the app push, or for a step Picsou cannot do, cannot
+/// run unattended: the session ends there, or every scheduled sync would send the password again.
 async fn reauthenticate_and_fetch(state: &AppState, job: &SyncJob) -> JobResult<Fetched> {
     let current = {
         let mut tx = state.db.begin().await?;
@@ -599,8 +600,19 @@ async fn reauthenticate_and_fetch(state: &AppState, job: &SyncJob) -> JobResult<
         match sidecar_initiate(state, &credentials.customer_id, &credentials.password).await {
             Ok(result) => result,
             Err(e) => {
-                if code_of(&e) == SidecarErrorCode::InvalidCredentials {
-                    clear_stored_credentials(state, job).await?;
+                match code_of(&e) {
+                    SidecarErrorCode::InvalidCredentials => {
+                        clear_stored_credentials(state, job).await?;
+                    }
+                    code @ (SidecarErrorCode::MfaTypeUnsupported
+                    | SidecarErrorCode::UpstreamFormatChanged) => {
+                        tracing::warn!(
+                            "BoursoBank login with the stored password stopped (code={})",
+                            code.as_str()
+                        );
+                        return Err(expired("BoursoBank requires interactive validation").into());
+                    }
+                    _ => {}
                 }
                 return Err(e.into());
             }

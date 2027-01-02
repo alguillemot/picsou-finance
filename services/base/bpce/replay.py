@@ -68,6 +68,7 @@ for _noisy in ("httpx", "httpcore"):
 AUTHN_SUCCESS = "AUTHENTICATION_SUCCESS"
 # The hidden fields of the `iag` form that go back to the bank's callback.
 IAG_FORM_FIELDS = ("iss", "code", "state", "client_id")
+# For each of the two pages fetched during a replay.
 MAX_IAG_REDIRECTS = 3
 # Set and cleared by `iag` during one sign-in to carry the login hint. Losing it is not a
 # logout, and must not discard the session cookie that `iag` rotates in the same replay.
@@ -265,8 +266,9 @@ async def _request(
                     raise UpstreamError("Upstream response too large")
                 chunks.append(chunk)
             return response.status_code, b"".join(chunks), response.headers.get("location")
-    except httpx.HTTPError:
-        # Fixed message, no chained cause: httpx errors can embed URLs.
+    except (httpx.HTTPError, httpx.InvalidURL, UnicodeError):
+        # The last two: an address or a value of the bank that cannot be sent (too long,
+        # not encodable). Fixed message, no chained cause: httpx errors can embed URLs.
         raise UpstreamError("Upstream request failed") from None
 
 
@@ -357,7 +359,10 @@ async def _iag_code(
         isinstance(value, str) for value in parameters.values()
     ):
         raise UpstreamError("Provider request is not usable")
-    query = urllib.parse.urlencode({**parameters, "response_mode": "form_post"})
+    try:
+        query = urllib.parse.urlencode({**parameters, "response_mode": "form_post"})
+    except UnicodeError:
+        raise UpstreamError("Provider request is not usable") from None
     body = await _get_same_host(site, client, f"{url}?{query}")
 
     pending = _json_object(body)

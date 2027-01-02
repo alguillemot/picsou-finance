@@ -138,8 +138,13 @@ export function failureKey(code: string, reconnect: boolean) {
 
 type StatusQuery = { data?: SidecarSessionStatus; isError: boolean; error: unknown }
 
-/** `signingIn`: the last import's failure stays unsaid while the member signs in again because of it. */
-export function useSidecarErrors(prefix: string, status: StatusQuery, signingIn = false) {
+/**
+ * `signingIn`: the last import's failure stays unsaid while the member signs in again because of it.
+ * `waiting`: the bank waits for the member (an approval, a code, its own window), so only the error of
+ * that attempt shows. A status read that fails with the phone's network says nothing of the attempt,
+ * and retrying from its card can give up a login about to succeed.
+ */
+export function useSidecarErrors(prefix: string, status: StatusQuery, signingIn = false, waiting = false) {
   const { t: translate, i18n } = useTranslation()
   // The allowlist spans all banks. Even a known code might not have a
   // translation for this provider, for example after a server upgrade.
@@ -155,8 +160,8 @@ export function useSidecarErrors(prefix: string, status: StatusQuery, signingIn 
 
   // Keep the text, code and report action on the same failure. A local validation
   // error takes precedence over a stale job and must never offer a public report.
-  const failed = !signingIn && status.data?.syncStatus === 'FAILED'
-  const statusError = status.isError ? formatError(status.error) : null
+  const failed = !signingIn && !waiting && status.data?.syncStatus === 'FAILED'
+  const statusError = status.isError && !waiting ? formatError(status.error) : null
   const visibleError = state.error ?? (failed ? messageForCode(status.data?.lastSyncError, 'sync') : statusError)
   const visibleErrorCode = state.error ? state.errorCode
     : failed ? status.data?.lastSyncError

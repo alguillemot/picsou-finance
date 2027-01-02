@@ -445,7 +445,7 @@ async fn hand_entered_statements_and_manual_rows_survive_and_dividends_are_resto
     .await
     .unwrap();
     picsou::db::query(
-        "INSERT INTO recurring_series (member_id, label, expected_amount, cadence) VALUES ($1, 'Dividende', 59.50, 'MONTHLY')",
+        "INSERT INTO recurring_series (member_id, label, expected_amount, cadence, status) VALUES ($1, 'Dividende', 59.50, 'MONTHLY', 'CONFIRMED')",
     )
     .bind(member)
     .execute(&app.state.db)
@@ -512,6 +512,9 @@ async fn hand_entered_statements_and_manual_rows_survive_and_dividends_are_resto
         ]
     );
     assert_eq!(rows[0].3.as_deref(), Some("TTE.PA"));
+    // The detection that follows the import runs in the background. It deletes a mere suggestion made of
+    // dividends, so the series is one the member follows.
+    app.state.connectors.jobs.wait_idle().await;
     let linked: i64 = picsou::db::query_scalar(
         "SELECT COUNT(*) FROM \"transaction\" WHERE recurring_series_id IS NOT NULL",
     )

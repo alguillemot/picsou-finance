@@ -1,7 +1,7 @@
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const { get, post } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }))
 vi.mock('@/lib/api-client', () => ({ api: { get, post } }))
@@ -23,9 +23,10 @@ beforeEach(() => {
 })
 afterEach(() => vi.useRealTimers())
 
-/** Signs in up to the in-app confirmation, whose request then ends with `answer`. */
-async function confirmInApp(answer: Promise<unknown>) {
-  post.mockResolvedValueOnce({ data: { processId: 'p1', flow: 'confirmInApp', countdownInSeconds: 120, startedAt: STARTED_AT } })
+async function signIn(flow: string, answer: Promise<unknown>) {
+  // Typing a code takes longer than the rejection: handled here, it is not reported as unhandled.
+  answer.catch(() => {})
+  post.mockResolvedValueOnce({ data: { processId: 'p1', flow, countdownInSeconds: 120, startedAt: STARTED_AT } })
     .mockReturnValueOnce(answer)
   render(
     <QueryClientProvider client={new QueryClient()}>
@@ -34,6 +35,20 @@ async function confirmInApp(answer: Promise<unknown>) {
   )
   fireEvent.change(screen.getByLabelText('sync.tr.phone'), { target: { value: '+33600000000' } })
   fireEvent.change(screen.getByLabelText('sync.tr.pin'), { target: { value: '1234' } })
+  fireEvent.click(screen.getByRole('button', { name: 'sync.tr.connect' }))
+}
+
+/** Signs in up to the in-app confirmation, whose request then ends with `answer`. */
+async function confirmInApp(answer: Promise<unknown>) {
+  await signIn('confirmInApp', answer)
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(2))
+}
+
+/** Sends the code of the authenticator app or the 4 digits; that request then ends with `answer`. */
+async function sendCode(flow: 'authenticator' | 'otp', answer: Promise<unknown>) {
+  await signIn(flow, answer)
+  const [label, code] = flow === 'otp' ? ['sync.tr.tan', '1234'] : ['sync.tr.authenticatorCode', '123456']
+  fireEvent.change(await screen.findByLabelText(label!), { target: { value: code } })
   fireEvent.click(screen.getByRole('button', { name: 'sync.tr.connect' }))
   await waitFor(() => expect(post).toHaveBeenCalledTimes(2))
 }
@@ -102,5 +117,68 @@ it('shows at once a refusal the backend did answer', async () => {
     response: { status: 422, data: { code: 'APP_VALIDATION_CANCELLED', detail: 'refused' } },
   }))
   expect(await screen.findByText('sync.tr.errors.appValidationCancelled')).toBeInTheDocument()
+  expect(get).not.toHaveBeenCalled()
+})
+
+describe('with the code of an authenticator app, then the confirmation in the Trade Republic app', () => {
+  it('follows the session when the request is lost, and never sends the code again', async () => {
+    get.mockResolvedValue({ data: { isActive: true, connectedAt: '2026-01-10T06:00:00Z' } })
+    await sendCode('authenticator', Promise.reject(new Error('Network Error')))
+    await vi.advanceTimersByTimeAsync(6_000)
+    expect(get).toHaveBeenCalledWith('/tr/status', expect.anything())
+    expect(screen.queryByText(/sync\.tr\.errors\./)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'sync.tr.connect' })).toHaveAttribute('aria-busy', 'true')
+    fireEvent.submit(screen.getByLabelText('sync.tr.authenticatorCode').closest('form')!)
+    expect(onConnected).not.toHaveBeenCalled()
+
+    get.mockResolvedValue({ data: NEW_SESSION })
+    document.dispatchEvent(new Event('visibilitychange'))
+    await waitFor(() => expect(onConnected).toHaveBeenCalledOnce())
+    expect(screen.queryByLabelText('sync.tr.authenticatorCode')).not.toBeInTheDocument()
+    expect(post).toHaveBeenCalledTimes(2)
+  })
+
+  it('lets the member leave the wait, and drops the refusal of an earlier code once another one is sent', async () => {
+    await sendCode('authenticator', Promise.reject({
+      response: { status: 422, data: { code: 'INVALID_OTP', detail: 'refused' } },
+    }))
+    expect(await screen.findByText('sync.tr.errors.invalidTan')).toBeInTheDocument()
+
+    post.mockRejectedValueOnce(new Error('Network Error'))
+    fireEvent.change(screen.getByLabelText('sync.tr.authenticatorCode'), { target: { value: '654321' } })
+    fireEvent.click(screen.getByRole('button', { name: 'sync.tr.connect' }))
+    await waitFor(() => expect(get).toHaveBeenCalled())
+    expect(screen.queryByText(/sync\.tr\.errors\./)).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'common.cancel' }))
+    expect(screen.getByLabelText('sync.tr.pin')).toBeInTheDocument()
+    const reads = get.mock.calls.length
+    await vi.advanceTimersByTimeAsync(170_000)
+    expect(get).toHaveBeenCalledTimes(reads)
+    expect(screen.queryByText(/sync\.tr\.errors\./)).not.toBeInTheDocument()
+    expect(onConnected).not.toHaveBeenCalled()
+  })
+
+  it('starts over once the backend has stopped waiting', async () => {
+    await sendCode('authenticator', Promise.reject(new Error('Network Error')))
+    await vi.advanceTimersByTimeAsync(153_000)
+    expect(await screen.findByText('sync.tr.errors.appValidationTimeout')).toBeInTheDocument()
+    expect(screen.getByLabelText('sync.tr.pin')).toBeInTheDocument()
+    expect(onConnected).not.toHaveBeenCalled()
+  })
+
+  it('shows at once a code the backend did refuse', async () => {
+    await sendCode('authenticator', Promise.reject({
+      response: { status: 422, data: { code: 'INVALID_OTP', detail: 'refused' } },
+    }))
+    expect(await screen.findByText('sync.tr.errors.invalidTan')).toBeInTheDocument()
+    expect(screen.getByLabelText('sync.tr.authenticatorCode')).toHaveValue('')
+    expect(get).not.toHaveBeenCalled()
+  })
+})
+
+it('shows at once that the 4-digit code got no answer: nothing is confirmed in the app after it', async () => {
+  await sendCode('otp', Promise.reject(new Error('Network Error')))
+  expect(await screen.findByText(/sync\.tr\.errors\./)).toBeInTheDocument()
   expect(get).not.toHaveBeenCalled()
 })
