@@ -8,6 +8,7 @@ export function FortuneoPanel({ onConnected }: { onConnected?: () => void } = {}
       translationPrefix="sync.fortuneo"
       fieldIdPrefix="fortuneo"
       loginIcon={PiggyBank}
+      rememberCredentials
       onConnected={onConnected}
     />
   )

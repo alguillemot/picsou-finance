@@ -3,12 +3,12 @@
 //! else the trailing window), the day's snapshot and the history reconstructed before it.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use crate::db::DbHandle;
 use async_trait::async_trait;
-use chrono::{DateTime, Days, Months, NaiveDate, Utc};
+use chrono::{DateTime, Days, Months, NaiveDate, TimeDelta, Utc};
 use regex::Regex;
 use rust_decimal::Decimal;
 use serde::Deserialize;
@@ -18,11 +18,14 @@ use super::cash::{self, CashMovement};
 use super::writer::{self, Recognition, Upsert};
 use crate::AppState;
 use crate::connectors::sidecar::flow::{self, Login};
+use crate::connectors::sidecar::pending::{Pending, PendingLogins};
 use crate::connectors::sidecar::portfolio::{self, PortfolioAccount};
+use crate::connectors::sidecar::remembered::{self, Attempt, Credentials, Remembered};
+use crate::connectors::sidecar::removals::SignIn;
 use crate::connectors::sidecar::template::error;
 use crate::connectors::sidecar::{
-    AuthInitResponse, JobResult, SessionStatusResponse, SidecarClient, SidecarSession, SyncError,
-    SyncJob, SyncStrategy, SyncTemplate,
+    AuthInitResponse, JobResult, SessionStatusResponse, SidecarClient, SidecarInitiate,
+    SidecarSession, SyncError, SyncJob, SyncStrategy, SyncTemplate,
 };
 use crate::error::{AppError, AppResult};
 use crate::ledger::cash_history::CashByDay;
@@ -41,10 +44,18 @@ use crate::ledger::{holdings, members, reconstruct, snapshots, transactions};
 
 const BANK: SidecarBank = SidecarBank::Fortuneo;
 const PORTFOLIO_TIMEOUT: Duration = Duration::from_secs(120);
+/// Longer than the sidecar takes at worst: 30 s to send the code and see it accepted, then 40 s to
+/// save the session and close the browser. The code only works once.
+const CODE_TIMEOUT: Duration = Duration::from_secs(90);
+/// How long a login waits for its code: as long as the sidecar keeps the login.
+const PENDING_TTL: TimeDelta = TimeDelta::seconds(600);
 const TRANSACTION_WINDOW_DAYS: u64 = 90;
 const MAX_TICKER_LENGTH: usize = 30;
 const LOGIN: Login = Login {
-    timeout: Duration::from_secs(45),
+    // Longer than the sidecar takes at worst: 40 s to reach the form, 10 s to fill it, 15 s to submit
+    // it, 15 s for the outcome, 25 s for the session to settle, 15 s to close the browser. Giving up
+    // first would leave unsaid whether the password was sent, or accepted.
+    timeout: Duration::from_secs(130),
     initiate_message: "Could not initiate Fortuneo authentication",
     complete_message: "Could not complete Fortuneo authentication",
     no_session: "Fortuneo did not return a session",
@@ -276,21 +287,186 @@ impl SyncStrategy for Strategy {
     }
 }
 
+/// Logins waiting for their code, with any credentials to remember, and the members whose sign-in
+/// is under way. Scoped to the running application instance.
+#[derive(Default)]
+struct Logins {
+    pending: PendingLogins,
+    signing_in: Mutex<HashSet<i64>>,
+}
+
+fn logins(state: &AppState) -> Arc<Logins> {
+    state.connectors.jobs.local::<Logins>("fortuneo-logins")
+}
+
+/// The one sign-in a member can have under way, until it is dropped: Fortuneo sends a code for each.
+struct Turn {
+    logins: Arc<Logins>,
+    member_id: i64,
+}
+
+impl Logins {
+    fn signing_in(&self) -> MutexGuard<'_, HashSet<i64>> {
+        self.signing_in
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Turn {
+    fn take(state: &AppState, member_id: i64) -> Option<Self> {
+        let logins = logins(state);
+        let free = logins.signing_in().insert(member_id);
+        // Built only when free: dropping one frees the turn, whoever holds it.
+        free.then(|| Self { logins, member_id })
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        self.logins.signing_in().remove(&self.member_id);
+    }
+}
+
+/// The scheduled sweep of logins abandoned before their code.
+pub fn evict_expired_pending_logins(state: &AppState) -> usize {
+    logins(state).pending.evict_expired(state.clock.now())
+}
+
+/// `credentials` with an empty login use the remembered one.
 pub async fn initiate_auth(
     state: &AppState,
-    login: &str,
-    password: &str,
+    mut credentials: Credentials,
+    remember: bool,
     member_id: i64,
 ) -> AppResult<AuthInitResponse> {
-    flow::initiate(
+    in_turn(state, member_id, move |state| async move {
+        let sign_in = template().sign_in(&state, member_id);
+        credentials.login = if credentials.login.is_empty() {
+            remembered::login(&state, BANK, member_id).await?
+        } else {
+            credentials.login.trim().to_owned()
+        };
+        let attempt = remembered::begin_typed(&state, BANK, member_id, &credentials).await?;
+        let answer = ask(&state, &credentials, attempt.as_ref(), member_id).await?;
+        let kept = remember.then_some(&credentials);
+        open(&state, answer, sign_in, kept, member_id).await
+    })
+    .await
+}
+
+/// Signs in with the remembered credentials.
+pub async fn reconnect(state: &AppState, member_id: i64) -> AppResult<AuthInitResponse> {
+    in_turn(state, member_id, move |state| async move {
+        let sign_in = template().sign_in(&state, member_id);
+        let attempt = remembered::begin_attempt(&state, BANK, member_id).await?;
+        let credentials = &attempt.credentials;
+        let answer = ask(&state, credentials, Some(&attempt), member_id).await?;
+        open(&state, answer, sign_in, Some(credentials), member_id).await
+    })
+    .await
+}
+
+/// Runs the member's only sign-in: a second one meanwhile is refused, and sends nothing.
+async fn in_turn<F>(
+    state: &AppState,
+    member_id: i64,
+    sign_in: impl FnOnce(AppState) -> F,
+) -> AppResult<AuthInitResponse>
+where
+    F: Future<Output = AppResult<AuthInitResponse>> + Send + 'static,
+{
+    let turn = Turn::take(state, member_id).ok_or_else(|| {
+        SyncError::with_code(
+            "RECONNECT_IN_PROGRESS",
+            "A sign-in to Fortuneo is already under way.",
+        )
+    })?;
+    let sign_in = sign_in(state.clone());
+    // In its own task: a closed browser tab must neither free the turn while Fortuneo still holds
+    // the password, nor lose what the attempt says about it.
+    tokio::spawn(async move {
+        let _turn = turn;
+        sign_in.await
+    })
+    .await
+    .unwrap_or_else(|_| Err(AppError::internal("the Fortuneo sign-in panicked")))
+}
+
+/// Sends the credentials to Fortuneo, once, and settles the attempt they count as.
+async fn ask(
+    state: &AppState,
+    credentials: &Credentials,
+    attempt: Option<&Attempt>,
+    member_id: i64,
+) -> AppResult<SidecarInitiate> {
+    let body = json!({ "login": credentials.login, "password": credentials.password });
+    let answer = flow::ask(&client(state), &LOGIN, &body).await;
+    let noted = match (&answer, attempt) {
+        (Ok(_), Some(attempt)) => remembered::accepted(state, BANK, member_id, attempt).await,
+        (Ok(_), None) => remembered::typed_accepted(state, BANK, member_id, credentials).await,
+        (Err(failure), None) if failure.password_accepted() => {
+            remembered::typed_accepted(state, BANK, member_id, credentials).await
+        }
+        (Err(_), _) => Ok(()),
+    };
+    // What is stored must not cost the member the code.
+    if let Err(e) = noted {
+        tracing::warn!("Fortuneo credentials not updated (member={member_id}): {e}");
+    }
+    match (answer, attempt) {
+        (Err(failure), Some(attempt)) => {
+            let shown = remembered::failed(state, BANK, member_id, attempt, failure).await?;
+            Err(shown.into())
+        }
+        (answer, _) => Ok(answer?),
+    }
+}
+
+/// Stores the session, or waits for its code. `kept` is stored with the session, never before.
+async fn open(
+    state: &AppState,
+    answer: SidecarInitiate,
+    sign_in: SignIn,
+    kept: Option<&Credentials>,
+    member_id: i64,
+) -> AppResult<AuthInitResponse> {
+    let encrypted = kept.map(|c| c.encrypt(state)).transpose()?;
+    let response = flow::open(
         state,
-        &client(state),
         &template(),
         &LOGIN,
-        &json!({ "login": login, "password": password }),
+        answer,
         member_id,
+        sign_in,
+        encrypted,
     )
-    .await
+    .await?;
+    if response.mfa_required
+        && let Some(process_id) = &response.process_id
+    {
+        let now = state.clock.now();
+        let pending = &logins(state).pending;
+        pending.evict_expired(now);
+        pending.put(
+            process_id.clone(),
+            Pending {
+                // Blank when nothing is to be remembered: `complete_auth` needs to know that too.
+                login: kept.map(|c| c.login.clone()).unwrap_or_default(),
+                password: kept.map(|c| c.password.clone()).unwrap_or_default(),
+                site: None,
+                expires_at: now + PENDING_TTL,
+                member_id,
+                generation: 0,
+            },
+        );
+        // Disconnected while Fortuneo was answering: nothing is kept in memory either.
+        let removals = &state.connectors.removals;
+        if removals.removed_since(sign_in, BANK.as_str(), member_id) {
+            pending.remove(process_id);
+        }
+    }
+    Ok(response)
 }
 
 pub async fn complete_auth(
@@ -299,37 +475,81 @@ pub async fn complete_auth(
     code: &str,
     member_id: i64,
 ) -> AppResult<SessionStatusResponse> {
-    let session = flow::complete(
+    let logins = logins(state);
+    let now = state.clock.now();
+    let pending = logins
+        .pending
+        .get(process_id)
+        .filter(|p| p.expires_at > now);
+    let refused = match &pending {
+        Some(pending) => pending.member_id != member_id,
+        // Picsou restarted since the password: nobody knows any more whether the member asked to
+        // remember it, and storing the session would erase what is remembered.
+        None => template()
+            .find(state, member_id)
+            .await?
+            .is_some_and(|s| s.encrypted_credentials.is_some()),
+    };
+    if refused {
+        return Err(error(
+            SidecarErrorCode::AuthAttemptExpired,
+            "Fortuneo authentication attempt expired",
+        )
+        .into());
+    }
+    let credentials = pending
+        .filter(|p| !p.password.is_empty())
+        .map(|p| Credentials::new(p.login.as_str(), p.password.as_str()).encrypt(state))
+        .transpose()?;
+    let session = flow::complete_with(
         state,
         &client(state),
         &template(),
         &LOGIN,
-        LOGIN.timeout,
+        CODE_TIMEOUT,
         &json!({ "processId": process_id, "code": code }),
         member_id,
+        credentials,
     )
-    .await?;
-    Ok(SessionStatusResponse::of(&session))
+    .await;
+    // The sidecar takes a code once, right or wrong.
+    logins.pending.remove(process_id);
+    Ok(status_of(state, Some(&session?)))
+}
+
+fn status_of(state: &AppState, session: Option<&SidecarSession>) -> SessionStatusResponse {
+    let known = session.map_or_else(Remembered::default, |s| remembered::remembered(state, s));
+    // Counted before it is sent: an attempt still under way has not gone unanswered yet.
+    let under_way = session.is_some_and(|s| logins(state).signing_in().contains(&s.member_id));
+    SessionStatusResponse {
+        credentials_remembered: Some(known.password),
+        login_remembered: Some(known.login),
+        reconnect_unanswered: Some(known.unanswered && !under_way),
+        ..session.map_or_else(SessionStatusResponse::inactive, SessionStatusResponse::of)
+    }
 }
 
 pub async fn queue_sync(state: &AppState, member_id: i64) -> AppResult<SessionStatusResponse> {
-    Ok(SessionStatusResponse::of(
-        &template().queue(state, member_id, false).await?,
-    ))
+    let session = template().queue(state, member_id, false).await?;
+    Ok(status_of(state, Some(&session)))
 }
 
 pub async fn get_status(state: &AppState, member_id: i64) -> AppResult<SessionStatusResponse> {
-    Ok(template()
-        .find(state, member_id)
-        .await?
-        .map_or_else(SessionStatusResponse::inactive, |s| {
-            SessionStatusResponse::of(&s)
-        }))
+    let session = template().find(state, member_id).await?;
+    Ok(status_of(state, session.as_ref()))
 }
 
-/// Whether a stored session was there to delete.
+/// Whether a stored session was there to delete. The remembered credentials go with it, and so
+/// do the ones of a login still waiting for its code.
 pub async fn clear_session(state: &AppState, member_id: i64) -> AppResult<bool> {
-    template().clear(state, member_id).await
+    let removed = template().clear(state, member_id).await?;
+    forget_member(state, member_id);
+    Ok(removed)
+}
+
+/// Drops the credentials of the member's logins waiting for their code.
+pub fn forget_member(state: &AppState, member_id: i64) {
+    logins(state).pending.forget_member(member_id);
 }
 
 pub async fn recover_interrupted_syncs(state: &AppState) -> sqlx::Result<u64> {

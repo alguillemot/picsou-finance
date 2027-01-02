@@ -874,7 +874,7 @@ async fn ensure_session_row(
 fn map_bridge_call_error(err: CallError) -> AppError {
     match err {
         CallError::Unauthorized(sync_err) => sync_err.into(),
-        CallError::Timeout | CallError::Unreachable => {
+        CallError::Timeout { .. } | CallError::Unreachable { .. } => {
             SyncError::with_code("UPSTREAM_UNAVAILABLE", adapter::NO_RESPONSE).into()
         }
         CallError::Transport(detail) => AppError::internal(format!("revolut webview: {detail}")),
@@ -1286,8 +1286,8 @@ pub async fn reconcile_remote_profiles(state: &AppState) -> Option<u64> {
 fn call_error_kind(error: &CallError) -> &'static str {
     match error {
         CallError::Unauthorized(_) => "key refused",
-        CallError::Timeout => "timeout",
-        CallError::Unreachable => "unreachable",
+        CallError::Timeout { .. } => "timeout",
+        CallError::Unreachable { .. } => "unreachable",
         CallError::Transport(_) => "transport",
     }
 }

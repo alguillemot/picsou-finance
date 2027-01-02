@@ -114,6 +114,9 @@ describe('CorumTab', () => {
         remember: true,
       }),
     )
+    // The status still reads "disconnected": the form is back, with the member's choice.
+    await vi.waitFor(() => expect(screen.getByLabelText('sync.corum.password')).toHaveValue(''))
+    expect(screen.getByRole('checkbox')).toBeChecked()
   })
 
   it('says when the credentials are remembered, and not otherwise', async () => {

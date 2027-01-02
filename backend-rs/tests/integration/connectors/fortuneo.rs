@@ -8,8 +8,8 @@ use wiremock::matchers::{body_json, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::support::{
-    admin, answer, app_with_sidecar, check_kept_by_hand, count, d, fail, member, n, session_of,
-    settle, store_session,
+    admin, answer, app_with_sidecar, check_kept_by_hand, count, d, fail, member, n, seed_account,
+    session_of, settle, store_session,
 };
 
 const URL: &str = "FORTUNEO_AUTH_URL";
@@ -150,7 +150,11 @@ async fn status_without_a_session_is_inactive_and_idle() {
 
     assert_eq!(
         status(&client).await,
-        json!({ "isActive": false, "syncStatus": "IDLE" })
+        json!({
+            "isActive": false, "syncStatus": "IDLE",
+            "credentialsRemembered": false, "loginRemembered": false,
+            "reconnectUnanswered": false
+        })
     );
 }
 
@@ -205,7 +209,7 @@ async fn an_mfa_login_relays_the_challenge_then_completes_with_the_code() {
     );
     assert!(
         session.encrypted_credentials.is_none(),
-        "Fortuneo keeps no credentials"
+        "without the box, Fortuneo keeps no credentials"
     );
     assert_eq!(status(&client).await["syncStatus"], "SUCCESS");
 }
@@ -2691,4 +2695,730 @@ async fn an_operation_sent_again_with_an_id_keeps_a_category_chosen_by_hand() {
     .await;
 
     assert_eq!(filed(&s).await, vec![(Some(chosen), true)]);
+}
+
+const RECONNECT: &str = "/api/fortuneo/auth/reconnect";
+
+/// The admin of an app whose Fortuneo session expired, with the credentials remembered.
+struct Expired {
+    app: TestApp,
+    client: Client,
+    member_id: i64,
+    sidecar: MockServer,
+}
+
+impl Expired {
+    async fn new() -> Self {
+        let sidecar = MockServer::start().await;
+        let app = app_with_sidecar(URL, &sidecar).await;
+        let (client, member_id) = admin(&app).await;
+        store_session(&app, BANK, member_id, "old-state").await;
+        let expired = Self {
+            app,
+            client,
+            member_id,
+            sidecar,
+        };
+        expired
+            .store(json!({ "login": "jdoe", "password": "secret" }))
+            .await;
+        expired
+    }
+
+    async fn store(&self, credentials: Value) {
+        let encrypted = self.app.state.crypto.encrypt(&credentials.to_string());
+        picsou::db::query(
+            "UPDATE sidecar_session SET encrypted_credentials = $1, is_active = false, \
+             sync_status = 'FAILED', last_sync_error = 'SESSION_EXPIRED' WHERE member_id = $2",
+        )
+        .bind(encrypted.unwrap())
+        .bind(self.member_id)
+        .execute(&self.app.state.db)
+        .await
+        .unwrap();
+    }
+
+    /// What `encrypted_credentials` holds, decrypted.
+    async fn stored(&self) -> Option<Value> {
+        let session = session_of(&self.app, BANK, self.member_id).await?;
+        let plain = self
+            .app
+            .state
+            .crypto
+            .decrypt(&session.encrypted_credentials?);
+        Some(serde_json::from_str(&plain.unwrap()).unwrap())
+    }
+
+    /// Answers the next /initiate only.
+    async fn next_initiate(&self, answer: ResponseTemplate) {
+        Mock::given(method("POST"))
+            .and(path("/initiate"))
+            .respond_with(answer)
+            .up_to_n_times(1)
+            .mount(&self.sidecar)
+            .await;
+    }
+
+    async fn reconnect(&self) -> Value {
+        self.client.post(RECONNECT).send().await.json()
+    }
+
+    async fn initiate(&self, login: &str, password: &str, remember: bool) -> Value {
+        let body = json!({ "login": login, "password": password, "remember": remember });
+        let request = self.client.post("/api/fortuneo/auth/initiate").json(&body);
+        request.send().await.json()
+    }
+
+    async fn complete(&self, code: &str) -> Value {
+        let body = json!({ "processId": "ft-p-1", "code": code });
+        let request = self.client.post("/api/fortuneo/auth/complete").json(&body);
+        let answer = request.send().await.json();
+        settle(&self.app).await;
+        answer
+    }
+
+    /// (credentialsRemembered, loginRemembered) of the status.
+    async fn remembered(&self) -> (bool, bool) {
+        let status = status(&self.client).await;
+        let flag = |key: &str| status[key].as_bool().unwrap();
+        (flag("credentialsRemembered"), flag("loginRemembered"))
+    }
+
+    async fn initiated(&self) -> Vec<Value> {
+        let requests = self.sidecar.received_requests().await.unwrap();
+        let initiated = requests.iter().filter(|r| r.url.path() == "/initiate");
+        initiated.map(|r| r.body_json().unwrap()).collect()
+    }
+}
+
+fn asks_for_a_code() -> ResponseTemplate {
+    ResponseTemplate::new(200).set_body_json(json!({
+        "processId": "ft-p-1", "mfaRequired": true, "mfaType": "OTP"
+    }))
+}
+
+fn failing(status: u16, detail: &str) -> ResponseTemplate {
+    ResponseTemplate::new(status).set_body_json(json!({ "detail": detail }))
+}
+
+/// The form was sent and nothing came back: the sidecar cannot say whether it was refused.
+fn silence() -> ResponseTemplate {
+    failing(502, "UPSTREAM_UNAVAILABLE")
+}
+
+fn before_the_password() -> ResponseTemplate {
+    silence().insert_header("X-Picsou-Login-Password", "not-submitted")
+}
+
+#[tokio::test]
+async fn ticked_credentials_are_stored_only_once_the_code_is_accepted() {
+    let s = Expired::new().await;
+    s.client.delete("/api/fortuneo/session").send().await;
+    answer(&s.sidecar, "/accounts", json!([checking("10", vec![])])).await;
+    Mock::given(method("POST"))
+        .and(path("/complete"))
+        .respond_with(failing(401, "INVALID_OTP"))
+        .up_to_n_times(1)
+        .mount(&s.sidecar)
+        .await;
+    answer(
+        &s.sidecar,
+        "/complete",
+        json!({ "sessionState": "new-state" }),
+    )
+    .await;
+
+    s.next_initiate(asks_for_a_code()).await;
+    s.initiate("jdoe", "secret", true).await;
+    assert_eq!(s.stored().await, None, "nothing is stored before the code");
+    assert_eq!(s.complete("000000").await["code"], "INVALID_OTP");
+    assert_eq!(s.stored().await, None, "a wrong code stores nothing");
+
+    s.next_initiate(asks_for_a_code()).await;
+    s.initiate("jdoe", "secret", true).await;
+    let completed = s.complete("123456").await;
+
+    assert_eq!(completed["credentialsRemembered"], true);
+    assert_eq!(
+        s.stored().await,
+        Some(json!({ "login": "jdoe", "password": "secret" }))
+    );
+    let row = session_of(&s.app, BANK, s.member_id).await.unwrap();
+    let encrypted = row.encrypted_credentials.unwrap();
+    assert!(!encrypted.contains("jdoe") && !encrypted.contains("secret"));
+    let shown = status(&s.client).await.to_string();
+    assert!(!shown.contains("jdoe") && !shown.contains("secret"));
+}
+
+#[tokio::test]
+async fn a_login_without_a_code_stores_its_credentials_too() {
+    let s = Expired::new().await;
+    s.client.delete("/api/fortuneo/session").send().await;
+    answer(&s.sidecar, "/accounts", json!([checking("10", vec![])])).await;
+    let no_code = json!({ "mfaRequired": false, "sessionState": "new-state" });
+    s.next_initiate(ResponseTemplate::new(200).set_body_json(no_code))
+        .await;
+
+    s.initiate("jdoe", "secret", true).await;
+    settle(&s.app).await;
+
+    assert_eq!(s.remembered().await, (true, true));
+}
+
+#[tokio::test]
+async fn reconnecting_only_asks_for_the_code_and_keeps_the_credentials() {
+    let s = Expired::new().await;
+    answer(&s.sidecar, "/accounts", json!([checking("10", vec![])])).await;
+    answer(
+        &s.sidecar,
+        "/complete",
+        json!({ "sessionState": "new-state" }),
+    )
+    .await;
+    s.next_initiate(asks_for_a_code()).await;
+
+    assert_eq!(
+        s.reconnect().await,
+        json!({ "processId": "ft-p-1", "mfaRequired": true, "mfaType": "OTP" })
+    );
+    let completed = s.complete("123456").await;
+
+    assert_eq!(completed["isActive"], true);
+    assert_eq!(status(&s.client).await["syncStatus"], "SUCCESS");
+    let kept = json!({ "login": "jdoe", "password": "secret" });
+    assert_eq!(s.initiated().await, std::slice::from_ref(&kept));
+    assert_eq!(s.stored().await, Some(kept));
+}
+
+#[tokio::test]
+async fn a_scheduled_sync_never_signs_in_again() {
+    let s = Expired::new().await;
+    picsou::db::query(
+        "UPDATE sidecar_session SET is_active = true, sync_status = 'IDLE', last_sync_error = NULL",
+    )
+    .execute(&s.app.state.db)
+    .await
+    .unwrap();
+    fail(
+        &s.sidecar,
+        "/accounts",
+        401,
+        json!({ "detail": "SESSION_EXPIRED" }),
+    )
+    .await;
+
+    for _ in 0..2 {
+        picsou::connectors::fortuneo::resync_reporting(&s.app.state, s.member_id).await;
+        settle(&s.app).await;
+    }
+
+    let after = status(&s.client).await;
+    assert_eq!(after["lastSyncError"], "SESSION_EXPIRED");
+    assert_eq!(after["credentialsRemembered"], true);
+    assert!(s.initiated().await.is_empty());
+}
+
+#[tokio::test]
+async fn a_refused_password_is_forgotten_at_once_and_the_login_is_kept() {
+    let s = Expired::new().await;
+    s.next_initiate(failing(401, "INVALID_CREDENTIALS")).await;
+
+    assert_eq!(s.reconnect().await["code"], "INVALID_CREDENTIALS");
+
+    assert_eq!(s.stored().await, Some(json!({ "login": "jdoe" })));
+    assert_eq!(s.remembered().await, (false, true));
+    assert_eq!(s.reconnect().await["code"], "SESSION_EXPIRED");
+    assert_eq!(s.initiated().await.len(), 1, "never sent again");
+}
+
+#[tokio::test]
+async fn a_typed_password_that_is_refused_is_not_replayed_from_storage() {
+    let s = Expired::new().await;
+    s.next_initiate(failing(401, "INVALID_CREDENTIALS")).await;
+    s.initiate("jdoe", "mistyped", true).await;
+    assert_eq!(s.remembered().await, (true, true), "not the stored one");
+
+    s.next_initiate(failing(401, "INVALID_CREDENTIALS")).await;
+    s.initiate("jdoe", "secret", true).await;
+    assert_eq!(s.remembered().await, (false, true));
+}
+
+#[tokio::test]
+async fn a_new_password_fortuneo_accepts_makes_the_stored_one_obsolete() {
+    let s = Expired::new().await;
+    s.next_initiate(asks_for_a_code()).await;
+    s.initiate("other", "typed", true).await;
+    assert_eq!(s.remembered().await, (true, true), "another login");
+
+    // Even if the code never comes: the old password is not sent again.
+    let accepted = silence().insert_header("X-Picsou-Login-Password", "accepted");
+    for answer in [asks_for_a_code(), accepted] {
+        s.store(json!({ "login": "jdoe", "password": "secret" }))
+            .await;
+        s.next_initiate(answer).await;
+        s.initiate("", "changed", true).await;
+        assert_eq!(s.stored().await, Some(json!({ "login": "jdoe" })));
+    }
+}
+
+#[tokio::test]
+async fn two_silences_in_a_row_forget_the_password_and_keep_the_login() {
+    let s = Expired::new().await;
+    s.next_initiate(silence()).await;
+    let first = s.reconnect().await;
+    assert_eq!(first["code"], "RECONNECT_UNANSWERED");
+    assert_eq!(s.remembered().await, (true, true));
+    assert_eq!(status(&s.client).await["reconnectUnanswered"], true);
+
+    s.next_initiate(silence()).await;
+    let second = s.reconnect().await;
+
+    assert_eq!(second["code"], "PASSWORD_FORGOTTEN");
+    assert_eq!(status(&s.client).await["reconnectUnanswered"], false);
+    assert_eq!(s.stored().await, Some(json!({ "login": "jdoe" })));
+    assert_eq!(s.reconnect().await["code"], "SESSION_EXPIRED");
+    assert_eq!(s.initiated().await.len(), 2);
+}
+
+#[tokio::test]
+async fn typing_the_stored_password_again_is_one_more_attempt_with_it() {
+    let s = Expired::new().await;
+    s.next_initiate(silence()).await;
+    s.reconnect().await;
+    s.next_initiate(silence()).await;
+    let typed = s.initiate("jdoe ", "secret", true).await;
+    assert_eq!(typed["code"], "PASSWORD_FORGOTTEN");
+    assert_eq!(s.stored().await, Some(json!({ "login": "jdoe" })));
+
+    let s = Expired::new().await;
+    s.next_initiate(silence()).await;
+    s.reconnect().await;
+    s.next_initiate(asks_for_a_code()).await;
+    s.initiate("", "secret", true).await;
+    let kept = json!({ "login": "jdoe", "password": "secret" });
+    assert_eq!(s.stored().await, Some(kept), "accepted: the count is reset");
+}
+
+#[tokio::test]
+async fn a_failure_before_the_password_is_sent_is_never_counted() {
+    let s = Expired::new().await;
+    for _ in 0..3 {
+        s.next_initiate(before_the_password()).await;
+        assert_eq!(s.reconnect().await["code"], "UPSTREAM_UNAVAILABLE");
+    }
+    assert_eq!(
+        s.stored().await,
+        Some(json!({ "login": "jdoe", "password": "secret" }))
+    );
+}
+
+/// An app whose sidecar is at `url`, and its admin, with the credentials remembered.
+async fn remembering_at(url: &str) -> (TestApp, Client) {
+    let app = TestApp::builder().with_admin().env(URL, url).spawn().await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "old-state").await;
+    let kept = r#"{"login":"jdoe","password":"secret"}"#;
+    picsou::db::query("UPDATE sidecar_session SET encrypted_credentials = $1")
+        .bind(app.state.crypto.encrypt(kept).unwrap())
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    (app, client)
+}
+
+#[tokio::test]
+async fn an_unreachable_sidecar_is_never_counted() {
+    // Nothing listens on the discard port.
+    let (_app, client) = remembering_at("http://127.0.0.1:9").await;
+
+    for _ in 0..3 {
+        let failed = client.post(RECONNECT).send().await.json();
+        assert_eq!(failed["code"], "UPSTREAM_UNAVAILABLE");
+    }
+    assert_eq!(status(&client).await["credentialsRemembered"], true);
+}
+
+#[tokio::test]
+async fn a_connection_lost_before_the_answer_counts() {
+    use tokio::io::AsyncReadExt;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    // Takes the request, then hangs up, as a sidecar killed during the sign-in.
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let _ = stream.read(&mut [0; 4096]).await;
+        }
+    });
+    let (_app, client) = remembering_at(&url).await;
+
+    for code in ["RECONNECT_UNANSWERED", "PASSWORD_FORGOTTEN"] {
+        assert_eq!(client.post(RECONNECT).send().await.json()["code"], code);
+    }
+}
+
+#[tokio::test]
+async fn a_typed_sign_in_whose_tab_is_closed_is_still_settled() {
+    let s = Expired::new().await;
+    let slow = asks_for_a_code().set_delay(std::time::Duration::from_secs(1));
+    s.next_initiate(slow).await;
+
+    tokio::select! {
+        answer = s.initiate("jdoe", "secret", true) => panic!("answered before the tab closed: {answer}"),
+        () = async {
+            while s.initiated().await.is_empty() {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        } => {}
+    }
+    assert_eq!(s.stored().await.unwrap()["unanswered"], 1);
+    let under_way = status(&s.client).await;
+    assert_eq!(under_way["reconnectUnanswered"], false, "not a silence yet");
+
+    let kept = json!({ "login": "jdoe", "password": "secret" });
+    let settled = async {
+        while s.stored().await.as_ref() != Some(&kept) {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(10), settled)
+        .await
+        .expect("accepted: the count is reset");
+}
+
+#[tokio::test]
+async fn reaching_the_code_starts_the_count_over_and_a_wrong_code_forgets_nothing() {
+    let s = Expired::new().await;
+    fail(
+        &s.sidecar,
+        "/complete",
+        401,
+        json!({ "detail": "INVALID_OTP" }),
+    )
+    .await;
+    s.next_initiate(silence()).await;
+    s.reconnect().await;
+    s.next_initiate(asks_for_a_code()).await;
+    s.reconnect().await;
+    assert_eq!(status(&s.client).await["reconnectUnanswered"], false);
+
+    assert_eq!(s.complete("000000").await["code"], "INVALID_OTP");
+
+    let kept = Some(json!({ "login": "jdoe", "password": "secret" }));
+    assert_eq!(s.stored().await, kept);
+    s.next_initiate(silence()).await;
+    assert_eq!(s.reconnect().await["code"], "RECONNECT_UNANSWERED");
+}
+
+#[tokio::test]
+async fn a_failure_after_the_password_was_accepted_starts_the_count_over() {
+    let s = Expired::new().await;
+    let accepted = silence().insert_header("X-Picsou-Login-Password", "accepted");
+    for (answer, code) in [
+        (silence(), "RECONNECT_UNANSWERED"),
+        (accepted, "UPSTREAM_UNAVAILABLE"),
+        (silence(), "RECONNECT_UNANSWERED"),
+        (ResponseTemplate::new(200), "UPSTREAM_UNAVAILABLE"),
+        (silence(), "RECONNECT_UNANSWERED"),
+    ] {
+        s.next_initiate(answer).await;
+        assert_eq!(s.reconnect().await["code"], code);
+    }
+    assert_eq!(s.remembered().await, (true, true));
+}
+
+#[tokio::test]
+async fn an_attempt_cut_short_by_a_restart_counts() {
+    let s = Expired::new().await;
+    s.next_initiate(silence().set_delay(std::time::Duration::from_millis(300)))
+        .await;
+    let (_, counted) = tokio::join!(s.reconnect(), async {
+        while s.initiated().await.is_empty() {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        s.stored().await
+    });
+    assert_eq!(
+        counted.unwrap()["unanswered"],
+        1,
+        "counted before the answer"
+    );
+
+    // As the second attempt leaves it when Picsou stops before its answer.
+    s.store(json!({ "login": "jdoe", "password": "secret", "unanswered": 2 }))
+        .await;
+    assert_eq!(s.reconnect().await["code"], "PASSWORD_FORGOTTEN");
+    assert_eq!(s.initiated().await.len(), 1, "not sent a third time");
+    assert_eq!(s.stored().await, Some(json!({ "login": "jdoe" })));
+}
+
+#[tokio::test]
+async fn sign_ins_at_once_send_the_password_once() {
+    let s = Expired::new().await;
+    let slow = asks_for_a_code().set_delay(std::time::Duration::from_secs(1));
+    Mock::given(method("POST"))
+        .and(path("/initiate"))
+        .respond_with(slow)
+        .mount(&s.sidecar)
+        .await;
+
+    let (one, two, typed) = tokio::join!(
+        s.reconnect(),
+        s.reconnect(),
+        s.initiate("jdoe", "secret", true)
+    );
+
+    let refused = [&one, &two, &typed]
+        .iter()
+        .filter(|answer| answer["code"] == "RECONNECT_IN_PROGRESS")
+        .count();
+    assert_eq!(refused, 2, "{one} {two} {typed}");
+    assert_eq!(s.initiated().await.len(), 1);
+    assert_eq!(s.reconnect().await["processId"], "ft-p-1", "free again");
+}
+
+#[tokio::test]
+async fn a_blank_login_uses_the_remembered_one_and_only_that() {
+    let s = Expired::new().await;
+    s.store(json!({ "login": "jdoe" })).await;
+    answer(&s.sidecar, "/accounts", json!([checking("10", vec![])])).await;
+    answer(
+        &s.sidecar,
+        "/complete",
+        json!({ "sessionState": "new-state" }),
+    )
+    .await;
+    s.next_initiate(asks_for_a_code()).await;
+
+    s.initiate("", "changed", true).await;
+    s.complete("123456").await;
+
+    let kept = json!({ "login": "jdoe", "password": "changed" });
+    assert_eq!(s.initiated().await, std::slice::from_ref(&kept));
+    assert_eq!(s.stored().await, Some(kept));
+
+    let spaces = json!({ "login": "  ", "password": "typed" });
+    let refused = s.client.post("/api/fortuneo/auth/initiate").json(&spaces);
+    assert_eq!(refused.send().await.status, 422);
+
+    let (other, _) = member(&s.app, "bob").await;
+    let body = json!({ "login": "", "password": "secret" });
+    let none = other.post("/api/fortuneo/auth/initiate").json(&body);
+    assert_eq!(none.send().await.json()["code"], "INVALID_CREDENTIALS");
+    assert_eq!(s.initiated().await.len(), 1);
+}
+
+#[tokio::test]
+async fn signing_in_with_the_box_unticked_or_with_another_login_replaces_what_was_kept() {
+    for (login, remember, kept) in [
+        ("", false, None),
+        ("other", false, None),
+        (
+            "other",
+            true,
+            Some(json!({ "login": "other", "password": "typed" })),
+        ),
+    ] {
+        let s = Expired::new().await;
+        answer(&s.sidecar, "/accounts", json!([checking("10", vec![])])).await;
+        answer(
+            &s.sidecar,
+            "/complete",
+            json!({ "sessionState": "new-state" }),
+        )
+        .await;
+        s.next_initiate(asks_for_a_code()).await;
+
+        s.initiate(login, "typed", remember).await;
+        s.complete("123456").await;
+
+        assert_eq!(s.stored().await, kept);
+        assert_eq!(s.remembered().await, (kept.is_some(), kept.is_some()));
+        let row = session_of(&s.app, BANK, s.member_id).await.unwrap();
+        let state = s.app.state.crypto.decrypt(&row.session_state).unwrap();
+        assert_eq!(state, "new-state", "the other account's session is gone");
+        let sent = s.sidecar.received_requests().await.unwrap();
+        assert!(
+            sent.iter()
+                .all(|r| !String::from_utf8_lossy(&r.body).contains("old-state")),
+            "the previous session is never sent with a login"
+        );
+    }
+}
+
+#[tokio::test]
+async fn credentials_belong_to_the_member_who_typed_them() {
+    let s = Expired::new().await;
+    let (other, other_id) = member(&s.app, "bob").await;
+    answer(
+        &s.sidecar,
+        "/complete",
+        json!({ "sessionState": "new-state" }),
+    )
+    .await;
+    s.next_initiate(asks_for_a_code()).await;
+
+    assert_eq!(status(&other).await["loginRemembered"], false);
+    let none = other.post(RECONNECT).send().await;
+    assert_eq!(none.json()["code"], "SESSION_EXPIRED");
+    assert!(s.initiated().await.is_empty());
+
+    s.reconnect().await;
+    let body = json!({ "processId": "ft-p-1", "code": "123456" });
+    let stolen = other.post("/api/fortuneo/auth/complete").json(&body);
+    assert_eq!(stolen.send().await.json()["code"], "AUTH_ATTEMPT_EXPIRED");
+    assert!(session_of(&s.app, BANK, other_id).await.is_none());
+}
+
+#[tokio::test]
+async fn an_unticked_login_is_completed_by_its_own_member_only() {
+    let s = Expired::new().await;
+    let (other, other_id) = member(&s.app, "bob").await;
+    answer(
+        &s.sidecar,
+        "/complete",
+        json!({ "sessionState": "new-state" }),
+    )
+    .await;
+    s.next_initiate(asks_for_a_code()).await;
+    s.initiate("jdoe", "typed", false).await;
+
+    let body = json!({ "processId": "ft-p-1", "code": "123456" });
+    let stolen = other.post("/api/fortuneo/auth/complete").json(&body);
+
+    assert_eq!(stolen.send().await.json()["code"], "AUTH_ATTEMPT_EXPIRED");
+    assert!(session_of(&s.app, BANK, other_id).await.is_none());
+}
+
+#[tokio::test]
+async fn disconnecting_forgets_everything_even_a_login_waiting_for_its_code() {
+    let s = Expired::new().await;
+    answer(
+        &s.sidecar,
+        "/complete",
+        json!({ "sessionState": "new-state" }),
+    )
+    .await;
+    s.next_initiate(asks_for_a_code()).await;
+    s.reconnect().await;
+
+    let cleared = s.client.delete("/api/fortuneo/session").send().await;
+
+    assert_eq!(cleared.status, 204);
+    assert_eq!(s.remembered().await, (false, false));
+    assert_eq!(s.complete("123456").await["code"], "AUTH_ATTEMPT_EXPIRED");
+    assert_eq!(s.stored().await, None);
+}
+
+/// Evicts the logins waiting for their code: how many were still in memory.
+fn waiting(s: &Expired) -> usize {
+    s.app.clock.advance(std::time::Duration::from_secs(600));
+    picsou::connectors::fortuneo::evict_expired_pending_logins(&s.app.state)
+}
+
+#[tokio::test]
+async fn removing_the_connection_drops_a_login_waiting_for_its_code() {
+    // From the account, not from the panel.
+    let s = Expired::new().await;
+    seed_account(
+        &s.app,
+        s.member_id,
+        "ft_1",
+        "Compte",
+        "SAVINGS",
+        "Fortuneo",
+        false,
+    )
+    .await;
+    let account: i64 = picsou::db::query_scalar("SELECT id FROM account")
+        .fetch_one(&s.app.state.db)
+        .await
+        .unwrap();
+    s.next_initiate(asks_for_a_code()).await;
+    s.reconnect().await;
+    let removed = s.client.delete(&format!("/api/accounts/{account}"));
+    assert_eq!(removed.send().await.status, 204);
+    assert_eq!(s.stored().await, None);
+    assert_eq!(waiting(&s), 0);
+
+    // While Fortuneo is still answering.
+    let s = Expired::new().await;
+    s.next_initiate(asks_for_a_code().set_delay(std::time::Duration::from_secs(1)))
+        .await;
+    tokio::join!(s.reconnect(), async {
+        while s.initiated().await.is_empty() {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        s.client.delete("/api/fortuneo/session").send().await;
+    });
+    assert_eq!(waiting(&s), 0);
+}
+
+#[tokio::test]
+async fn unreadable_credentials_are_cleared_without_a_login() {
+    let s = Expired::new().await;
+    picsou::db::query("UPDATE sidecar_session SET encrypted_credentials = 'damaged'")
+        .execute(&s.app.state.db)
+        .await
+        .unwrap();
+
+    assert_eq!(s.remembered().await, (false, false));
+    assert_eq!(s.reconnect().await["code"], "SESSION_EXPIRED");
+
+    let row = session_of(&s.app, BANK, s.member_id).await.unwrap();
+    assert_eq!(row.encrypted_credentials, None);
+    assert!(s.initiated().await.is_empty());
+}
+
+#[tokio::test]
+async fn unreadable_credentials_are_logged_by_a_sign_in_not_by_each_status() {
+    let (logs, _capture) = super::amex_remote::capture_logs().await;
+    let s = Expired::new().await;
+    picsou::db::query("UPDATE sidecar_session SET encrypted_credentials = 'damaged'")
+        .execute(&s.app.state.db)
+        .await
+        .unwrap();
+
+    s.remembered().await;
+    assert!(!logs.text().contains("credentials are unreadable"));
+    s.reconnect().await;
+    assert!(logs.text().contains("credentials are unreadable"));
+}
+
+#[tokio::test]
+async fn a_code_whose_login_picsou_forgot_never_erases_the_credentials() {
+    let s = Expired::new().await;
+    answer(
+        &s.sidecar,
+        "/complete",
+        json!({ "sessionState": "new-state" }),
+    )
+    .await;
+    s.next_initiate(asks_for_a_code()).await;
+    s.reconnect().await;
+    s.app.clock.advance(std::time::Duration::from_secs(600));
+
+    let swept = picsou::connectors::fortuneo::evict_expired_pending_logins(&s.app.state);
+
+    assert_eq!(swept, 1);
+    // As after a restart: the choice made with the password is gone.
+    assert_eq!(s.complete("123456").await["code"], "AUTH_ATTEMPT_EXPIRED");
+    assert_eq!(s.remembered().await, (true, true));
+}
+
+#[tokio::test]
+async fn the_login_and_the_password_never_reach_a_log() {
+    let (logs, _capture) = super::amex_remote::capture_logs().await;
+    let s = Expired::new().await;
+    s.store(json!({ "login": "log-login", "password": "log-password" }))
+        .await;
+    s.next_initiate(silence()).await;
+    s.reconnect().await;
+    s.next_initiate(failing(401, "INVALID_CREDENTIALS")).await;
+    s.reconnect().await;
+    s.next_initiate(silence()).await;
+    s.initiate("", "log-password", true).await;
+
+    let text = logs.text();
+    assert!(text.contains("Sync error"), "the failures are logged");
+    assert!(!text.contains("log-login") && !text.contains("log-password"));
 }

@@ -180,3 +180,4 @@
 180	184	sg sidecar session	SQL	V184__sg_sidecar_session.sql	93463708	t
 181	185	recurring due margin	SQL	V185__recurring_due_margin.sql	-1123141400	t
 182	186	card settlement due date	SQL	V186__card_settlement_due_date.sql	1077712339	t
+183	189	fortuneo stored credentials	SQL	V189__fortuneo_stored_credentials.sql	678354285	t

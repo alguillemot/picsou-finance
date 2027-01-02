@@ -113,6 +113,113 @@ export function ConnectorField({
   )
 }
 
+interface IdentifierProps {
+  /** The backend remembers the identifier (encrypted, never sent back): a blank one reuses it. */
+  remembered: boolean
+  /** The member chose to type another one. */
+  typing: boolean
+  onTypingChange: (typing: boolean) => void
+  icon: PhosphorIcon
+  translationPrefix: string
+  /** The field to type an identifier in. */
+  children: ReactNode
+}
+
+/** An identifier already known, or the field to type one. */
+export function ConnectorIdentifier({
+  remembered, typing, onTypingChange, icon, translationPrefix, children,
+}: IdentifierProps) {
+  const { t } = useTranslation()
+  if (remembered && !typing) {
+    return (
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="flex items-center gap-1.5">
+          <Icon icon={icon} size="sm" color="secondary" />
+          <Text>{t(`${translationPrefix}.rememberedIdentifier`)}</Text>
+        </span>
+        <Button
+          type="button"
+          label={t(`${translationPrefix}.useAnotherIdentifier`)}
+          variant="ghost"
+          size="sm"
+          onClick={() => onTypingChange(true)}
+        />
+      </div>
+    )
+  }
+  return (
+    <div className="flex flex-col gap-2">
+      {children}
+      {remembered && (
+        <div className="-ms-2 flex">
+          <Button
+            type="button"
+            label={t(`${translationPrefix}.backToRememberedIdentifier`)}
+            variant="ghost"
+            size="sm"
+            onClick={() => onTypingChange(false)}
+          />
+        </div>
+      )}
+    </div>
+  )
+}
+
+interface RememberedProps {
+  translationPrefix: string
+  /** The reconnection is under way. */
+  busy: boolean
+  /** Any request is: one at a time. */
+  disabled: boolean
+  /** The last reconnection got no answer, so typing credentials is made easier to see. */
+  unanswered: boolean
+  /** The member just closed the form: the focus goes back to what opened it. */
+  returning: boolean
+  onReconnect: () => void
+  onType: () => void
+  /** Another quiet action, such as forgetting the credentials. */
+  children?: ReactNode
+}
+
+/** The credentials are remembered: one click signs in, with nothing to type but the code. */
+export function ConnectorRemembered({
+  translationPrefix, busy, disabled, unanswered, returning, onReconnect, onType, children,
+}: RememberedProps) {
+  const { t } = useTranslation()
+  const typeRef = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (returning) typeRef.current?.focus()
+  }, [returning])
+  return (
+    <ConnectorSection>
+      <Text>{t(`${translationPrefix}.reconnectHint`)}</Text>
+      <div className="flex">
+        <Button
+          type="button"
+          label={t(`${translationPrefix}.${busy ? 'connecting' : 'reconnect'}`)}
+          icon={<Icon icon={ArrowsClockwise} />}
+          variant="primary"
+          isLoading={busy}
+          isDisabled={disabled && !busy}
+          onClick={onReconnect}
+        />
+      </div>
+      <div className={cn('flex flex-wrap gap-2', !unanswered && '-ms-2')}>
+        <Button
+          ref={typeRef}
+          type="button"
+          label={t(`${translationPrefix}.useOtherCredentials`)}
+          variant={unanswered ? 'secondary' : 'ghost'}
+          size="sm"
+          isDisabled={disabled}
+          onClick={onType}
+        />
+        {children}
+      </div>
+    </ConnectorSection>
+  )
+}
+
 interface SubmitProps {
   busy: boolean
   label: string

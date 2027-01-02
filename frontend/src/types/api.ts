@@ -1203,8 +1203,12 @@ export interface SidecarSessionStatus extends SidecarSyncTimes {
   lastSyncError: string | null
   /** Set by providers that can log in again from stored credentials. */
   canReconnect?: boolean
-  /** Set by providers whose login form offers to remember the credentials (CORUM). Never the credentials. */
+  /** Set by providers whose login form offers to remember the credentials (CORUM, Fortuneo). Never the credentials. */
   credentialsRemembered?: boolean
+  /** The login is remembered, even without its password (Fortuneo): a blank one reuses it. Never the login. */
+  loginRemembered?: boolean
+  /** Fortuneo: the last attempt with the stored password has had no answer; another takes a click. */
+  reconnectUnanswered?: boolean
   /** Present and true on Picsou Desktop where native OS WebView login is available. */
   webviewLoginSupported?: boolean
 }
@@ -1566,7 +1570,10 @@ export type BourseDirectErrorCode =
 
 export type BourseDirectAuthInitResponse = SidecarAuthInitResponse
 
-export type FortuneoSessionStatus = SidecarSessionStatusOf<FortuneoErrorCode, SessionExpiry>
+export type FortuneoSessionStatus = SidecarSessionStatusOf<
+  FortuneoErrorCode,
+  SessionExpiry & { credentialsRemembered: boolean; loginRemembered: boolean; reconnectUnanswered: boolean }
+>
 
 export type FortuneoErrorCode =
   | 'INVALID_CREDENTIALS'

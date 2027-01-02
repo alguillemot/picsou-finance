@@ -29,6 +29,12 @@ pub struct SessionStatusResponse {
     /// AMEX on server and Docker installs only: whether the member stored a login that lets the
     /// sync log in again by itself. Never the login or the password.
     pub auto_reconnect: Option<bool>,
+    /// Fortuneo only: whether the login and the password are stored, for a one-click reconnection.
+    pub credentials_remembered: Option<bool>,
+    /// Fortuneo only: whether the login is, so that only the password is asked for. Never the login.
+    pub login_remembered: Option<bool>,
+    /// Fortuneo only: whether the last attempt with the stored password has had no answer.
+    pub reconnect_unanswered: Option<bool>,
 }
 
 impl SessionStatusResponse {
@@ -43,6 +49,9 @@ impl SessionStatusResponse {
             last_sync_error: None,
             webview_login_supported: None,
             auto_reconnect: None,
+            credentials_remembered: None,
+            login_remembered: None,
+            reconnect_unanswered: None,
         }
     }
 
@@ -57,6 +66,9 @@ impl SessionStatusResponse {
             last_sync_error: session.last_sync_error,
             webview_login_supported: None,
             auto_reconnect: None,
+            credentials_remembered: None,
+            login_remembered: None,
+            reconnect_unanswered: None,
         }
     }
 

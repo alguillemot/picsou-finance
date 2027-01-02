@@ -2579,6 +2579,16 @@
       "noSession": "Keine aktive Sitzung",
       "sessionActive": "Aktive Sitzung",
       "scope": "Synchronisiert Positionen, Einstandspreis, Kurs, Bewertung und Bargeld für PEA-, Wertpapier- und Girokonten sowie aktuelle Transaktionen.",
+      "remember": "Meine Zugangsdaten speichern (verschlüsselt)",
+      "credentialsRemembered": "Zugangsdaten gespeichert (verschlüsselt): Zum erneuten Verbinden wird nur der Einmalcode abgefragt. Trennen, um sie zu löschen.",
+      "reconnect": "Erneut verbinden",
+      "reconnectHint": "Deine Zugangsdaten sind gespeichert. Fortuneo schickt dir einen Einmalcode.",
+      "useOtherCredentials": "Andere Zugangsdaten verwenden",
+      "useRememberedCredentials": "Gespeicherte Zugangsdaten verwenden",
+      "forgetCredentials": "Meine Zugangsdaten löschen",
+      "rememberedIdentifier": "Login gespeichert",
+      "useAnotherIdentifier": "Anderen Login verwenden",
+      "backToRememberedIdentifier": "Gespeicherten Login verwenden",
       "errors": {
         "tooManyAttempts": "Zu viele Versuche. Bitte warten.",
         "invalidCredentials": "Ungültige Fortuneo-Zugangsdaten.",
@@ -2589,7 +2599,10 @@
         "portfolioIncomplete": "Fortuneo hat ein unvollständiges Portfolio geliefert. Deine vorhandenen Daten wurden nicht verändert.",
         "formatChanged": "Fortuneo hat sein Portfolioformat geändert. Deine vorhandenen Daten wurden nicht verändert.",
         "invalidData": "Fortuneo hat widersprüchliche Portfoliodaten geliefert. Deine vorhandenen Daten wurden nicht verändert.",
-        "serverError": "Fortuneo konnte nicht erreicht werden. Bitte erneut versuchen."
+        "serverError": "Fortuneo konnte nicht erreicht werden. Bitte erneut versuchen.",
+        "reconnectUnanswered": "Fortuneo hat nicht geantwortet. Versuche noch einmal, dich zu verbinden. Falls sich dein Passwort geändert hat, gib das neue ein.",
+        "passwordForgotten": "Fortuneo hat zweimal hintereinander nicht geantwortet. Picsou hat dein Passwort gelöscht, damit dein Konto nicht gesperrt wird. Gib es unten erneut ein.",
+        "reconnectInProgress": "Eine Anmeldung bei Fortuneo läuft bereits."
       }
     },
     "bnp": {
@@ -3744,7 +3757,7 @@
     "fortuneo": {
       "title": "Fortuneo",
       "body": "Melde dich nach der Einrichtung mit deinen Fortuneo-Zugangsdaten und dem 6-stelligen Sicherheitscode an.",
-      "tip": "Picsou speichert nur eine verschlüsselte Sitzung. Passwort und 2FA-Code werden nie gespeichert. Importierte Konten bleiben ihrem PEA-, Wertpapier- oder Girokonto zugeordnet.",
+      "tip": "Picsou speichert nur eine verschlüsselte Sitzung und, wenn du es möchtest, deine Kennung und dein Passwort verschlüsselt. Der 2FA-Code wird nie gespeichert. Importierte Konten bleiben ihrem PEA-, Wertpapier- oder Girokonto zugeordnet.",
       "cta": "Fortuneo aktivieren",
       "skip": "Fortuneo nicht aktivieren"
     },

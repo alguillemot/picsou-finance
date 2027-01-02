@@ -718,7 +718,11 @@ impl ConnectionRemoval for SyncConnectionRemoval {
             }
             K::Bourso => delete_sidecar(&state, &mut *conn, SidecarBank::Bourso, member_id).await?,
             K::Fortuneo => {
-                delete_sidecar(&state, &mut *conn, SidecarBank::Fortuneo, member_id).await?
+                let removed =
+                    delete_sidecar(&state, &mut *conn, SidecarBank::Fortuneo, member_id).await?;
+                // After the removal is recorded: a login being answered checks it, then keeps nothing.
+                connectors::fortuneo::forget_member(&state, member_id);
+                removed
             }
             K::Corum => delete_sidecar(&state, &mut *conn, SidecarBank::Corum, member_id).await?,
             K::Bnp => {

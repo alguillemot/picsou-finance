@@ -987,7 +987,7 @@ class PageFetchTest(unittest.IsolatedAsyncioTestCase):
 
 class AuthenticationOutcomeTest(unittest.IsolatedAsyncioTestCase):
     async def test_slow_login_is_not_reported_as_invalid_credentials(self):
-        from main import InitiateRequest, initiate
+        from main import PASSWORD_FATE_HEADER, InitiateRequest, initiate
 
         field = AsyncMock()
         page = AsyncMock()
@@ -1013,6 +1013,118 @@ class AuthenticationOutcomeTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(raised.exception.status_code, 502)
         self.assertEqual(raised.exception.detail, "UPSTREAM_UNAVAILABLE")
+        # Fortuneo may have refused the password: the backend must not be told otherwise.
+        self.assertNotIn(PASSWORD_FATE_HEADER, raised.exception.headers or {})
+
+    async def test_a_failure_says_how_far_the_password_went(self):
+        from main import PASSWORD_FATE_HEADER, InitiateRequest, initiate
+
+        lost = PlaywrightError("page closed")
+        cases = [
+            # (fields found, outcome of the login, what reading the API key does, header)
+            ([None], None, None, "not-submitted"),
+            ([AsyncMock(), None], None, None, "not-submitted"),
+            (lost, None, None, "not-submitted"),
+            ([AsyncMock(), AsyncMock(), None], None, None, "not-submitted"),
+            ([AsyncMock(), AsyncMock(), AsyncMock()], lost, None, None),
+            ([AsyncMock(), AsyncMock(), AsyncMock()], RuntimeError("unexpected"), None, None),
+            ([AsyncMock(), AsyncMock(), AsyncMock()], ["success"], lost, "accepted"),
+        ]
+        for fields, outcome, api_key, expected in cases:
+            manager = MagicMock()
+            manager.start = AsyncMock(return_value=AsyncMock())
+            with (
+                self.subTest(expected=expected, outcome=outcome),
+                patch("main.async_playwright", return_value=manager),
+                patch("main._attach_client_id_capture", return_value={"value": None}),
+                patch("main._first_visible", new=AsyncMock(side_effect=fields)),
+                patch("main._dismiss_cookie_consent", new=AsyncMock()),
+                patch("main._wait_for_login_outcome", new=AsyncMock(side_effect=outcome)),
+                patch("main._capture_api_key", new=AsyncMock(side_effect=api_key)),
+                patch("main._close_resources", new=AsyncMock()),
+                self.assertRaises(HTTPException) as raised,
+            ):
+                await initiate(InitiateRequest(login="user", password="secret"))
+            headers = raised.exception.headers or {}
+            self.assertEqual(headers.get(PASSWORD_FATE_HEADER), expected)
+
+    async def test_a_form_too_slow_to_show_is_answered_before_the_backend_gives_up(self):
+        from main import PASSWORD_FATE_HEADER, InitiateRequest, initiate
+
+        async def never(*_):
+            await asyncio.sleep(3600)
+
+        manager = MagicMock()
+        manager.start = AsyncMock(return_value=AsyncMock())
+        with (
+            patch("main.BEFORE_SUBMIT_TIMEOUT_SECONDS", 0.01),
+            patch("main.async_playwright", return_value=manager),
+            patch("main._attach_client_id_capture", return_value={"value": None}),
+            patch("main._first_visible", new=never),
+            patch("main._close_resources", new=AsyncMock()) as closed,
+            self.assertRaises(HTTPException) as raised,
+        ):
+            await initiate(InitiateRequest(login="user", password="secret"))
+
+        self.assertEqual(raised.exception.detail, "UPSTREAM_UNAVAILABLE")
+        self.assertEqual(raised.exception.headers, {PASSWORD_FATE_HEADER: "not-submitted"})
+        closed.assert_awaited_once()
+
+    async def test_the_deadline_never_cancels_a_fill(self):
+        from main import PASSWORD_FATE_HEADER, SUBMIT_BUTTON_SELECTORS, InitiateRequest, initiate
+
+        filled = []
+
+        async def slow_fill(value, timeout):
+            await asyncio.sleep(0.05)
+            filled.append((value, timeout))
+
+        field = AsyncMock()
+        field.fill = slow_fill
+
+        async def find(_page, selectors, _timeout):
+            if selectors is SUBMIT_BUTTON_SELECTORS:
+                await asyncio.sleep(3600)
+            return field
+
+        manager = MagicMock()
+        manager.start = AsyncMock(return_value=AsyncMock())
+        with (
+            patch("main.BEFORE_SUBMIT_TIMEOUT_SECONDS", 0.03),
+            patch("main.async_playwright", return_value=manager),
+            patch("main._attach_client_id_capture", return_value={"value": None}),
+            patch("main._first_visible", new=find),
+            patch("main._dismiss_cookie_consent", new=AsyncMock()),
+            patch("main._close_resources", new=AsyncMock()),
+            self.assertRaises(HTTPException) as raised,
+        ):
+            await initiate(InitiateRequest(login="user", password="secret"))
+
+        self.assertEqual(filled, [("user", 5_000), ("secret", 5_000)])
+        # The deadline still holds for what follows.
+        self.assertEqual(raised.exception.headers, {PASSWORD_FATE_HEADER: "not-submitted"})
+
+    async def test_a_failed_fill_never_logs_the_value(self):
+        from main import PASSWORD_FATE_HEADER, InitiateRequest, initiate
+
+        password_field = AsyncMock()
+        password_field.fill.side_effect = PlaywrightTimeoutError('Call log: - fill("typed-secret")')
+        manager = MagicMock()
+        manager.start = AsyncMock(return_value=AsyncMock())
+        with (
+            patch("main.async_playwright", return_value=manager),
+            patch("main._attach_client_id_capture", return_value={"value": None}),
+            patch("main._first_visible", new=AsyncMock(side_effect=[AsyncMock(), password_field])),
+            patch("main._dismiss_cookie_consent", new=AsyncMock()),
+            patch("main._close_resources", new=AsyncMock()),
+            self.assertLogs("fortuneo-auth", "WARNING") as logs,
+            self.assertRaises(HTTPException) as raised,
+        ):
+            await initiate(InitiateRequest(login="user", password="typed-secret"))
+
+        self.assertEqual(raised.exception.detail, "UPSTREAM_UNAVAILABLE")
+        self.assertEqual(raised.exception.headers, {PASSWORD_FATE_HEADER: "not-submitted"})
+        self.assertNotIn("typed-secret", "".join(logs.output))
 
 
 class LoginSubmitTest(unittest.IsolatedAsyncioTestCase):
@@ -1058,7 +1170,7 @@ class LoginSubmitTest(unittest.IsolatedAsyncioTestCase):
 
         await self._initiate(submit, password_field, dismiss)
 
-        password_field.press.assert_awaited_once_with("Enter")
+        password_field.press.assert_awaited_once_with("Enter", timeout=5_000, no_wait_after=True)
 
     async def test_the_click_does_not_wait_for_the_navigation_it_starts(self):
         submit, password_field, dismiss = AsyncMock(), AsyncMock(), AsyncMock()

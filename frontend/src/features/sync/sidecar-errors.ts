@@ -74,6 +74,11 @@ const ERROR_MESSAGE_SUFFIXES: Record<string, string> = {
   UPSTREAM_FORMAT_CHANGED: 'formatChanged',
   INVALID_DATA: 'invalidData',
   UPSTREAM_UNAVAILABLE: 'serverError',
+  /** A reconnection with remembered credentials got no answer (Fortuneo): once, then twice in a row. */
+  RECONNECT_UNANSWERED: 'reconnectUnanswered',
+  PASSWORD_FORGOTTEN: 'passwordForgotten',
+  /** Another tab is already reconnecting. */
+  RECONNECT_IN_PROGRESS: 'reconnectInProgress',
 }
 
 interface Translate {

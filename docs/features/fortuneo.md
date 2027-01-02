@@ -26,7 +26,7 @@ Supported data:
 Out of scope:
 
 - transfers or trading actions;
-- storing plaintext credentials or one-time codes;
+- storing plaintext credentials, or one-time codes in any form;
 - claiming history older than the provider makes available;
 - guessing balances, instruments or partial portfolios.
 
@@ -67,8 +67,9 @@ submits the provider login form and returns either:
 
 `POST /api/fortuneo/auth/complete` consumes the pending context and the one-time
 code. Pending contexts are single-use, expire quickly and are removed on
-failure. Credentials and one-time codes are never returned by the API, written
-to logs or persisted.
+failure. Credentials and one-time codes are never returned by the API or written
+to logs. One-time codes are never persisted, credentials only when the member asks
+(see [Remembered credentials](#remembered-credentials)).
 
 If neither the authenticated page nor the one-time-code form appears before the
 login deadline, the attempt is reported as an upstream availability failure.
@@ -93,8 +94,48 @@ work starts. Scheduled syncs then reuse only valid stored sessions. Provider
 rejections are mapped to stable error codes so the frontend can distinguish
 reconnect, retry and investor-profile actions.
 
-The backend rate-limits initiate and complete endpoints separately from normal
+The backend rate-limits initiate, reconnect and complete endpoints separately from normal
 API traffic. Its standard CSRF, authorization and ownership checks still apply.
+
+### Remembered credentials
+
+A session lives a few minutes. A member who ticks "Remember my credentials" (unticked by
+default) reconnects with one click, then the one-time code:
+`POST /api/fortuneo/auth/reconnect` answers like `initiate`. The scheduled sync never calls it.
+
+`sidecar_session.encrypted_credentials` holds the login and the password (AES-256-GCM), written
+with the session once the login succeeded, code included. `connectors/sidecar/remembered.rs`
+owns the rules:
+
+| Event | Password | Login |
+|---|---|---|
+| Fortuneo refuses the password | forgotten | kept |
+| No answer after the password was sent, first time | kept | kept |
+| No answer, second time in a row | forgotten | kept |
+| Failure before the password was sent (site or sidecar down) | kept, not counted | kept |
+| Code form reached (even if the code is then wrong) | kept, count reset | kept |
+| Another password accepted for that login, code not entered yet | forgotten | kept |
+| "Forget my credentials", or disconnecting | forgotten | forgotten |
+| Successful sign-in with the box unticked | forgotten | forgotten |
+| Successful sign-in with the box ticked | replaced | replaced |
+
+Typing the stored password in the form counts as an attempt with it. A member has one sign-in under
+way at a time, typed or not: another one gets `RECONNECT_IN_PROGRESS` and sends nothing. It runs to
+its end even if the browser tab is closed.
+
+If Picsou restarts between the password and the code, the sign-in has to start again
+(`AUTH_ATTEMPT_EXPIRED`) and what is remembered stays. When nothing was remembered yet, that sign-in
+succeeds and keeps nothing: the box has to be ticked again.
+
+With both remembered, the screen shows "Reconnect" and no form until the member asks to type other
+credentials. With only the login left, the form asks for the password alone; an empty `login` in `initiate`
+reuses the remembered one. The status says `credentialsRemembered`, `loginRemembered` and
+`reconnectUnanswered`, never a value. After a first silence, the panel opened from "Sync all" shows the
+message and sends nothing: the second attempt always takes a click, even once the page was reloaded.
+
+Known limit: the sidecar cannot yet recognise a refusal, because the text Fortuneo shows then is
+not known. A changed password therefore costs two attempts before it is forgotten. The reasons
+are in the [ADR addendum](../decisions/2026-07-26-fortuneo-isolated-atomic-history-sync.md#addendum-2026-12-29-credentials-remembered-at-the-members-request).
 
 ## Account discovery and mapping
 

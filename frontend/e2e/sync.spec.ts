@@ -98,7 +98,7 @@ test.describe('Connections page', () => {
     await page.getByRole('link', { name: 'Fortuneo', exact: true }).click()
 
     // With no session the panel opens on its sign-in form, which says so: no "no session" line.
-    await expect(page.getByLabel('Identifiant')).toBeVisible()
+    await expect(page.getByLabel('Identifiant', { exact: true })).toBeVisible()
     await expect(page.getByText(/Invalid input|syncStatus|ZodError/)).toHaveCount(0)
   })
 

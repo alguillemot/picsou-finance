@@ -25,7 +25,8 @@ snapshots without issuing one database query per ticker and day.
    Playwright sidecar, built as a Chromium-only non-root container.
 2. Keep the login, password and OTP ephemeral. Persist only opaque browser
    storage state, encrypted by the Java backend, and never log credentials,
-   account identifiers or financial payloads.
+   account identifiers or financial payloads. Amended for members who ask for it: see
+   [the addendum](#addendum-2026-12-29-credentials-remembered-at-the-members-request).
 3. Bind each pending authentication process to the member that initiated it.
    Completing another member's process is rejected before session persistence.
 4. Treat the legacy portfolio summary as the authoritative snapshot for
@@ -141,7 +142,43 @@ query amplification of a nested date/ticker loop.
   column, so no row qualifies while it is built — a plain `CREATE INDEX` is one
   heap scan on a single-family database during an upgrade that has already
   stopped the previous container.
-- Credentials and OTPs are never persisted, and sync failures leave imported
+- OTPs are never persisted, credentials only at the member's request (addendum), and sync failures leave imported
   accounts, holdings, transactions and history unchanged.
 - Sidecar, backend, frontend and end-to-end suites cover deterministic contract,
   lifecycle, reconciliation and navigation behavior.
+
+## Addendum (2026-12-29): credentials remembered at the member's request
+
+A Fortuneo session lives a few minutes, so almost every manual sync starts with a full sign-in
+(#1756). The sign-in form offers an unticked "Remember my credentials" box. Ticked, the login and
+the password are stored encrypted in `sidecar_session.encrypted_credentials`, and reconnecting is
+one click, then the one-time code. The rest of point 2 stands: the code is never stored, and a
+member who does not tick the box has nothing kept.
+
+1. **Only on the member's click.** A scheduled sync never signs in again: it would send a code
+   nobody asked for.
+2. **Stored after a successful login only, code included.** Until the code arrives, the credentials
+   wait in the backend's memory, ten minutes at most, bound to the member who typed them. If the
+   backend restarts before the code, that sign-in has to start again when credentials are
+   remembered: completing it would erase them, since the member's choice is lost.
+3. **A password is not sent again and again.** One Fortuneo refuses is forgotten at once. The
+   sidecar has no confirmed sign of a refusal, though: a refused password looks like a page that
+   never answers. So an attempt that sent the password and got no answer is counted, and the second
+   in a row forgets the password. The count is stored before the password is sent, so an attempt cut
+   short by a restart counts, and so does typing the stored password again. Reaching the code proves the password right and resets
+   the count. One sign-in at a time per member, so the password is never sent twice at once. A
+   failure before the password was sent is not counted: the sidecar says so in the
+   `X-Picsou-Login-Password` header (`not-submitted`, or `accepted` for a failure after Fortuneo
+   accepted the password), within a deadline shorter than the backend's own. A missing
+   header counts, so an older sidecar image errs on the safe side.
+4. **Forgetting the password keeps the login**, which did sign in once: the member only types the new
+   password. "Forget my credentials", disconnecting, and a sign-in with the box unticked delete both.
+5. **The status holds three booleans** (`credentialsRemembered`, `loginRemembered`,
+   `reconnectUnanswered`), never a value. The last one keeps the second attempt to a click of its own.
+
+Alternatives: remembering the login only, as Caisse d'Epargne does, stores no password but leaves it
+to type every time. Forgetting the password after the first silence protects the account a little
+more, but one slow page would then cost the member what they asked for.
+
+Trade-off accepted: for members who opt in, a leak of both the database and
+`CRYPTO_ENCRYPTION_KEY` exposes the password. The one-time code still stands in the way.

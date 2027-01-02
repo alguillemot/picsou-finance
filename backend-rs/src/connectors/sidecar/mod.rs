@@ -11,6 +11,7 @@ pub mod keypad;
 pub mod pending;
 pub mod plans;
 pub mod portfolio;
+pub mod remembered;
 pub mod remote_view;
 pub mod removals;
 pub mod savings;

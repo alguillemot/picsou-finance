@@ -377,7 +377,7 @@ export function useProviderClear(id: SidecarProviderId): UseMutationResult<unkno
 /**
  * Logs in again from the credentials stored at the last login, answering like
  * `useProviderInitiate`. A provider with no such login rejects: callers gate on
- * the status' `canReconnect`.
+ * the status' `canReconnect` or `credentialsRemembered`.
  */
 export function useProviderReconnect(id: SidecarProviderId): UseMutationResult<SidecarAuthInitResponse, Error, void> {
   const { queryKey, reconnect } = entryOf(id)

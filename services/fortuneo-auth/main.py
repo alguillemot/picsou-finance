@@ -186,6 +186,16 @@ OTP_SUBMIT_BUTTON_SELECTORS = [
     'button[type="submit"]',
 ]
 LOGIN_FORM_TIMEOUT_MS = 15_000
+# Tells the backend what a failed /initiate says about the password. "not-submitted": Fortuneo
+# never saw it. "accepted": it did, and something failed later. Without the header Fortuneo may
+# have refused it, which this sidecar cannot tell from a slow page.
+PASSWORD_FATE_HEADER = "X-Picsou-Login-Password"
+# From the browser's launch to the click that sends the password. The backend waits for all of
+# /initiate, so that a page too slow to show its form is always answered as "not-submitted".
+BEFORE_SUBMIT_TIMEOUT_SECONDS = 40
+FILL_TIMEOUT_MS = 5_000
+# Per selector: the form is there already, and all of them have to fit before the deadline.
+SUBMIT_BUTTON_TIMEOUT_MS = 3_000
 LOGIN_RESULT_TIMEOUT_SECONDS = 15
 OTP_RESULT_TIMEOUT_SECONDS = 15
 
@@ -908,44 +918,63 @@ async def initiate(req: InitiateRequest) -> dict:
     pw: Playwright | None = None
     browser: Browser | None = None
     context: BrowserContext | None = None
+    fate = {PASSWORD_FATE_HEADER: "not-submitted"}
     try:
+        # Outside the deadline: a start cut short would leave a driver nobody stops.
         pw = await async_playwright().start()
-        browser = await pw.chromium.launch(headless=True)
-        context = await browser.new_context(locale="fr-FR")
-        client_id_holder = _attach_client_id_capture(context)
-        page = await context.new_page()
-        await page.goto(LOGIN_URL, wait_until="domcontentloaded", timeout=30_000)
+        async with asyncio.timeout(BEFORE_SUBMIT_TIMEOUT_SECONDS) as deadline:
+            browser = await pw.chromium.launch(headless=True)
+            context = await browser.new_context(locale="fr-FR")
+            client_id_holder = _attach_client_id_capture(context)
+            page = await context.new_page()
+            await page.goto(LOGIN_URL, wait_until="domcontentloaded", timeout=30_000)
 
-        # The SPA renders the login form client-side after redirecting through
-        # /mon-espace -- domcontentloaded fires well before it exists, so the
-        # first lookup needs a much longer timeout than the short polling
-        # checks used elsewhere (confirmed empirically: a real page needed
-        # several seconds past domcontentloaded, not the default 800ms).
-        login_field = await _first_visible(page, LOGIN_FIELD_SELECTORS, LOGIN_FORM_TIMEOUT_MS)
-        password_field = await _first_visible(page, PASSWORD_FIELD_SELECTORS, LOGIN_FORM_TIMEOUT_MS)
-        if login_field is None or password_field is None:
-            raise HTTPException(status_code=502, detail="UPSTREAM_FORMAT_CHANGED")
-        await _dismiss_cookie_consent(page)
-        await login_field.fill(req.login)
-        await password_field.fill(req.password)
+            # The SPA renders the login form client-side after redirecting through
+            # /mon-espace -- domcontentloaded fires well before it exists, so the
+            # first lookup needs a much longer timeout than the short polling
+            # checks used elsewhere (confirmed empirically: a real page needed
+            # several seconds past domcontentloaded, not the default 800ms).
+            login_field = await _first_visible(page, LOGIN_FIELD_SELECTORS, LOGIN_FORM_TIMEOUT_MS)
+            if login_field is None:
+                # At once: looking for the password field too would outlast the deadline.
+                raise HTTPException(status_code=502, detail="UPSTREAM_FORMAT_CHANGED")
+            password_field = await _first_visible(page, PASSWORD_FIELD_SELECTORS, LOGIN_FORM_TIMEOUT_MS)
+            if password_field is None:
+                raise HTTPException(status_code=502, detail="UPSTREAM_FORMAT_CHANGED")
+            await _dismiss_cookie_consent(page)
+            # Never cancelled: Playwright would log the error of an abandoned fill, value included.
+            form_deadline = deadline.when()
+            deadline.reschedule(None)
+            try:
+                await login_field.fill(req.login, timeout=FILL_TIMEOUT_MS)
+                await password_field.fill(req.password, timeout=FILL_TIMEOUT_MS)
+            except PlaywrightError as exc:
+                # Playwright's message repeats the value it was filling: only its type may be logged,
+                # and `from None` keeps it out of any traceback.
+                log.warning("Fortuneo login form could not be filled (type=%s)", type(exc).__name__)
+                raise HTTPException(status_code=502, detail="UPSTREAM_UNAVAILABLE") from None
+            deadline.reschedule(form_deadline)
 
-        submit = await _first_visible(page, SUBMIT_BUTTON_SELECTORS, LOGIN_FORM_TIMEOUT_MS)
-        if submit is None:
-            raise HTTPException(status_code=502, detail="UPSTREAM_FORMAT_CHANGED")
-        # The consent banner can render after the form (late TrustCommander
-        # load): dismiss it again, and fall back to Enter if it still covers
-        # the button. no_wait_after keeps the timeout on the click itself: a
-        # click that went through but whose navigation is slow must not be
-        # submitted a second time.
-        await _dismiss_cookie_consent(page)
+            submit = await _first_visible(page, SUBMIT_BUTTON_SELECTORS, SUBMIT_BUTTON_TIMEOUT_MS)
+            if submit is None:
+                raise HTTPException(status_code=502, detail="UPSTREAM_FORMAT_CHANGED")
+            # The consent banner can render after the form (late TrustCommander
+            # load): dismiss it again, and fall back to Enter if it still covers
+            # the button. no_wait_after keeps the timeout on the click itself: a
+            # click that went through but whose navigation is slow must not be
+            # submitted a second time.
+            await _dismiss_cookie_consent(page)
+        fate = {}
         try:
             await submit.click(timeout=10_000, no_wait_after=True)
         except PlaywrightTimeoutError:
             if await password_field.is_visible():
                 log.info("Fortuneo submit button covered; submitting with Enter")
-                await password_field.press("Enter")
+                await password_field.press("Enter", timeout=5_000, no_wait_after=True)
 
         outcome = await _wait_for_login_outcome(page, client_id_holder, LOGIN_RESULT_TIMEOUT_SECONDS)
+        if outcome != "timeout":
+            fate = {PASSWORD_FATE_HEADER: "accepted"}
 
         if outcome == "otp":
             await _pending.put_or_raise(process_id, {
@@ -981,19 +1010,24 @@ async def initiate(req: InitiateRequest) -> dict:
         # is not proof that Fortuneo rejected valid credentials, so report an
         # upstream availability failure and let the user retry honestly.
         raise HTTPException(status_code=502, detail="UPSTREAM_UNAVAILABLE")
-    except HTTPException:
+    except HTTPException as exc:
         # Both success paths above return before this point, so a stored
         # pending context never reaches this handler.
         await _close_resources(context, browser, pw)
+        exc.headers = {**(exc.headers or {}), **fate}
         raise
+    except TimeoutError as exc:
+        await _close_resources(context, browser, pw)
+        log.warning("Fortuneo login form took too long")
+        raise HTTPException(status_code=502, detail="UPSTREAM_UNAVAILABLE", headers=fate) from exc
     except PlaywrightError as exc:
         await _close_resources(context, browser, pw)
         log.warning("Fortuneo authentication initiation failed", exc_info=True)
-        raise HTTPException(status_code=502, detail="UPSTREAM_UNAVAILABLE") from exc
+        raise HTTPException(status_code=502, detail="UPSTREAM_UNAVAILABLE", headers=fate) from exc
     except Exception as exc:
         await _close_resources(context, browser, pw)
         log.exception("Unexpected Fortuneo authentication initiation failure")
-        raise HTTPException(status_code=500, detail="INTERNAL_ERROR") from exc
+        raise HTTPException(status_code=500, detail="INTERNAL_ERROR", headers=fate) from exc
 
 
 @app.post("/complete", response_model=SessionResponse)

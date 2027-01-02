@@ -120,8 +120,8 @@ pub async fn sync(state: &AppState, member_id: i64) -> Result<Vec<RevolutAccount
     {
         Ok(response) => response,
         Err(CallError::Unauthorized(error)) => return Err(JobError::Sync(error)),
-        Err(CallError::Timeout) => return Err(sync_error("REVOLUT_TIMEOUT")),
-        Err(CallError::Unreachable) => return Err(sync_error(NO_RESPONSE)),
+        Err(CallError::Timeout { .. }) => return Err(sync_error("REVOLUT_TIMEOUT")),
+        Err(CallError::Unreachable { .. }) => return Err(sync_error(NO_RESPONSE)),
         Err(CallError::Transport(detail)) => {
             return Err(unexpected(format!("revolut-auth sidecar /sync: {detail}")));
         }

@@ -33,6 +33,7 @@ Picsou stores sensitive credentials in PostgreSQL: crypto exchange API keys/secr
 | Crédit Mutuel Épargne Salariale login and password (JSON), stored at every login | `SidecarSession` | `sidecar_session.encrypted_credentials` (`bank = 'CMES'`) | V117, moved by V142 |
 | CIC login and password (JSON), stored at every login | `SidecarSession` | `sidecar_session.encrypted_credentials` (`bank = 'CIC'`) | V121, moved by V142 |
 | CORUM login and password (JSON), opt-in ("Remember my credentials"), NULL otherwise | `SidecarSession` | `sidecar_session.encrypted_credentials` (`bank = 'CORUM'`) | V127, moved by V142 |
+| Fortuneo login and password (JSON), opt-in ("Remember my credentials"), NULL otherwise; the login alone once the password was forgotten | `SidecarSession` | `sidecar_session.encrypted_credentials` (`bank = 'FORTUNEO'`) | V189 (2026-12-29) |
 | Caisse d'Epargne identifier of the last successful login (JSON, no password), NULL until then | `SidecarSession` | `sidecar_session.encrypted_credentials` (`bank = 'CAISSE_EPARGNE'`) | V145 (2026-11-09) |
 | Banque Populaire identifier of the last successful login (JSON, no password), NULL until then | `SidecarSession` | `sidecar_session.encrypted_credentials` (`bank = 'BANQUE_POPULAIRE'`) | V148 (2026-11-09) |
 | Caisse d'Epargne and Banque Populaire session cookies (no password is stored for either) | `SidecarSession` | `sidecar_session.session_state` (`bank IN ('CAISSE_EPARGNE', 'BANQUE_POPULAIRE')`) | V109 / V134, moved by V142 / V147 |

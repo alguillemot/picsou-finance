@@ -24,12 +24,12 @@ use axum::response::{IntoResponse, Response};
 use chrono::{DateTime, Utc};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
 
 use self::adapter::{Portfolio, Snapshot};
 use self::life::Outcome;
 use super::seams::{ScpiFundOutcome, ScpiProvider, SyncedFund};
 use super::sidecar::flow::non_blank;
+use super::sidecar::remembered::Credentials;
 use super::sidecar::session;
 use super::sidecar::template::error;
 use super::sidecar::web::consume;
@@ -177,7 +177,7 @@ pub async fn authenticate(
         "CORUM did not return a session",
     )?;
     let credentials = if remember {
-        Some(state.crypto.encrypt(&credentials_json(login, password))?)
+        Some(Credentials::new(login, password).encrypt(state)?)
     } else {
         None
     };
@@ -208,23 +208,6 @@ pub async fn authenticate(
     let status = get_status(state, member_id).await?;
     template().submit(state, job)?;
     Ok(status)
-}
-
-/// The login and password as the JSON \`parse_credentials\` reads back; encrypted before storage.
-fn credentials_json(login: &str, password: &str) -> String {
-    json!({ "login": login, "password": password }).to_string()
-}
-
-/// A damaged value (malformed, blank login or password) is refused, never replayed as empty.
-fn parse_credentials(plain: &str) -> Option<(String, String)> {
-    let node: Value = serde_json::from_str(plain).ok()?;
-    let text = |key: &str| match node.get(key) {
-        Some(Value::String(s)) => s.clone(),
-        Some(Value::Null) | None => String::new(),
-        Some(other) => other.to_string(),
-    };
-    let (login, password) = (text("login"), text("password"));
-    (!login.trim().is_empty() && !password.trim().is_empty()).then_some((login, password))
 }
 
 pub async fn queue_sync(state: &AppState, member_id: i64) -> AppResult<StatusResponse> {
@@ -279,7 +262,7 @@ async fn reauthenticate_and_fetch(state: &AppState, job: &SyncJob) -> JobResult<
         return Err(expired("CORUM session expired").into());
     };
     let decrypted = state.crypto.decrypt(&encrypted);
-    let Some((login, password)) = decrypted.as_deref().ok().and_then(parse_credentials) else {
+    let Some(stored) = decrypted.as_deref().ok().and_then(Credentials::parse) else {
         // Only the type: neither the stored value nor what it decrypted to belongs in a log.
         let kind = if decrypted.is_err() {
             "CryptoException"
@@ -304,7 +287,7 @@ async fn reauthenticate_and_fetch(state: &AppState, job: &SyncJob) -> JobResult<
         )
         .into());
     }
-    let new_state = adapter::authenticate(state, &login, &password)
+    let new_state = adapter::authenticate(state, &stored.login, &stored.password)
         .await?
         .filter(|s| !s.trim().is_empty())
         .ok_or_else(|| error(SidecarErrorCode::InvalidData, "CORUM returned no session"))?;
@@ -568,25 +551,5 @@ impl SyncStrategy for Strategy {
             session.encrypted_credentials = None;
         }
         Ok(())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn credentials_round_trip_and_damaged_ones_are_refused() {
-        let stored = credentials_json("C123", "pa\"ss");
-        assert_eq!(
-            parse_credentials(&stored),
-            Some(("C123".to_owned(), "pa\"ss".to_owned()))
-        );
-        assert_eq!(parse_credentials("not json"), None);
-        assert_eq!(
-            parse_credentials(r#"{"login":"C123","password":" "}"#),
-            None
-        );
-        assert_eq!(parse_credentials(r#"{"password":"x"}"#), None);
     }
 }

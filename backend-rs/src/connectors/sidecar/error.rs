@@ -9,6 +9,29 @@ use http::StatusCode;
 use crate::error::AppError;
 use crate::ledger::sidecar::SidecarErrorCode;
 
+/// What a failed login says about the password it was given.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum PasswordFate {
+    /// Nothing is known: the bank may have refused it. An interrupted login says no more.
+    #[default]
+    Unknown,
+    /// The login failed before the password was sent to the bank.
+    NotSubmitted,
+    /// The bank accepted it, and something failed after that.
+    Accepted,
+}
+
+impl PasswordFate {
+    /// For a request that got no answer: whether the sidecar may have seen it.
+    pub(super) fn of_request(sent: bool) -> Self {
+        if sent {
+            Self::Unknown
+        } else {
+            Self::NotSubmitted
+        }
+    }
+}
+
 /// SyncException: a user-facing message and an optional stable code; renders as a 422.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{message}")]
@@ -18,14 +41,22 @@ pub struct SyncError {
     /// Only the transport knows whether this was an outage. The public fallback
     /// UPSTREAM_UNAVAILABLE also covers malformed data and rejected requests.
     pub(super) transient: bool,
+    /// Only the sidecar saw how far the login went; read by `remembered`.
+    pub(super) password: PasswordFate,
 }
 
 impl SyncError {
+    /// Whether the login failed after the bank accepted the password.
+    pub fn password_accepted(&self) -> bool {
+        self.password == PasswordFate::Accepted
+    }
+
     pub fn new(code: SidecarErrorCode, message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
             code: Some(code.as_str().to_owned()),
             transient: false,
+            password: PasswordFate::Unknown,
         }
     }
 
@@ -34,6 +65,7 @@ impl SyncError {
             message: message.into(),
             code: Some(code.into()),
             transient: false,
+            password: PasswordFate::Unknown,
         }
     }
 
@@ -42,6 +74,7 @@ impl SyncError {
             message: message.into(),
             code: None,
             transient: false,
+            password: PasswordFate::Unknown,
         }
     }
 

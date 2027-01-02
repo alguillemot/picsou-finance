@@ -2579,6 +2579,16 @@
       "noSession": "No hay sesión activa",
       "sessionActive": "Sesión activa",
       "scope": "Sincroniza posiciones, coste medio, cotización, valoración y efectivo de cuentas PEA, de valores y corrientes, además de las transacciones recientes.",
+      "remember": "Recordar mis credenciales (cifradas)",
+      "credentialsRemembered": "Credenciales recordadas (cifradas): para reconectar solo se pide el código de un solo uso. Desconecta para olvidarlas.",
+      "reconnect": "Reconectar",
+      "reconnectHint": "Tus credenciales están guardadas. Fortuneo te enviará un código de un solo uso.",
+      "useOtherCredentials": "Usar otras credenciales",
+      "useRememberedCredentials": "Usar mis credenciales guardadas",
+      "forgetCredentials": "Olvidar mis credenciales",
+      "rememberedIdentifier": "Usuario guardado",
+      "useAnotherIdentifier": "Usar otro usuario",
+      "backToRememberedIdentifier": "Usar el usuario guardado",
       "errors": {
         "tooManyAttempts": "Demasiados intentos. Espera un momento.",
         "invalidCredentials": "Credenciales de Fortuneo no válidas.",
@@ -2589,7 +2599,10 @@
         "portfolioIncomplete": "Fortuneo devolvió una cartera incompleta. Tus datos existentes no se modificaron.",
         "formatChanged": "Fortuneo cambió el formato de la cartera. Tus datos existentes no se modificaron.",
         "invalidData": "Fortuneo devolvió datos de cartera incoherentes. Tus datos existentes no se modificaron.",
-        "serverError": "No se pudo contactar con Fortuneo. Inténtalo de nuevo."
+        "serverError": "No se pudo contactar con Fortuneo. Inténtalo de nuevo.",
+        "reconnectUnanswered": "Fortuneo no ha respondido. Intenta reconectar una vez más. Si tu contraseña ha cambiado, introduce la nueva.",
+        "passwordForgotten": "Fortuneo no ha respondido dos veces seguidas. Picsou ha olvidado tu contraseña para no bloquear tu cuenta. Vuelve a introducirla abajo.",
+        "reconnectInProgress": "Ya hay una conexión a Fortuneo en curso."
       }
     },
     "bnp": {
@@ -3744,7 +3757,7 @@
     "fortuneo": {
       "title": "Fortuneo",
       "body": "Tras la configuración, inicia sesión con tus credenciales de Fortuneo y el código de seguridad de 6 dígitos.",
-      "tip": "Picsou solo guarda una sesión cifrada. La contraseña y el código 2FA nunca se almacenan. Las cuentas importadas permanecen vinculadas a su PEA, cuenta de valores o cuenta corriente.",
+      "tip": "Picsou solo guarda una sesión cifrada y, si lo pides, tu identificador y tu contraseña cifrados. El código 2FA nunca se almacena. Las cuentas importadas permanecen vinculadas a su PEA, cuenta de valores o cuenta corriente.",
       "cta": "Activar Fortuneo",
       "skip": "No activar Fortuneo"
     },

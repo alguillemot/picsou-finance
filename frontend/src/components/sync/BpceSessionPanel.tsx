@@ -1,14 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { Bank, DeviceMobile } from '@phosphor-icons/react'
 import { useTranslation } from "react-i18next"
-import { Button } from "@astryxdesign/core/Button"
-import { Icon } from "@astryxdesign/core/Icon"
 import { Selector } from "@astryxdesign/core/Selector"
 import { Text } from "@astryxdesign/core/Text"
 import { Token } from "@astryxdesign/core/Token"
 import {
-  ConnectorField, ConnectorNote, ConnectorSection, ConnectorSessionActions, ConnectorSignInCancel, ConnectorStatus,
-  ConnectorSubmit, ConnectorWaiting,
+  ConnectorField, ConnectorIdentifier, ConnectorNote, ConnectorSection, ConnectorSessionActions,
+  ConnectorSignInCancel, ConnectorStatus, ConnectorSubmit, ConnectorWaiting,
 } from "./ConnectorControls"
 import { ConnectorKeypad } from "./ConnectorKeypad"
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog"
@@ -470,40 +468,16 @@ export function BpceSessionPanel({
               width="100%"
             />
           )}
-          {useRememberedIdentifier ? (
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="flex items-center gap-1.5">
-                <Icon icon={Bank} size="sm" color="secondary" />
-                <Text>{t(key("rememberedIdentifier"))}</Text>
-              </span>
-              <Button
-                type="button"
-                label={t(key("useAnotherIdentifier"))}
-                variant="ghost"
-                size="sm"
-                onClick={() => setTypingIdentifier(true)}
-              />
-            </div>
-          ) : (
-            <div className="flex flex-col gap-2">
-              <ConnectorField
-                id={`${fieldIdPrefix}-customer-id`} kind="text" icon={Bank} label={t(key("customerId"))}
-                format={alphanumericIdentifier ? "alphanumeric" : "digits"}
-                value={customerId} onChange={setCustomerId}
-              />
-              {status.data?.remembered === true && (
-                <div className="-ms-2 flex">
-                  <Button
-                    type="button"
-                    label={t(key("backToRememberedIdentifier"))}
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => setTypingIdentifier(false)}
-                  />
-                </div>
-              )}
-            </div>
-          )}
+          <ConnectorIdentifier
+            remembered={status.data?.remembered === true} typing={typingIdentifier}
+            onTypingChange={setTypingIdentifier} icon={Bank} translationPrefix={translationPrefix}
+          >
+            <ConnectorField
+              id={`${fieldIdPrefix}-customer-id`} kind="text" icon={Bank} label={t(key("customerId"))}
+              format={alphanumericIdentifier ? "alphanumeric" : "digits"}
+              value={customerId} onChange={setCustomerId}
+            />
+          </ConnectorIdentifier>
           <ConnectorSubmit
             busy={pending} label={t(key("connect"))} busyLabel={t(key("connecting"))}
             onPress={() => setRegionAttempted(true)}

@@ -371,6 +371,7 @@ pub fn run_60s_cleanups(state: &AppState) {
     crate::connectors::bourso::evict_expired_pending_logins(state);
     crate::connectors::bpce::evict_expired_pending_logins(state);
     crate::connectors::cic::evict_expired_pending_credentials(state);
+    crate::connectors::fortuneo::evict_expired_pending_logins(state);
     crate::connectors::lbp::evict_expired_pending_logins(state);
     crate::connectors::bnp::evict_expired_pending_logins(state);
     crate::connectors::revolut::evict_expired_pending_logins(state);

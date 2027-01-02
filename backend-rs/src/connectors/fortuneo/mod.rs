@@ -15,20 +15,24 @@ use axum::response::{IntoResponse, Response};
 use regex::Regex;
 use serde::Deserialize;
 
-pub use sync::{recover_interrupted_syncs, resync_reporting};
+pub use sync::{
+    evict_expired_pending_logins, forget_member, recover_interrupted_syncs, resync_reporting,
+};
 
+use super::sidecar::remembered::Credentials;
 use super::sidecar::web::{AuthInitResponse, SessionStatusResponse, consume};
 use crate::AppState;
 use crate::auth::Auth;
 use crate::error::AppResult;
 use crate::http::client_ip::ClientIp;
-use crate::http::json::{Errors, Json, Validate};
+use crate::http::json::{Errors, Json, Validate, null_as_false};
 use crate::http::rate_limit::policies;
 use crate::routes::Routes;
 
 pub fn register(routes: &mut Routes) {
     routes
         .post("/api/fortuneo/auth/initiate", initiate)
+        .post("/api/fortuneo/auth/reconnect", reconnect)
         .post("/api/fortuneo/auth/complete", complete)
         .post("/api/fortuneo/sync", sync_now)
         .get("/api/fortuneo/status", status)
@@ -39,16 +43,24 @@ const RATE_LIMITED: &str =
     "Too many Fortuneo authentication attempts. Please wait before retrying.";
 static SIX_DIGITS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\d{6}$").expect("regex"));
 
-#[derive(Debug, Deserialize)]
+/// An empty `login` reuses the remembered one. `remember` (false when absent) stores the credentials
+/// once the login succeeded.
+#[derive(Deserialize)]
 struct InitiateRequest {
     login: Option<String>,
     password: Option<String>,
+    #[serde(default, deserialize_with = "null_as_false")]
+    remember: bool,
 }
 
 impl Validate for InitiateRequest {
     fn validate(&self, e: &mut Errors) {
         let (login, password) = (self.login.as_deref(), self.password.as_deref());
-        e.not_blank("login", login).size("login", login, 0, 100);
+        // Spaces are a typing mistake, not a request for the remembered login.
+        if login.is_some_and(|login| !login.is_empty()) {
+            e.not_blank("login", login);
+        }
+        e.size("login", login, 0, 100);
         e.not_blank("password", password)
             .size("password", password, 0, 100);
     }
@@ -78,11 +90,24 @@ async fn initiate(
     Json(req): Json<InitiateRequest>,
 ) -> AppResult<AxumJson<AuthInitResponse>> {
     consume(&state, &policies::FORTUNEO_AUTH, &ip, RATE_LIMITED)?;
-    let login = req.login.unwrap_or_default();
-    let password = req.password.unwrap_or_default();
+    let credentials = Credentials::new(
+        req.login.unwrap_or_default(),
+        req.password.unwrap_or_default(),
+    );
     Ok(AxumJson(
-        sync::initiate_auth(&state, &login, &password, auth.member_id).await?,
+        sync::initiate_auth(&state, credentials, req.remember, auth.member_id).await?,
     ))
+}
+
+/// Signs in again with the remembered credentials, only because the member asked: Fortuneo sends
+/// a one-time code.
+async fn reconnect(
+    State(state): State<AppState>,
+    auth: Auth,
+    ip: ClientIp,
+) -> AppResult<AxumJson<AuthInitResponse>> {
+    consume(&state, &policies::FORTUNEO_AUTH, &ip, RATE_LIMITED)?;
+    Ok(AxumJson(sync::reconnect(&state, auth.member_id).await?))
 }
 
 async fn complete(
@@ -112,7 +137,7 @@ async fn status(
     Ok(AxumJson(sync::get_status(&state, auth.member_id).await?))
 }
 
-/// Deletes the session state; the imported accounts and history stay.
+/// Deletes the session state and any remembered credentials; the imported accounts and history stay.
 async fn clear(State(state): State<AppState>, auth: Auth) -> AppResult<StatusCode> {
     sync::clear_session(&state, auth.member_id).await?;
     Ok(StatusCode::NO_CONTENT)

@@ -81,6 +81,9 @@ const V32_RECURRING_DUE_MARGIN: &str = include_str!("migrations/V32__recurring_d
 const V33_CARD_SETTLEMENT_DUE_DATE: &str =
     include_str!("migrations/V33__card_settlement_due_date.sql");
 
+const V36_FORTUNEO_STORED_CREDENTIALS: &str =
+    include_str!("migrations/V36__fortuneo_stored_credentials.sql");
+
 /// Metadata table tracking applied SQLite schema migrations.
 pub const HISTORY_TABLE: &str = "picsou_sqlite_migrations";
 
@@ -376,6 +379,13 @@ pub fn migrations() -> Vec<SqliteMigration> {
             sql: V33_CARD_SETTLEMENT_DUE_DATE,
             checksum: sha256_checksum(V33_CARD_SETTLEMENT_DUE_DATE),
             mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "36",
+            description: "fortuneo stored credentials",
+            sql: V36_FORTUNEO_STORED_CREDENTIALS,
+            checksum: sha256_checksum(V36_FORTUNEO_STORED_CREDENTIALS),
+            mode: MigrationMode::TableRebuild,
         },
     ]
 }
@@ -1776,6 +1786,76 @@ mod tests {
         })
         .expect("v31");
         db.verify_schema().expect("schema parity after V31");
+    }
+
+    #[test]
+    fn v36_lets_fortuneo_keep_credentials_and_keeps_existing_rows() {
+        let db = super::super::SqliteDb::open_in_memory().expect("open");
+        let all = migrations();
+        let before_it = all
+            .iter()
+            .position(|m| m.version == "36")
+            .expect("V36 is registered");
+        type Stored = (i64, String, String, Option<String>, Option<String>);
+        let read = |conn: &Connection| -> rusqlite::Result<Vec<Stored>> {
+            conn.prepare(
+                "SELECT id, bank, session_state, encrypted_credentials, last_successful_sync_at
+                   FROM sidecar_session ORDER BY id",
+            )?
+            .query_map([], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+            })?
+            .collect()
+        };
+        db.with_conn(|conn| {
+            assert_eq!(migrate_with(conn, &all[..before_it])?, before_it);
+            conn.execute_batch(
+                "INSERT INTO family_member (id, display_name, is_managed) VALUES (1, 'Bob', 0);
+                 INSERT INTO sidecar_session (bank, member_id, session_state, last_successful_sync_at)
+                     VALUES ('FORTUNEO', 1, 'f', '2018-01-01T00:00:00.000000Z');
+                 INSERT INTO sidecar_session (bank, member_id, session_state, encrypted_credentials)
+                     VALUES ('LINXEA', 1, 'l', 'linxea-enc');
+                 INSERT INTO sidecar_session (bank, member_id, session_state)
+                     VALUES ('SOCIETE_GENERALE', 1, 's');
+                 INSERT INTO sidecar_session (id, bank, member_id, session_state)
+                     VALUES (50, 'SOFIDY', 1, 's');
+                 DELETE FROM sidecar_session WHERE id = 50;",
+            )?;
+            let remember =
+                "UPDATE sidecar_session SET encrypted_credentials = 'enc' WHERE bank = 'FORTUNEO'";
+            assert!(
+                conn.execute(remember, []).is_err(),
+                "the old CHECK refuses Fortuneo credentials"
+            );
+            let before = read(conn)?;
+            assert_eq!(before.len(), 3);
+
+            assert_eq!(migrate_with(conn, &all[..=before_it])?, 1);
+
+            assert_eq!(read(conn)?, before);
+            conn.execute(remember, [])?;
+            assert!(
+                conn.execute(
+                    "UPDATE sidecar_session SET encrypted_credentials = 'enc' WHERE bank = 'SOCIETE_GENERALE'",
+                    [],
+                )
+                .is_err(),
+                "banks without a stored login are still refused"
+            );
+            conn.execute(
+                "INSERT INTO sidecar_session (bank, member_id, session_state) VALUES ('SOFIDY', 1, 's')",
+                [],
+            )?;
+            assert!(
+                conn.last_insert_rowid() > 50,
+                "the id of a deleted row is not reused after the rebuild"
+            );
+            assert!(super::super::query_foreign_key_violations(conn)?.is_empty());
+            migrate_with(conn, &all)?;
+            Ok(())
+        })
+        .expect("v36");
+        db.verify_schema().expect("schema parity after V36");
     }
 
     /// The date of a detected series may be computed again, not the one the member typed.

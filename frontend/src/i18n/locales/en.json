@@ -2965,6 +2965,16 @@
       "noSession": "No active session",
       "sessionActive": "Active session",
       "scope": "Syncs positions, average cost, price, valuation and cash for PEA, securities, and current accounts, plus recent transactions.",
+      "remember": "Remember my credentials (encrypted)",
+      "credentialsRemembered": "Credentials remembered (encrypted): reconnecting only asks for the one-time code. Disconnect to forget them.",
+      "reconnect": "Reconnect",
+      "reconnectHint": "Your credentials are remembered. Fortuneo will send you a one-time code.",
+      "useOtherCredentials": "Use other credentials",
+      "useRememberedCredentials": "Use my remembered credentials",
+      "forgetCredentials": "Forget my credentials",
+      "rememberedIdentifier": "Login remembered",
+      "useAnotherIdentifier": "Use another login",
+      "backToRememberedIdentifier": "Use the remembered login",
       "errors": {
         "tooManyAttempts": "Too many attempts. Please wait.",
         "invalidCredentials": "Invalid Fortuneo credentials.",
@@ -2975,7 +2985,10 @@
         "portfolioIncomplete": "Fortuneo returned an incomplete portfolio. Your existing data was kept unchanged.",
         "formatChanged": "Fortuneo changed its portfolio format. Your existing data was kept unchanged.",
         "invalidData": "Fortuneo returned inconsistent portfolio data. Your existing data was kept unchanged.",
-        "serverError": "Could not reach Fortuneo. Please try again."
+        "serverError": "Could not reach Fortuneo. Please try again.",
+        "reconnectUnanswered": "Fortuneo did not answer. Try reconnecting once more. If your password has changed, enter the new one.",
+        "passwordForgotten": "Fortuneo did not answer twice in a row. Picsou forgot your password so as not to lock your account. Enter it again below.",
+        "reconnectInProgress": "A sign-in to Fortuneo is already under way."
       }
     },
     "bnp": {
@@ -4164,7 +4177,7 @@
     "fortuneo": {
       "title": "Fortuneo",
       "body": "After setup, sign in with your Fortuneo credentials and the 6-digit security code.",
-      "tip": "Picsou only stores an encrypted session. Your password and 2FA code are never stored. Imported accounts remain attached to their PEA, securities, or current account.",
+      "tip": "Picsou only stores an encrypted session and, if you ask, your encrypted login and password. The 2FA code is never stored. Imported accounts remain attached to their PEA, securities, or current account.",
       "cta": "Enable Fortuneo",
       "skip": "Don't enable Fortuneo"
     },

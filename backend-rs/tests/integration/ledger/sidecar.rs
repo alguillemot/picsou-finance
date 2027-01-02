@@ -106,6 +106,7 @@ const STORES_CREDENTIALS: &[SidecarBank] = &[
     SidecarBank::Cic,
     SidecarBank::Cmes,
     SidecarBank::Corum,
+    SidecarBank::Fortuneo,
     SidecarBank::Linxea,
 ];
 

@@ -697,6 +697,9 @@ const fortuneoStatusBaseSchema = z.object({
   expiresAt: nullableFortuneoInstantSchema,
   lastSyncStartedAt: nullableFortuneoInstantSchema,
   lastSyncCompletedAt: nullableFortuneoInstantSchema,
+  credentialsRemembered: z.boolean().default(false),
+  loginRemembered: z.boolean().default(false),
+  reconnectUnanswered: z.boolean().default(false),
 })
 
 const fortuneoSessionStatusSchema = z.discriminatedUnion('syncStatus', [
@@ -735,10 +738,15 @@ const parseFortuneoAuthInit = (data: unknown): FortuneoAuthInitResponse =>
   fortuneoAuthInitResponseSchema.parse(data)
 
 export const fortuneoApi = {
-  initiateAuth: (login: string, password: string) =>
+  // A blank `login` reuses the remembered one.
+  initiateAuth: (login: string, password: string, remember = false) =>
     api
-      .post<unknown>('/fortuneo/auth/initiate', { login, password })
+      .post<unknown>('/fortuneo/auth/initiate', { login, password, remember })
       .then(r => parseFortuneoAuthInit(r.data)),
+
+  // Signs in again with the remembered credentials: Fortuneo sends a one-time code.
+  reconnect: () =>
+    api.post<unknown>('/fortuneo/auth/reconnect').then(r => parseFortuneoAuthInit(r.data)),
 
   completeAuth: (processId: string, code: string) =>
     api

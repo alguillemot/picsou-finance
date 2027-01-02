@@ -16,7 +16,7 @@ import {
 } from '@phosphor-icons/react'
 import { useTranslation } from "react-i18next"
 import {
-  ConnectorField, ConnectorNote, ConnectorSection, ConnectorSessionActions, ConnectorSignInCancel, ConnectorStatus,
+  ConnectorField, ConnectorIdentifier, ConnectorNote, ConnectorRemembered, ConnectorSection, ConnectorSessionActions, ConnectorSignInCancel, ConnectorStatus,
   ConnectorSubmit, ConnectorWaiting,
 } from "./ConnectorControls"
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog"
@@ -88,6 +88,9 @@ const WEBVIEW_POLL_MS = 1_500
 /** Consecutive status polls that may fail on a network error or a 502/503/504 before the login is given up. */
 const WEBVIEW_MAX_TRANSIENT_FAILURES = 5
 
+/** A reconnection's failures that ask for a choice on the same screen: not for a retry button. */
+const ASKS_FOR_THE_PASSWORD: ReadonlySet<string> = new Set(["RECONNECT_UNANSWERED", "PASSWORD_FORGOTTEN"])
+
 /** No response at all (network), or a gateway answer: the attempt itself may be fine. */
 function isTransientStatusError(httpStatus: number | undefined): boolean {
   return httpStatus === undefined || httpStatus === 502 || httpStatus === 503 || httpStatus === 504
@@ -118,7 +121,9 @@ export interface SidecarSessionPanelProps {
   /**
    * Offers the opt-in "remember my credentials" checkbox (CORUM), sent as `remember` with the
    * login, and says in the status card when the status reports `credentialsRemembered`.
-   * Unticked by default: nothing is stored unless the user asks.
+   * Unticked by default: nothing is stored unless the user asks. With `loginRemembered` in the
+   * status (Fortuneo), the form asks for the password only and the box starts ticked; with the
+   * password remembered too, reconnecting is one click and the form stays closed until asked for.
    */
   rememberCredentials?: boolean
   /**
@@ -177,16 +182,23 @@ export function SidecarSessionPanel({
   const [code, setCode] = useState("")
   const [extraValue, setExtraValue] = useState(extraField?.defaultValue ?? "")
   const [extraInputValue, setExtraInputValue] = useState("")
-  const [remember, setRemember] = useState(false)
+  // Null until the member touches the box: it then follows what is already remembered.
+  const [rememberChoice, setRemember] = useState<boolean | null>(null)
+  const [typingLogin, setTypingLogin] = useState(false)
+  // Null until the member opens the form over remembered credentials; false once they closed it.
+  const [typingCredentials, setTypingCredentials] = useState<boolean | null>(null)
   const [termsConfirmed, setTermsConfirmed] = useState(false)
   const [processId, setProcessId] = useState<string | null>(null)
   const [webviewProcessId, setWebviewProcessId] = useState<string | null>(null)
   const [webviewRemoteView, setWebviewRemoteView] = useState(false)
   const [lostConfirmationAt, setLostConfirmationAt] = useState<number | null>(null)
   const [confirmingDisconnect, setConfirmingDisconnect] = useState(false)
+  // The status is being read again before a reconnection that starts by itself.
+  const [checking, setChecking] = useState(false)
   const webviewSubmitting = useRef(false)
   const notifyConnectedOnSuccess = useRef(false)
   const signInStarted = useRef(false)
+  const mounted = useRef(false)
   const sessionBefore = useRef<SidecarSessionStatus | undefined>(undefined)
 
   const fields = panelFields[provider]
@@ -223,6 +235,13 @@ export function SidecarSessionPanel({
     setLostConfirmationAt(null)
   }
 
+  const forgetForm = () => {
+    // Only a panel told what is remembered can follow it: CORUM's box keeps the member's choice.
+    if (typeof status.data?.loginRemembered === "boolean") setRemember(null)
+    setTypingLogin(false)
+    setTypingCredentials(null)
+  }
+
   const submitSecondFactor = (id: string, otp?: string) => {
     setError(null)
     sessionBefore.current = status.data
@@ -232,6 +251,7 @@ export function SidecarSessionPanel({
         onSuccess: (result) => {
           notifyConnectedOnSuccess.current = true
           resetAuth()
+          forgetForm()
           setLogin("")
           setPassword("")
           setExtraInputValue("")
@@ -283,6 +303,7 @@ export function SidecarSessionPanel({
       return
     }
     notifyConnectedOnSuccess.current = true
+    forgetForm()
     setLogin("")
     setExtraInputValue("")
     setAuthState("IDLE")
@@ -291,9 +312,12 @@ export function SidecarSessionPanel({
   }
 
   const handleInitError = (value: unknown) => {
+    const code = extractTypedErrorCode(value)
     setPassword("")
-    setError(formatError(value), extractTypedErrorCode(value))
-    setAuthState("ERROR")
+    setError(formatError(value), code)
+    setAuthState(ASKS_FOR_THE_PASSWORD.has(code) ? "IDLE" : "ERROR")
+    // The backend may just have forgotten the password.
+    if (rememberCredentials) void status.refetch()
   }
 
   const startReconnect = () => {
@@ -305,7 +329,22 @@ export function SidecarSessionPanel({
   }
   const webviewSupported = webview !== undefined && status.data?.webviewLoginSupported === true
   const sessionExpired = status.data?.lastSyncError === "SESSION_EXPIRED"
-  const canReconnect = "reconnect" in sidecarProviders[provider] && status.data?.canReconnect === true
+  const canReconnect = "reconnect" in sidecarProviders[provider]
+    && (status.data?.canReconnect === true || status.data?.credentialsRemembered === true)
+  const loginRemembered = rememberCredentials && status.data?.loginRemembered === true
+  const remember = rememberChoice ?? loginRemembered
+  // One request at a time: a second login would make the bank send a second code.
+  const requesting = checking || initiate.isPending || reconnect.isPending || logout.isPending
+  // The password was just forgotten: the status last read does not say so yet.
+  const credentialsKnown = canReconnect && loginRemembered && visibleErrorCode !== "PASSWORD_FORGOTTEN"
+  const oneClick = credentialsKnown && typingCredentials !== true
+  // Not over a session still open, which this would end too: there it is "Disconnect".
+  const canForget = loginRemembered && status.data?.isActive === false
+  // Said again after a reload, and before the failed import that led here.
+  const unanswered = !error && !statusError && !connected && !requesting && authState === "IDLE"
+    && credentialsKnown && status.data?.reconnectUnanswered === true
+  const shownError = unanswered ? messageForCode("RECONNECT_UNANSWERED") : visibleError
+  const shownErrorCode = unanswered ? "RECONNECT_UNANSWERED" : visibleErrorCode
   const syncStatus = status.data?.syncStatus ?? "IDLE"
   const isSyncing = syncStatus === "QUEUED" || syncStatus === "RUNNING"
   const requestingSync = sync.isPending || isSyncing
@@ -441,6 +480,22 @@ export function SidecarSessionPanel({
     return () => clearInterval(timer)
   }, [lostConfirmationAt, onConnected, refetchStatus, setError, signedIn, t, translationPrefix])
 
+  useEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
+
+  // Read afresh: the panel may have been closed during an attempt. One left without an answer is
+  // said first, and the next takes a click of its own.
+  const reconnectOnceChecked = async () => {
+    setChecking(true)
+    const { data, isSuccess } = await refetchStatus()
+    // Closed meanwhile: Fortuneo would send a code that no screen asks for.
+    if (!mounted.current) return
+    setChecking(false)
+    if (isSuccess && data.credentialsRemembered === true && data.reconnectUnanswered !== true) startReconnect()
+  }
+
   // Opened from the Sync all dialog, "Reconnect" was the click that asked for the login: whatever
   // needs nothing typed here (stored credentials, the provider's own window) starts at once.
   useEffect(() => {
@@ -449,8 +504,9 @@ export function SidecarSessionPanel({
     if (connected || authState !== "IDLE") return
     // After this effect, not within it: opening the window sets state of its own.
     if (webviewSupported) queueMicrotask(() => void startWebviewLogin())
-    else if (canReconnect) startReconnect()
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- the two starters are fresh closures every render; the ref makes this run once
+    else if (canReconnect && !rememberCredentials) startReconnect()
+    else if (canReconnect) queueMicrotask(() => void reconnectOnceChecked())
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the starters are fresh closures every render; the ref makes this run once
   }, [signIn.requested, status.isLoading, connected, canReconnect, authState, webviewSupported])
 
   useEffect(() => {
@@ -458,6 +514,24 @@ export function SidecarSessionPanel({
     notifyConnectedOnSuccess.current = false
     onConnected?.()
   }, [onConnected, syncStatus])
+
+  const forgetButton = (
+    <Button
+      type="button"
+      label={t(key("forgetCredentials"))}
+      variant="ghost"
+      size="sm"
+      isLoading={logout.isPending}
+      isDisabled={requesting && !logout.isPending}
+      onClick={() => {
+        setError(null)
+        logout.mutate(undefined, {
+          onSuccess: forgetForm,
+          onError: (value) => setError(formatError(value), extractTypedErrorCode(value)),
+        })
+      }}
+    />
+  )
 
   if (status.isLoading) return <Text type="supporting" color="secondary">{t("common.loading")}</Text>
 
@@ -480,12 +554,12 @@ export function SidecarSessionPanel({
         )}
       </ConnectorStatus>
 
-      {visibleError && (
+      {shownError && (
         <ConnectorErrorCard
-          message={visibleError}
-          code={visibleErrorCode}
-          connectorId={canReportError ? SIDECAR_PROVIDER_TO_CONNECTOR_ID[provider] : undefined}
-          onRetry={error || statusError ? () => {
+          message={shownError}
+          code={shownErrorCode}
+          connectorId={canReportError && !unanswered ? SIDECAR_PROVIDER_TO_CONNECTOR_ID[provider] : undefined}
+          onRetry={(error && !ASKS_FOR_THE_PASSWORD.has(visibleErrorCode ?? "")) || statusError ? () => {
             setError(null)
             resetAuth()
             if (statusError) void status.refetch()
@@ -546,6 +620,7 @@ export function SidecarSessionPanel({
             onSuccess: () => {
               setConfirmingDisconnect(false)
               notifyConnectedOnSuccess.current = false
+              forgetForm()
               resetAuth()
             },
             onError: (value) => {
@@ -595,7 +670,27 @@ export function SidecarSessionPanel({
         />
       )}
 
-      {!connected && !webviewSupported && authState === "IDLE" && canReconnect && (
+      {!connected && !webviewSupported && authState === "IDLE" && oneClick && (
+        <ConnectorRemembered
+          translationPrefix={translationPrefix}
+          busy={reconnect.isPending}
+          disabled={requesting}
+          // After a silence the password may have changed: typing it is then as likely a way on.
+          unanswered={shownErrorCode === "RECONNECT_UNANSWERED"}
+          returning={typingCredentials === false}
+          onReconnect={() => {
+            setError(null)
+            // From here the focus has no reason to go back to what opened the form.
+            setTypingCredentials(null)
+            startReconnect()
+          }}
+          onType={() => setTypingCredentials(true)}
+        >
+          {canForget && forgetButton}
+        </ConnectorRemembered>
+      )}
+
+      {!connected && !webviewSupported && authState === "IDLE" && canReconnect && !loginRemembered && (
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <Text type="supporting" color="secondary">{t(key("reconnectHint"))}</Text>
           <div className="flex shrink-0">
@@ -615,11 +710,13 @@ export function SidecarSessionPanel({
         </div>
       )}
 
-      {!connected && !webviewSupported && authState === "IDLE" && (
+      {!connected && !webviewSupported && authState === "IDLE" && !oneClick && (
         <form
           className="flex flex-col gap-4"
           onSubmit={(event) => {
             event.preventDefault()
+            // The credentials are being forgotten: signing in with them would fail halfway.
+            if (logout.isPending) return
             if (termsConfirmation && !termsConfirmed) {
               setError(t(key("termsRequired")))
               return
@@ -627,7 +724,7 @@ export function SidecarSessionPanel({
             setError(null)
             initiate.mutate(
               {
-                login,
+                login: loginRemembered && !typingLogin ? "" : login,
                 password,
                 ...(extraField ? { [extraField.id]: extraValue } : {}),
                 ...(extraInput && extraInputValue.trim()
@@ -660,14 +757,21 @@ export function SidecarSessionPanel({
               </SegmentedControl>
             </Field>
           )}
-          <ConnectorField
-            id={`${fieldIdPrefix}-login`} kind="login" icon={LoginIcon} label={t(key("login"))}
-            format={loginDigits ? "digits" : undefined} minLength={loginDigits} maxLength={loginDigits}
-            value={login} onChange={setLogin}
-          />
+          <ConnectorIdentifier
+            remembered={loginRemembered} typing={typingLogin} onTypingChange={setTypingLogin}
+            icon={LoginIcon} translationPrefix={translationPrefix}
+          >
+            <ConnectorField
+              id={`${fieldIdPrefix}-login`} kind="login" icon={LoginIcon} label={t(key("login"))}
+              format={loginDigits ? "digits" : undefined} minLength={loginDigits} maxLength={loginDigits}
+              value={login} onChange={setLogin}
+            />
+          </ConnectorIdentifier>
           <ConnectorField
             id={`${fieldIdPrefix}-password`} kind="password" label={t(key("password"))}
             value={password} onChange={setPassword}
+            // The form took the place of the button just pressed, and the login is known.
+            autoFocus={typingCredentials === true || visibleErrorCode === "PASSWORD_FORGOTTEN"}
           />
           {extraInput && (
             <ConnectorField
@@ -705,6 +809,26 @@ export function SidecarSessionPanel({
             busy={initiate.isPending} label={t(key("connect"))} busyLabel={t(key("connecting"))}
           />
         </form>
+      )}
+
+      {!connected && !webviewSupported && authState === "IDLE" && !oneClick && (credentialsKnown || canForget) && (
+        <div className="-ms-2 flex flex-wrap gap-2">
+          {credentialsKnown && (
+            <Button
+              type="button"
+              label={t(key("useRememberedCredentials"))}
+              variant="ghost"
+              size="sm"
+              isDisabled={requesting}
+              onClick={() => {
+                forgetForm()
+                setPassword("")
+                setTypingCredentials(false)
+              }}
+            />
+          )}
+          {canForget && forgetButton}
+        </div>
       )}
 
       {!connected && authState === "AWAITING_APP" && (

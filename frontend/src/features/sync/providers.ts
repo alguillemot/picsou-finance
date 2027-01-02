@@ -242,7 +242,9 @@ export const sidecarProviders = {
     queryKey: syncKeys.fortuneo(),
     refreshOnSuccess: ACCOUNT_VIEWS,
     getStatus: () => fortuneoApi.getStatus(),
-    initiate: ({ login, password }: LoginCredentials) => fortuneoApi.initiateAuth(login, password),
+    initiate: ({ login, password, remember }: LoginCredentials & { remember?: boolean }) =>
+      fortuneoApi.initiateAuth(login, password, remember === true),
+    reconnect: () => fortuneoApi.reconnect(),
     complete: ({ processId, code }: { processId: string; code: string }) =>
       fortuneoApi.completeAuth(processId, code),
     sync: () => fortuneoApi.sync(),

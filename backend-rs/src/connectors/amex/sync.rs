@@ -599,7 +599,7 @@ async fn relogin_status(state: &AppState, process_id: &str, timeout: Duration) -
         .await
     {
         Ok(raw) => raw,
-        Err(CallError::Timeout | CallError::Unreachable) => return Relogin::Pending,
+        Err(CallError::Timeout { .. } | CallError::Unreachable { .. }) => return Relogin::Pending,
         Err(_) => return Relogin::Lost,
     };
     if !raw.is_success() {
@@ -925,8 +925,8 @@ pub async fn reconcile_remote_profiles(state: &AppState) -> Option<u64> {
 fn call_error_kind(error: &CallError) -> &'static str {
     match error {
         CallError::Unauthorized(_) => "key refused",
-        CallError::Timeout => "timeout",
-        CallError::Unreachable => "unreachable",
+        CallError::Timeout { .. } => "timeout",
+        CallError::Unreachable { .. } => "unreachable",
         CallError::Transport(_) => "transport",
     }
 }

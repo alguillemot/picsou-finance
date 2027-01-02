@@ -9,13 +9,16 @@ use http::{HeaderMap, Method, StatusCode};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-use super::error::SyncError;
+use super::error::{PasswordFate, SyncError};
 use crate::AppState;
 use crate::ledger::sidecar::{SidecarBank, SidecarErrorCode};
 use crate::native_sidecars::{NativeSidecar, is_native_url, transient_gateway};
 
 /// Positive evidence from the adapter. Older adapters omit this header.
 const TRANSIENT_HEADER: &str = "x-picsou-upstream-transient";
+
+/// How far a failed login went. An adapter that says nothing leaves it unknown.
+const PASSWORD_FATE_HEADER: &str = "x-picsou-login-password";
 
 /// Carries the shared secret; named, not Authorization, so no proxy strips or caches on it.
 pub const API_KEY_HEADER: &str = "X-Picsou-Sidecar-Key";
@@ -49,8 +52,10 @@ impl RawResponse {
 pub enum CallError {
     /// The sidecar refused the shared key: always a deployment fault.
     Unauthorized(SyncError),
-    Timeout,
-    Unreachable,
+    /// `sent` is false when no connection was made: the sidecar never saw the request.
+    Timeout { sent: bool },
+    /// `sent` is true when the connection was lost before the answer: the sidecar may have acted.
+    Unreachable { sent: bool },
     /// Anything else on the way (an oversized or truncated body).
     Transport(String),
 }
@@ -109,7 +114,7 @@ impl SidecarHttp {
     ) -> Result<RawResponse, CallError> {
         if self.native_configured {
             let Some(handler) = &self.native else {
-                return Err(CallError::Unreachable);
+                return Err(CallError::Unreachable { sent: false });
             };
             let payload = match body {
                 Some(b) => {
@@ -119,7 +124,7 @@ impl SidecarHttp {
             };
             let outcome = tokio::time::timeout(timeout, handler.call(method, path, payload))
                 .await
-                .map_err(|_| CallError::Timeout)?;
+                .map_err(|_| CallError::Timeout { sent: true })?;
             let mut headers = HeaderMap::new();
             let (status, json_body) = match outcome {
                 Ok(value) => (StatusCode::OK, value),
@@ -190,10 +195,11 @@ impl SidecarHttp {
 }
 
 fn classify(error: reqwest::Error) -> CallError {
+    let sent = !error.is_connect();
     if error.is_timeout() {
-        CallError::Timeout
+        CallError::Timeout { sent }
     } else if error.is_connect() || error.is_request() {
-        CallError::Unreachable
+        CallError::Unreachable { sent }
     } else {
         CallError::Transport(error.without_url().to_string())
     }
@@ -250,8 +256,15 @@ impl SidecarClient {
         if !response.is_success() {
             return Err(self.map_status(message, &response, auth_failure));
         }
-        self.decode(message, &response)?
-            .ok_or_else(|| self.coded(SidecarErrorCode::UpstreamUnavailable, message))
+        self.decode(message, &response)
+            .and_then(|decoded| {
+                decoded.ok_or_else(|| self.coded(SidecarErrorCode::UpstreamUnavailable, message))
+            })
+            // A success the sidecar failed to describe: a login did go through.
+            .map_err(|mut error| {
+                error.password = PasswordFate::Accepted;
+                error
+            })
     }
 
     /// POSTs `body` and decodes a non-empty array: these endpoints only answer once the sidecar
@@ -334,22 +347,28 @@ impl SidecarClient {
     /// mapError for a request that got no answer.
     pub fn map_call_error(&self, message: &str, error: CallError) -> SyncError {
         match error {
-            CallError::Unauthorized(error) => error,
-            CallError::Timeout => {
+            CallError::Unauthorized(mut error) => {
+                error.password = PasswordFate::NotSubmitted;
+                error
+            }
+            CallError::Timeout { sent } => {
                 tracing::warn!("{message}: sidecar request timed out");
-                self.coded(
+                let mut error = self.coded(
                     SidecarErrorCode::UpstreamUnavailable,
                     &format!(
                         "{} took too long to respond. Please try again.",
                         self.bank.label()
                     ),
-                )
+                );
+                error.password = PasswordFate::of_request(sent);
+                error
             }
-            CallError::Unreachable => {
+            CallError::Unreachable { sent } => {
                 tracing::warn!("{message}: sidecar is unreachable");
                 let mut error = self.coded(SidecarErrorCode::UpstreamUnavailable, message);
                 // A missing in-process handler is a configuration error.
                 error.transient = !self.http.native_configured;
+                error.password = PasswordFate::of_request(sent);
                 error
             }
             CallError::Transport(detail) => {
@@ -361,6 +380,21 @@ impl SidecarClient {
 
     /// mapError for an error status: the declared detail code first, then what the status means.
     pub fn map_status(
+        &self,
+        message: &str,
+        response: &RawResponse,
+        auth_failure: Option<SidecarErrorCode>,
+    ) -> SyncError {
+        let mut error = self.status_error(message, response, auth_failure);
+        error.password = match response.headers.get(PASSWORD_FATE_HEADER) {
+            Some(v) if v == "not-submitted" => PasswordFate::NotSubmitted,
+            Some(v) if v == "accepted" => PasswordFate::Accepted,
+            _ => PasswordFate::Unknown,
+        };
+        error
+    }
+
+    fn status_error(
         &self,
         message: &str,
         response: &RawResponse,
@@ -441,5 +475,35 @@ impl SidecarClient {
     /// The code with the bank's own wording for it.
     fn declared(&self, code: SidecarErrorCode, fallback: &str) -> SyncError {
         SyncError::new(code, self.bank.message(code).unwrap_or(fallback))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A host whose name never resolves: the connection is never made.
+    struct Silent;
+
+    impl reqwest::dns::Resolve for Silent {
+        fn resolve(&self, _: reqwest::dns::Name) -> reqwest::dns::Resolving {
+            Box::pin(std::future::pending())
+        }
+    }
+
+    #[tokio::test]
+    async fn a_connection_that_times_out_never_reached_the_sidecar() {
+        let http = reqwest::Client::builder()
+            .no_proxy()
+            .dns_resolver(std::sync::Arc::new(Silent))
+            .connect_timeout(Duration::from_millis(50))
+            .build()
+            .unwrap();
+        let error = http.post("https://sidecar/").send().await.unwrap_err();
+        assert!(error.is_timeout() && error.is_connect(), "{error:?}");
+        assert!(matches!(
+            classify(error),
+            CallError::Timeout { sent: false }
+        ));
     }
 }
