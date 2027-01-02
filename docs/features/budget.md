@@ -236,7 +236,8 @@ The pipeline for one transaction is `CategorizationService.autoCategorize`:
    categorized.
 
 `recategorizeUncategorized(member)` (`POST /api/categorization-rules/recategorize`) re-runs the
-whole pipeline over everything still uncategorized — useful after a new rule, a fresh sync, or a
+whole pipeline over everything still uncategorized (except the
+manual transactions the member gave "no category") — useful after a new rule, a fresh sync, or a
 **KB version bump** (`budget_settings.kb_version`). It deliberately has no empty-rules early-out:
 the brand KB alone categorizes a rule-less member. Because `enrich` runs on every uncategorized
 row and dirty rows are persisted even when no category is assigned, running recategorization also
@@ -869,7 +870,8 @@ Enable Banking sync ─▶ SyncService.fetchTransactions ─▶ dedup ─▶ per
 
 - **Budgets are in euros.** A transaction in another currency (Enable Banking, SimpleFIN, a manual or imported row) is converted with the current EUR rate before any envelope, cashflow, flow, spending, allocation or recurring-detection total (`budget::repo::amounts_in_eur`, and per-currency SQL sums for envelopes). Without a rate the amount stays unconverted and is logged, like every other ledger total. A category's page lists each row with its own amount and currency: only the totals are in euros. A recurring series is stored in euros, so the detection leaves out a payment without a rate (`repo::known_in_eur`) and takes it on a later run, without taking back what that payment had already moved in its own series: stored unconverted, it would weigh its foreign figure in the calendar, then read as a price change once the rate is back.
 - **An automatic pass never overwrites a category chosen by hand while it runs.** Rules and the AI
-  write through `repo::save_automatic_categorization`. A bank sync that rewrites rows it read goes
+  write through `repo::save_automatic_categorization`, which also leaves out a manual transaction
+  whose category the member took away (see `manual-transactions.md`). A bank sync that rewrites rows it read goes
   through `transactions::update_synced`, which writes the category only when the sync itself changed
   it. Transfer pairing and the dividend pass take `transactions::lock_not_filed_by_hand` and leave
   out a row filed meanwhile. They write whole rows, so they also leave out one a sync corrected

@@ -279,8 +279,8 @@ pub async fn member_in_categories_between<'e>(
 }
 
 /// findUncategorizedByMemberId: the categorization queue, rows with no managed category yet on
-/// visible accounts, newest first. A hidden account counts nowhere in the budget, so a category
-/// on its rows would move no figure (#838).
+/// visible accounts, newest first, those the member gave "no category" included. A hidden account
+/// counts nowhere in the budget, so a category on its rows would move no figure (#838).
 pub async fn uncategorized<'e>(
     db: impl DbExec<'e>,
     member_id: i64,
@@ -295,12 +295,31 @@ pub async fn uncategorized<'e>(
     .await
 }
 
+/// What a rule or the AI may still file: a row nobody filed by hand, or one without a category. A
+/// manual transaction flagged as filed by hand without a category is one the member said has none,
+/// unless it was linked as the interest of a peer loan, which flags it.
+const FILEABLE: &str = "(t.category_manual = false OR (t.category_id IS NULL AND (t.is_manual = false \
+     OR EXISTS (SELECT 1 FROM peer_loan_repayment r \
+                WHERE r.cash_transaction_id = t.id AND r.kind = 'INTEREST' AND r.cash_leg_owned = false))))";
+
+/// The rows of [`uncategorized`] a rule or the AI may file.
+pub async fn fileable<'e>(db: impl DbExec<'e>, member_id: i64) -> sqlx::Result<Vec<Transaction>> {
+    crate::db::query_as::<Transaction>(&format!(
+        "SELECT {TX} {} WHERE a.member_id = $1 AND a.hidden = false AND t.category_id IS NULL \
+         AND t.budget_neutral = false AND {FILEABLE} ORDER BY t.date DESC, t.id DESC",
+        member_join()
+    ))
+    .bind(member_id)
+    .fetch_all(db)
+    .await
+}
+
 /// findChangeable: rows on visible accounts a new rule could change (no category, or one not set
 /// by hand).
 pub async fn changeable<'e>(db: impl DbExec<'e>, member_id: i64) -> sqlx::Result<Vec<Transaction>> {
     crate::db::query_as::<Transaction>(&format!(
         "SELECT {TX} {} WHERE a.member_id = $1 AND a.hidden = false \
-         AND (t.category_id IS NULL OR t.category_manual = false) \
+         AND {FILEABLE} \
          AND t.budget_neutral = false ORDER BY t.date DESC, t.id DESC",
         member_join()
     ))
@@ -369,17 +388,15 @@ pub async fn save_categorization<'e>(db: impl DbExec<'e>, tx: &Transaction) -> s
 }
 
 /// [`save_categorization`] for a rule or the AI, unless a member filed the row by hand since it was
-/// read: their choice wins. A row without a category stays theirs to file, even flagged as filed
-/// by hand (the interest of a peer loan). false = left alone.
+/// read: their choice wins, see [`FILEABLE`]. false = left alone.
 pub async fn save_automatic_categorization<'e>(
     db: impl DbExec<'e>,
     tx: &Transaction,
 ) -> sqlx::Result<bool> {
-    let saved = crate::db::query(
-        "UPDATE \"transaction\" SET merchant_label = $2, merchant_brand_id = $3, category_id = $4, \
-         ai_suggested_category_id = $5, ai_confidence = $6 \
-         WHERE id = $1 AND (category_manual = false OR category_id IS NULL)",
-    )
+    let saved = crate::db::query(&format!(
+        "UPDATE \"transaction\" AS t SET merchant_label = $2, merchant_brand_id = $3, category_id = $4, \
+         ai_suggested_category_id = $5, ai_confidence = $6 WHERE t.id = $1 AND {FILEABLE}"
+    ))
     .bind(tx.id)
     .bind(&tx.merchant_label)
     .bind(tx.merchant_brand_id)

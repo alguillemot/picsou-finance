@@ -436,7 +436,7 @@ async fn add_transaction_explicit_category_is_marked_manual_so_automatic_passes_
     let account = f.account(AccountType::Checking, "2500", false).await;
     let chosen = some_category(&f).await;
     let req = TransactionRequest {
-        category_id: Some(chosen.id),
+        category_id: Some(Some(chosen.id)),
         ..request(
             day(2026, 10, 10),
             "DIVIDENDE TOTALENERGIES",
@@ -505,7 +505,7 @@ async fn update_transaction_explicit_category_is_marked_manual() {
     let tx = f.booked(account.id, "-10", true).await;
     let chosen = some_category(&f).await;
     let req = TransactionRequest {
-        category_id: Some(chosen.id),
+        category_id: Some(Some(chosen.id)),
         ..request(
             day(2026, 10, 10),
             "DIVIDENDE TOTALENERGIES",
@@ -537,7 +537,7 @@ async fn add_transaction_category_of_another_member_is_not_found() {
         .unwrap()
         .remove(0);
     let req = TransactionRequest {
-        category_id: Some(theirs.id),
+        category_id: Some(Some(theirs.id)),
         ..request(day(2026, 1, 15), "Salary", "1000", TransactionType::Deposit)
     };
 
@@ -984,7 +984,7 @@ fn transaction_request_reads_camel_case_and_ignores_unknown_fields() {
     assert_eq!(req.amount.unwrap().to_string(), "-1001.50");
     assert_eq!(req.tx_type, Some(TransactionType::Buy));
     assert_eq!(req.price_per_unit, Some(d("100")));
-    assert_eq!(req.category_id, Some(55));
+    assert_eq!(req.category_id, Some(Some(55)));
     assert_eq!(req.currency, None);
     let mut errors = Errors::new(Lang::French);
     req.validate(&mut errors);

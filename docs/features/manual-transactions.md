@@ -244,7 +244,12 @@ the category picker, while all other fields remain display-only.
 
 Changing a manual description, including one imported from a CSV statement, refreshes the
 merchant label and brand shown in the list and details. A name with no matching brand clears
-the previous logo. The edit keeps the category unless the member selects another one.
+the previous logo. The edit keeps the category unless the member selects another one, or "No
+category", which the form sends as `categoryId: null`: the category goes and `category_manual` is
+set, so the rules, the AI and the transfer pairing leave the row alone. A request without
+`categoryId` keeps the category. A row linked as the interest of a peer loan, which has no category
+either, stays open to the rules and the AI, and goes back to them once unlinked. A transaction
+without a category, whoever decided it, is listed among the ones to categorize.
 
 After submit, `useAddTransaction` / `useUpdateTransaction` / `useDeleteTransaction` hooks invalidate `accounts` (covering the account list, portfolio, account detail, transactions, holdings, account history, and realized P&L), `dashboard`, `history`, `pnl`, `net-worth-intraday`, `analysis`, `goals`, `dividends`, and `budget` queries.
 

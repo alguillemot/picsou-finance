@@ -1094,6 +1094,84 @@ async fn a_row_filed_by_hand_while_the_rules_run_keeps_the_members_category() {
     assert_eq!(row["categoryId"], gifts, "the member said it was a gift");
 }
 
+/// "No category" in the edit form of a manual transaction sends `null`: the category goes, and no
+/// automatic pass files the row again. A request without the field says nothing of the category.
+#[tokio::test]
+async fn clearing_the_category_of_a_manual_transaction_lasts() {
+    let c = ctx().await;
+    // Seeds the default categories, which the AI job needs.
+    c.get("/api/categories").await;
+    let account = c
+        .client
+        .post("/api/accounts")
+        .json(&json!({"name": "Cash", "type": "CHECKING", "currency": "EUR", "isManual": true, "currentBalance": 0}))
+        .send()
+        .await
+        .json()["id"]
+        .as_i64()
+        .unwrap();
+    let food = c.category("Food", "EXPENSE", None).await;
+    let rule = json!({"matchType": "KEYWORD", "pattern": "synthetic", "categoryId": food});
+    let created = c
+        .client
+        .post("/api/categorization-rules")
+        .json(&rule)
+        .send()
+        .await;
+    assert_eq!(created.status, 201, "{}", created.text());
+    let entry = json!({"date": "2018-01-01", "description": "SYNTHETIC SHOP", "amount": -10, "txType": "WITHDRAWAL"});
+    let path = format!("/api/accounts/{account}/transactions");
+    let added = c.client.post(&path).json(&entry).send().await;
+    assert_eq!(added.status, 201, "{}", added.text());
+    assert_eq!(added.json()["categoryId"], food, "filed by the rule");
+    let id = added.json()["id"].as_i64().unwrap();
+    let edit = |body: Value| {
+        let request = c.client.put(&format!("{path}/{id}")).json(&body);
+        async move {
+            let edited = request.send().await;
+            assert_eq!(edited.status, 200, "{}", edited.text());
+            edited.json()
+        }
+    };
+
+    assert_eq!(edit(entry.clone()).await["categoryId"], food);
+
+    let mut cleared = entry.clone();
+    cleared["categoryId"] = Value::Null;
+    assert_eq!(edit(cleared).await["categoryId"], Value::Null);
+
+    // A later edit that leaves the field out, then every pass the member can start.
+    assert_eq!(edit(entry).await["categoryId"], Value::Null);
+    let preview = c
+        .client
+        .post("/api/categorization-rules/preview")
+        .json(&rule)
+        .send()
+        .await
+        .json();
+    assert_eq!(preview["matchCount"], 0, "{preview}");
+    let run = c
+        .client
+        .post("/api/categorization-rules/recategorize")
+        .send()
+        .await;
+    assert_eq!(run.status, 200, "{}", run.text());
+    let rows = c.get(&path).await;
+    assert_eq!(rows[0]["categoryId"], Value::Null, "{rows}");
+
+    // The AI is asked about the other row only.
+    let checking = c.account("Courant", AccountType::Checking).await;
+    c.tx(&checking, "2018-01-01", "-10", "OTHER SHOP", None)
+        .await;
+    let job = c
+        .client
+        .post("/api/transactions/categorize-ai")
+        .send()
+        .await
+        .json();
+    assert_eq!(job["total"], 1, "{job}");
+}
+
 #[tokio::test]
 async fn search_skips_hidden_accounts_unless_asked_and_requires_the_range() {
     let c = ctx().await;

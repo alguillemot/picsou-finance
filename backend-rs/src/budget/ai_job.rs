@@ -250,7 +250,7 @@ pub async fn start(state: &AppState, member_id: i64) -> AppResult<AiJobStatus> {
     if ctx.options.is_empty() {
         return Ok(idle(true));
     }
-    let ids: Vec<i64> = repo::uncategorized(&state.db, member_id)
+    let ids: Vec<i64> = repo::fileable(&state.db, member_id)
         .await?
         .iter()
         .map(|t| t.id)

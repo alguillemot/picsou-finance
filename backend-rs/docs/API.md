@@ -694,6 +694,23 @@ priced — a manually entered position, or one whose ticker no provider resolves
 ]
 ```
 
+#### `PUT /api/accounts/{id}/transactions/{txId}`
+
+Edits a manual transaction. Optional fields left out, or `null`, keep their stored value, except
+`categoryId`:
+
+| `categoryId` | Effect |
+|--------------|--------|
+| left out | the category is unchanged |
+| `null` | the category is removed, and the rules and the AI do not file the row again, unless it was linked as the interest of a peer loan |
+| a number | the row is filed under that category, as a manual choice |
+
+- **Auth:** Required
+
+**Response `200`:** the transaction.
+
+**Errors:** 400 (synced transaction), 404 (account, transaction or category), 422
+
 #### `POST /api/accounts/export`
 
 Builds an `.xlsx` workbook with one sheet per selected account — identity, positions, and property

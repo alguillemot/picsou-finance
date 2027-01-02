@@ -343,6 +343,26 @@ describe('AddTransactionModal checks', () => {
     expect(amount).not.toHaveAttribute('aria-invalid', 'true')
   })
 
+  it.each([
+    ['clears the category when the member picks "no category"', 7, true, null],
+    ['keeps sending the category left as it was', 7, false, 7],
+    ['says nothing of a category the transaction never had', undefined, false, undefined],
+  ])('%s', async (_case, categoryId, pickNone, sent) => {
+    useCategories.mockReturnValue({ data: [{ id: 7, name: 'Courses', kind: 'EXPENSE', sortOrder: 0, archived: false }] } as never)
+    onTestFinished(() => { useCategories.mockReturnValue({ data: undefined }) })
+    const onSubmit = vi.fn().mockResolvedValue(undefined)
+    render(<AddTransactionModal open onOpenChange={vi.fn()} accountId={1} accountType="CHECKING" onSubmit={onSubmit}
+      initialValues={{ id: 1, date: '2018-01-01', description: 'Ligne', amount: -10, txType: 'WITHDRAWAL', categoryId }} />)
+
+    if (pickNone) {
+      await chooseSelectorOption(() => screen.getByRole('button', { name: /budget\.recurring\.category/ }), 'budget.recurring.noCategory')
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }))
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce())
+    expect(onSubmit.mock.calls[0][0].categoryId).toBe(sent)
+  })
+
   it('records a withdrawal as money out, under the chosen category', async () => {
     useCategories.mockReturnValue({ data: [{ id: 7, name: 'Courses', kind: 'EXPENSE', sortOrder: 0, archived: false }] } as never)
     onTestFinished(() => { useCategories.mockReturnValue({ data: undefined }) })

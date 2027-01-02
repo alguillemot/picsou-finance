@@ -39,7 +39,8 @@ immediately** and launches a server-side job (`AiCategorizationJobService`). The
 categorizing… X/total" and **resumes on page reload** (tab-close-survive). Only one job runs per
 member at a time (atomic guard).
 
-The job processes a snapshot of uncategorized transaction IDs on visible accounts (a hidden
+The job processes a snapshot of uncategorized transaction IDs, without the manual transactions the
+member gave "no category", on visible accounts (a hidden
 account counts nowhere in the budget, see [Account visibility](./account-visibility.md)) in
 **chunks of size C**
 (`ai.max-concurrency`, clamped 1..16 — set in Settings → AI & Categorization → the service

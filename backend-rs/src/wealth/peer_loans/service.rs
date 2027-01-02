@@ -856,7 +856,7 @@ async fn sync_lending_leg(
         amount: Some(-terms.principal),
         tx_type: Some(TransactionType::Withdrawal),
         currency: Some("EUR".to_owned()),
-        category_id: Some(ctx.transfer_category(&mut *conn).await?),
+        category_id: Some(Some(ctx.transfer_category(&mut *conn).await?)),
         ..TransactionRequest::default()
     };
     let created = add_transaction(
@@ -912,7 +912,7 @@ async fn sync_repayment_leg(
         category_id: if interest {
             None
         } else {
-            Some(ctx.transfer_category(&mut *conn).await?)
+            Some(Some(ctx.transfer_category(&mut *conn).await?))
         },
         ..TransactionRequest::default()
     };
@@ -967,6 +967,16 @@ async fn delete_cash_leg(
             Ok(()) | Err(AppError::NotFound(_)) => {}
             Err(e) => return Err(e),
         }
+    } else if !repayment.cash_leg_owned && repayment.kind == PeerLoanRepaymentKind::Interest {
+        // Linking flagged the row without a category; left so, it would read as the member's own
+        // "no category", which the rules never file.
+        crate::db::query(
+            "UPDATE \"transaction\" SET category_manual = false \
+             WHERE id = $1 AND category_id IS NULL",
+        )
+        .bind(cash_id)
+        .execute(&mut *conn)
+        .await?;
     }
     repayment.cash_transaction_id = None;
     Ok(())

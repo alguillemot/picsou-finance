@@ -238,8 +238,9 @@ async fn leave_paypal_copies_out(state: &AppState, member_id: i64) {
 }
 
 /// recategorizeUncategorized: enrich, rules, then the brand fallback over every uncategorized
-/// row (no early-out without rules: the knowledge base alone categorizes). Enrichment is saved
-/// even on rows that stay uncategorized, as Hibernate flushes every dirty row.
+/// row but the manual ones the member gave "no category" (no early-out without rules: the
+/// knowledge base alone categorizes). Enrichment is saved even on rows that stay uncategorized, as
+/// Hibernate flushes every dirty row.
 pub async fn recategorize_uncategorized(state: &AppState, member_id: i64) -> AppResult<i32> {
     // First, so a bank row the pass gives back joins the queue the rules categorize.
     leave_paypal_copies_out(state, member_id).await;
@@ -249,7 +250,7 @@ pub async fn recategorize_uncategorized(state: &AppState, member_id: i64) -> App
     let mut tx = state.db.begin().await?;
     // A recurring detection takes the same rows in another order.
     members::lock_no_key(&mut tx, member_id).await?;
-    for mut row in repo::uncategorized(&mut tx, member_id).await? {
+    for mut row in repo::fileable(&mut tx, member_id).await? {
         let before = row.clone();
         let categorized = categorize::auto_categorize(&mut row, &ctx);
         if row != before && repo::save_automatic_categorization(&mut tx, &row).await? && categorized

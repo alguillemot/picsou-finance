@@ -863,7 +863,7 @@ async fn a_row_in_another_currency_neither_funds_nor_repays_a_loan() {
 
 /// Linking a bank row as a loan's interest leaves it without a category and flagged by hand
 /// (`add_repayment_from_transaction`). It is in the "to categorize" list, and the preview counts
-/// it: the rule must file it.
+/// it: the rule must file it, typed by the member or not.
 #[tokio::test]
 async fn a_rule_still_files_a_row_linked_as_loan_interest() {
     let f = Fixture::new().await;
@@ -872,16 +872,24 @@ async fn a_rule_still_files_a_row_linked_as_loan_interest() {
     let bank = f
         .account("Banque", AccountType::Checking, false, "EUR")
         .await;
-    let interest = bank_row(&f, bank, "2", "SYNTHETIC INTEREST").await;
-    let linked = f
-        .admin
-        .post(&format!(
-            "/api/accounts/{loan}/peer-loan/repayments/from-transaction"
-        ))
-        .json(&json!({"transactionId": interest, "kind": "INTEREST"}))
-        .send()
-        .await;
-    assert_eq!(linked.status, 200, "{}", linked.text());
+    let synced = bank_row(&f, bank, "1", "SYNTHETIC INTEREST").await;
+    let typed = bank_row(&f, bank, "1", "SYNTHETIC INTEREST").await;
+    picsou::db::query("UPDATE \"transaction\" SET is_manual = true WHERE id = $1")
+        .bind(typed)
+        .execute(&f.app.state.db)
+        .await
+        .unwrap();
+    for interest in [synced, typed] {
+        let linked = f
+            .admin
+            .post(&format!(
+                "/api/accounts/{loan}/peer-loan/repayments/from-transaction"
+            ))
+            .json(&json!({"transactionId": interest, "kind": "INTEREST"}))
+            .send()
+            .await;
+        assert_eq!(linked.status, 200, "{}", linked.text());
+    }
 
     let category = f
         .admin
@@ -901,7 +909,7 @@ async fn a_rule_still_files_a_row_linked_as_loan_interest() {
         .send()
         .await
         .json();
-    assert_eq!(preview["matchCount"], 1, "{preview}");
+    assert_eq!(preview["matchCount"], 2, "{preview}");
     let created = f
         .admin
         .post("/api/categorization-rules")
@@ -916,11 +924,104 @@ async fn a_rule_still_files_a_row_linked_as_loan_interest() {
         .await;
     assert_eq!(run.status, 200, "{}", run.text());
 
-    let filed: Option<i64> =
-        picsou::db::query_scalar("SELECT category_id FROM \"transaction\" WHERE id = $1")
-            .bind(interest)
-            .fetch_one(&f.app.state.db)
+    for interest in [synced, typed] {
+        let filed: Option<i64> =
+            picsou::db::query_scalar("SELECT category_id FROM \"transaction\" WHERE id = $1")
+                .bind(interest)
+                .fetch_one(&f.app.state.db)
+                .await
+                .unwrap();
+        assert_eq!(filed, Some(category), "the preview announced this row");
+    }
+}
+
+/// The leg the loan writes itself is not flagged: without a category, it is the member's choice.
+#[tokio::test]
+async fn no_category_on_the_interest_leg_a_loan_wrote_is_left_alone() {
+    let f = Fixture::new().await;
+    let (loan, cash) = f.loan(0.365).await;
+    let repaid = f
+        .repay(
+            loan,
+            json!({"paidOn": "2026-01-15", "amount": 5, "kind": "INTEREST"}),
+        )
+        .await;
+    assert_eq!(repaid.status, 201, "{}", repaid.text());
+    let leg: i64 = picsou::db::query_scalar(
+        "SELECT cash_transaction_id FROM peer_loan_repayment WHERE account_id = $1",
+    )
+    .bind(loan)
+    .fetch_one(&f.app.state.db)
+    .await
+    .unwrap();
+    let matches = || async {
+        f.admin
+            .post("/api/categorization-rules/preview")
+            .json(&json!({"matchType": "KEYWORD", "pattern": "synthetic"}))
+            .send()
             .await
-            .unwrap();
-    assert_eq!(filed, Some(category), "the preview announced this row");
+            .json()["matchCount"]
+            .clone()
+    };
+    let edit = |body: Value| {
+        let request = f
+            .admin
+            .put(&format!("/api/accounts/{cash}/transactions/{leg}"))
+            .json(&body);
+        async move {
+            let edited = request.send().await;
+            assert_eq!(edited.status, 200, "{}", edited.text());
+        }
+    };
+    let mut body = json!({"date": "2026-01-15", "description": "SYNTHETIC LEG", "amount": 5});
+    edit(body.clone()).await;
+    assert_eq!(matches().await, 1, "never flagged, the rules may file it");
+
+    body["categoryId"] = Value::Null;
+    edit(body).await;
+    assert_eq!(matches().await, 0);
+}
+
+/// Linked by mistake, then unlinked: the member never said the row has no category.
+#[tokio::test]
+async fn a_row_unlinked_from_a_loans_interest_goes_back_to_the_rules() {
+    let f = Fixture::new().await;
+    let (loan, _) = f.loan(0.365).await;
+    let cash = f.account("Cash", AccountType::Checking, true, "EUR").await;
+    let row = bank_row(&f, cash, "1", "SYNTHETIC INTEREST").await;
+    picsou::db::query("UPDATE \"transaction\" SET is_manual = true WHERE id = $1")
+        .bind(row)
+        .execute(&f.app.state.db)
+        .await
+        .unwrap();
+    let repayments = format!("/api/accounts/{loan}/peer-loan/repayments");
+    let linked = f
+        .admin
+        .post(&format!("{repayments}/from-transaction"))
+        .json(&json!({"transactionId": row, "kind": "INTEREST"}))
+        .send()
+        .await;
+    assert_eq!(linked.status, 200, "{}", linked.text());
+    let repayment: i64 = picsou::db::query_scalar(
+        "SELECT id FROM peer_loan_repayment WHERE cash_transaction_id = $1",
+    )
+    .bind(row)
+    .fetch_one(&f.app.state.db)
+    .await
+    .unwrap();
+    let unlinked = f
+        .admin
+        .delete(&format!("{repayments}/{repayment}"))
+        .send()
+        .await;
+    assert_eq!(unlinked.status, 204, "{}", unlinked.text());
+
+    let preview = f
+        .admin
+        .post("/api/categorization-rules/preview")
+        .json(&json!({"matchType": "KEYWORD", "pattern": "synthetic interest"}))
+        .send()
+        .await
+        .json();
+    assert_eq!(preview["matchCount"], 1, "{preview}");
 }

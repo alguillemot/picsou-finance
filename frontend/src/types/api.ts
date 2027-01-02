@@ -1951,7 +1951,7 @@ export interface TransactionRequest {
   quantity?: number
   pricePerUnit?: number
   currency?: string
-  categoryId?: number
+  categoryId?: number | null  // null: on an edit, takes the category away; left out: unchanged
   fees?: number         // per-trade fees, folded into the PMP cost basis
 }
 

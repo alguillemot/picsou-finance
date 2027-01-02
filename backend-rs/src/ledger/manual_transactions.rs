@@ -35,7 +35,9 @@ pub struct TransactionRequest {
     pub quantity: Option<Decimal>,
     pub price_per_unit: Option<Decimal>,
     pub currency: Option<String>,
-    pub category_id: Option<i64>,
+    /// Left out: an edit keeps the category. `null`: an edit takes it away. A number: that category.
+    #[serde(default, deserialize_with = "crate::http::json::present")]
+    pub category_id: Option<Option<i64>>,
     pub fees: Option<Decimal>,
     /// Set by the transaction hook for its idempotency key; never read from a request body.
     #[serde(skip)]
@@ -374,7 +376,7 @@ pub async fn add_transaction(
         tx.description = resolved.description;
     }
 
-    match req.category_id {
+    match req.category_id.flatten() {
         Some(category_id) => {
             let category = resolve_category(&mut *conn, category_id, member_id).await?;
             tx.category_id = Some(category.id);
@@ -400,7 +402,8 @@ pub async fn add_transaction(
 }
 
 /// updateTransaction: rewrites a manual row of the member's account; a synced row is refused.
-/// Optional fields left null keep their stored value.
+/// Optional fields left null keep their stored value, except the category: see
+/// [`TransactionRequest::category_id`].
 pub async fn update_transaction(
     conn: &mut DbHandle<'_>,
     ctx: ManualEntryContext<'_>,
@@ -456,9 +459,12 @@ pub async fn update_transaction(
         tx.merchant_brand_id = None;
         categorize::enrich(&mut tx, knowledge_base);
     }
-    if let Some(category_id) = req.category_id {
-        let category = resolve_category(&mut *conn, category_id, member_id).await?;
-        tx.category_id = Some(category.id);
+    if let Some(chosen) = req.category_id {
+        tx.category_id = match chosen {
+            Some(id) => Some(resolve_category(&mut *conn, id, member_id).await?.id),
+            None => None,
+        };
+        // "No category" is a choice too: the automatic passes leave it alone.
         tx.category_manual = true;
     }
 

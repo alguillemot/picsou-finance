@@ -220,7 +220,8 @@ function TransactionForm({ onOpenChange, accountId, accountType, onSubmit, isLoa
         txType: keptCashType && txDirection === initialDirection
           ? keptCashType
           : txDirection === 'deposit' ? 'DEPOSIT' : 'WITHDRAWAL',
-        categoryId: categoryId !== '' ? categoryId : undefined,
+        // null takes the category away; left out, the server keeps or finds one.
+        categoryId: categoryId !== '' ? categoryId : initialValues?.categoryId != null ? null : undefined,
       }
     }
 
