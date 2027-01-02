@@ -15,7 +15,7 @@ use wiremock::{Mock, ResponseTemplate};
 use super::support::{Bank, bank, empty_catalog, requisition, session};
 use crate::connectors::support::{awaited_sync, series};
 
-const INSTITUTION: &str = "Banque::FR::personal";
+pub(super) const INSTITUTION: &str = "Banque::FR::personal";
 const MONTHLY: [&str; 3] = ["2025-11-05", "2025-12-05", "2026-01-05"];
 
 /// Session `sess-1`, whose account pays `amount` every month under these labels.
@@ -42,7 +42,7 @@ async fn pays_monthly(b: &Bank, amount: &str, labels: [&str; 3]) {
 }
 
 /// The callback of a new connection, which the bank answers with `exchanged`.
-async fn complete(b: &Bank, exchanged: ResponseTemplate) {
+pub(super) async fn complete(b: &Bank, exchanged: ResponseTemplate) {
     let created = RequisitionStatus::Created;
     let nonce = Some("nonce-1");
     requisition(&b.app, b.member_id, "auth-1", INSTITUTION, created, nonce).await;

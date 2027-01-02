@@ -10,6 +10,7 @@ use rust_xlsxwriter::Workbook;
 use serde_json::{Value, json};
 
 use super::support::{admin_member, file, now};
+use crate::connectors::support::{OLD_TRANSFER, d, during_a_pairing, old_month, store_old_credit};
 
 enum C {
     S(&'static str),
@@ -444,7 +445,7 @@ async fn hand_entered_statements_and_manual_rows_survive_and_dividends_are_resto
     .await
     .unwrap();
     picsou::db::query(
-        "INSERT INTO recurring_series (member_id, label, expected_amount, cadence) VALUES ($1, 'Dividende', 59.50, 'MONTHLY')",
+        "INSERT INTO recurring_series (member_id, label, expected_amount, cadence, status) VALUES ($1, 'Dividende', 59.50, 'MONTHLY', 'CONFIRMED')",
     )
     .bind(member)
     .execute(&app.state.db)
@@ -511,6 +512,9 @@ async fn hand_entered_statements_and_manual_rows_survive_and_dividends_are_resto
         ]
     );
     assert_eq!(rows[0].3.as_deref(), Some("TTE.PA"));
+    // The detection that follows the import runs in the background. It deletes a mere suggestion made of
+    // dividends, so the series is one the member follows.
+    app.state.connectors.jobs.wait_idle().await;
     let linked: i64 = picsou::db::query_scalar(
         "SELECT COUNT(*) FROM \"transaction\" WHERE recurring_series_id IS NOT NULL",
     )
@@ -1379,4 +1383,68 @@ async fn a_pea_that_only_rose_never_falls_on_its_curve() {
     let history = snapshots(&app, pea).await;
     let fell = history.windows(2).any(|days| days[0].1 < days[1].1);
     assert!(!fell, "{history:?}");
+}
+
+#[tokio::test]
+async fn a_file_pairs_a_transfer_with_the_side_the_member_already_had() {
+    let app = TestApp::with_admin().await;
+    let client = app.login_admin().await;
+    store_old_credit(&app, admin_member(&app).await).await;
+    let bytes = xlsx(&[
+        (
+            "Checkings",
+            vec![header(), account_row("Courant", 1000.0, "EUR")],
+        ),
+        (
+            "Transactions",
+            vec![
+                vec![C::S("Category")],
+                tx_row(OLD_TRANSFER.to_owned(), "Vir livret", -500.0, "Courant"),
+            ],
+        ),
+    ]);
+    let body = preview(&client, &bytes).await.json();
+    let mut create = mapping(&body["accounts"][0], "CREATE_NEW");
+    create["newAccount"] = json!({"name": "Courant", "type": "CHECKING", "currency": "EUR"});
+
+    let request = json!({"fileToken": body["fileToken"], "mappings": [create]});
+    let imported = import(&client, request).await;
+
+    assert_eq!(imported.status, 200, "{}", imported.text());
+    assert_eq!(imported.json()["transactionsImported"], 1);
+    assert_eq!(old_month(&client).await, (d("0"), d("0")));
+}
+
+#[tokio::test]
+async fn a_file_that_replaces_its_rows_can_overlap_a_pairing() {
+    let app = TestApp::with_admin().await;
+    let client = app.login_admin().await;
+    let member = admin_member(&app).await;
+    let checking = manual_account(&app, member, "Current", AccountType::Checking).await;
+    let row = tx_row(day(&app, -3).to_string(), "BAKERY", -50.0, "Current");
+    let bytes = xlsx(&[
+        (
+            "Checkings",
+            vec![header(), account_row("Current", 1250.0, "EUR")],
+        ),
+        ("Transactions", vec![vec![C::S("Category")], row]),
+    ]);
+    let request = async || {
+        let body = preview(&client, &bytes).await.json();
+        let mut mapping = mapping(&body["accounts"][0], "MAP_EXISTING");
+        mapping["targetAccountId"] = json!(checking);
+        json!({"fileToken": body["fileToken"], "mappings": [mapping]})
+    };
+    let first = import(&client, request().await).await;
+    assert_eq!(first.status, 200, "{}", first.text());
+    // A row the file still reports as it is stored is left alone.
+    picsou::db::query("UPDATE \"transaction\" SET amount = -40")
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+
+    let second = import(&client, request().await);
+    let second = during_a_pairing(&app, member, second).await;
+
+    assert_eq!(second.status, 200, "{}", second.text());
 }

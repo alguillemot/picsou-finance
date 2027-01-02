@@ -10,6 +10,9 @@ use rust_decimal::Decimal;
 use serde_json::{Value, json};
 
 use super::support::{admin_member, file};
+use crate::connectors::support::{
+    during_a_pairing, keyword_rule, old_month, recategorize, store_old_credit,
+};
 
 const SCHEMA: &[&str] = &[
     "CREATE TABLE accounts (id TEXT PRIMARY KEY, account_id TEXT, name TEXT, balance_current INTEGER, type TEXT, \
@@ -953,6 +956,20 @@ async fn a_row_deleted_in_actual_is_deleted_from_the_created_account() {
 }
 
 #[tokio::test]
+async fn an_import_that_deletes_a_row_can_overlap_a_pairing() {
+    let ctx = setup().await;
+    first_import(&ctx).await;
+    let checking = account_by_external(&ctx, "actual_acc-checking").await.0;
+    let budget =
+        Fixture::household().sql("UPDATE transactions SET tombstone = 1 WHERE id = 't-groceries'");
+    let request = map_checking_onto(checking, &preview(&ctx, &budget).await);
+
+    during_a_pairing(&ctx.app, ctx.member, imported(&ctx, &request)).await;
+
+    assert_eq!(row_account(&ctx, "actual_t-groceries").await, None);
+}
+
+#[tokio::test]
 async fn large_deletions_need_an_acknowledgement() {
     let ctx = setup().await;
     first_import(&ctx).await;
@@ -1545,4 +1562,66 @@ async fn a_complete_budget_does_not_count_the_rows_of_the_day_the_balance_was_ty
     assert_eq!(row.status, 201, "{}", row.text());
 
     assert_eq!(balance(&ctx, id).await, Decimal::from(990));
+}
+
+/// Actual knows nothing of the savings account, so its budget links no transfer.
+#[tokio::test]
+async fn an_import_pairs_a_transfer_with_the_side_the_member_already_had() {
+    let ctx = setup().await;
+    store_old_credit(&ctx.app, ctx.member).await;
+    let budget = Fixture::empty()
+        .sql("INSERT INTO preferences VALUES ('defaultCurrencyCode', 'EUR')")
+        .sql("INSERT INTO accounts (id, name) VALUES ('acc-checking', 'Everyday')")
+        .tx(
+            "t-out",
+            "acc-checking",
+            -50000,
+            20250610,
+            None,
+            None,
+            Some("To savings"),
+            None,
+        );
+    let preview = preview(&ctx, &budget).await;
+
+    let done = imported(&ctx, &create_everything(&preview)).await;
+
+    assert_eq!(done["transactionsImported"], 1);
+    assert_eq!(old_month(&ctx.client).await, (dec("0"), dec("0")));
+}
+
+/// The rent leaves two days before an unrelated 500 EUR reaches the savings account.
+#[tokio::test]
+async fn an_import_leaves_the_rows_a_rule_files_to_the_recategorization() {
+    let app = TestApp::with_admin().await;
+    let client = app.login_admin().await;
+    let member = admin_member(&app).await;
+    // `setup` leaves the member without the default categories.
+    let ctx = Ctx {
+        app,
+        client,
+        member,
+    };
+    keyword_rule(&ctx.client, "loyer", "Logement").await;
+    store_old_credit(&ctx.app, ctx.member).await;
+    let budget = Fixture::empty()
+        .sql("INSERT INTO preferences VALUES ('defaultCurrencyCode', 'EUR')")
+        .sql("INSERT INTO accounts (id, name) VALUES ('acc-checking', 'Everyday')")
+        .tx(
+            "t-out",
+            "acc-checking",
+            -50000,
+            20250608,
+            None,
+            None,
+            Some("Loyer juin"),
+            None,
+        );
+    let preview = preview(&ctx, &budget).await;
+    imported(&ctx, &create_everything(&preview)).await;
+    assert_eq!(old_month(&ctx.client).await, (dec("500"), dec("500")));
+
+    recategorize(&ctx.client).await;
+
+    assert_eq!(old_month(&ctx.client).await, (dec("500"), dec("500")));
 }

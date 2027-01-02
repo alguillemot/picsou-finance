@@ -1,6 +1,6 @@
 //! What follows a sync or an import once its transactions are committed, whichever connector or
-//! file they came from. Every path that stores imported transactions ends in `run` or in
-//! `detect_recurring`: `tests/integration/foundation/after_import.rs` finds one that does not.
+//! file they came from. Every path that stores imported transactions ends in `run`:
+//! `tests/integration/foundation/after_import.rs` finds a module that does not.
 
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -30,16 +30,24 @@ type Detected = Mutex<HashMap<i64, (NaiveDate, u64)>>;
 /// Dividends, PayPal copies and transfer pairing, then recurring detection, which leaves the paired
 /// transfers out. `started` is read before the first row is written. Never fails the import.
 pub async fn run(state: &AppState, member_id: i64, started: DateTime<Utc>) {
-    transfers::after_import(
-        &state.db,
-        &*state.ledger.dividends,
-        member_id,
-        started,
-        state.clock.today(),
-        state.clock.now(),
-    )
-    .await;
-    detect_recurring(state, member_id);
+    let state = state.clone();
+    // A task of its own: the server drops a request whose client is gone, and once dropped here, no
+    // later sync would pair the old transfers of a file.
+    let follow_up = tokio::spawn(async move {
+        transfers::after_import(
+            &state.db,
+            &*state.ledger.dividends,
+            member_id,
+            started,
+            state.clock.today(),
+            state.clock.now(),
+        )
+        .await;
+        detect_recurring(&state, member_id);
+    });
+    if let Err(e) = follow_up.await {
+        tracing::error!("What follows an import stopped for member {member_id}: {e}");
+    }
 }
 
 /// Held by a sync that its caller awaits, from before it asks the bank until its rows are stored. No
@@ -50,16 +58,14 @@ pub fn under_way(state: &AppState) -> Running {
 
 /// Queues a detection of the member's recurring payments and returns at once: the caller neither
 /// waits for it nor learns that it failed. The job does nothing when the payments are those of the
-/// last one of the day, so a sync may call this whatever it stored.
+/// last one of the day, so a sync may end here whatever it stored. An import calls `run`: this alone
+/// would leave its transfers among the payments. Public for the tests of the detection.
 pub fn detect_recurring(state: &AppState, member_id: i64) {
     let deadline = tokio::time::Instant::now() + OTHER_SYNCS;
     let job = {
         let state = state.clone();
         async move {
             // The transfers whose other side another bank is still to bring would pass for payments.
-            // And a bank that does not lock the member rewrites its rows in the order of its
-            // statement, while a detection links them series by series: on PostgreSQL each could
-            // wait for the other, and the sync could be the one that fails.
             let others = state.connectors.jobs.wait_for_others(EXECUTOR);
             let _ = tokio::time::timeout_at(deadline, others).await;
             if let Err(e) = detect_changed(&state, member_id).await {
@@ -94,8 +100,8 @@ async fn detect_changed(state: &AppState, member_id: i64) -> AppResult<()> {
     Ok(())
 }
 
-/// A hash of what a detection would read, which changes when a bank corrects a payment in place and
-/// when a missing exchange rate comes back, as well as with a new payment.
+/// A hash of what a detection would read, which changes when a payment is corrected or retyped in place
+/// and when a missing exchange rate comes back, as well as with a new payment.
 async fn payments(state: &AppState, member_id: i64, today: NaiveDate) -> AppResult<u64> {
     let from = today - Days::new(detection::YEARLY_LOOKBACK_DAYS);
     let rows = repo::member_between(&state.db, member_id, from, today).await?;
@@ -103,6 +109,7 @@ async fn payments(state: &AppState, member_id: i64, today: NaiveDate) -> AppResu
     for t in &rows {
         (t.id, t.date, t.amount, &t.native_currency, t.category_id).hash(&mut hasher);
         (&t.description, &t.counterparty, &t.merchant_label).hash(&mut hasher);
+        t.tx_type.map(|kind| kind.as_str()).hash(&mut hasher);
     }
     // The ids alone: a rate that moves is no news.
     for t in repo::known_in_eur(&*state.ledger.prices, today, rows).await {

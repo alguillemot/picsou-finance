@@ -1,1 +1,0 @@
-- **A pushed snapshot gives a position no market quotes its logo (#1264).** A PNG sent as bytes, never a URL, checked and written again before it is stored.

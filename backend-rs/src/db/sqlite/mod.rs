@@ -22,7 +22,7 @@ pub mod seed;
 
 use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -308,9 +308,27 @@ impl SqliteReadPool {
 pub struct SqliteDb {
     conn: Arc<Mutex<Connection>>,
     writer_gate: Arc<tokio::sync::Mutex<()>>,
+    waiting_writers: Arc<AtomicUsize>,
     read_pool: Option<Arc<SqliteReadPool>>,
     file_path: Option<PathBuf>,
     _lock_file: Option<Arc<std::fs::File>>,
+}
+
+/// Counts a task among the waiting writers until it is dropped, which a request whose client is gone
+/// does without an answer.
+struct WaitingWriter<'a>(&'a AtomicUsize);
+
+impl<'a> WaitingWriter<'a> {
+    fn new(waiting: &'a AtomicUsize) -> Self {
+        waiting.fetch_add(1, Ordering::SeqCst);
+        Self(waiting)
+    }
+}
+
+impl Drop for WaitingWriter<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 impl std::fmt::Debug for SqliteDb {
@@ -345,6 +363,7 @@ impl SqliteDb {
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
             writer_gate: Arc::new(tokio::sync::Mutex::new(())),
+            waiting_writers: Arc::default(),
             read_pool: Some(Arc::new(SqliteReadPool::new(owned_path.clone()))),
             file_path: Some(owned_path),
             _lock_file: lock_file.map(Arc::new),
@@ -360,6 +379,7 @@ impl SqliteDb {
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
             writer_gate: Arc::new(tokio::sync::Mutex::new(())),
+            waiting_writers: Arc::default(),
             read_pool: None,
             file_path: None,
             _lock_file: None,
@@ -557,6 +577,7 @@ impl SqliteDb {
         &self,
         timeout: Duration,
     ) -> Result<OwnedMutexGuard<()>, sqlx::Error> {
+        let _waiting = WaitingWriter::new(&self.waiting_writers);
         match tokio::time::timeout(timeout, Arc::clone(&self.writer_gate).lock_owned()).await {
             Ok(guard) => Ok(guard),
             Err(_) => {
@@ -567,6 +588,12 @@ impl SqliteDb {
                 Err(sqlx::Error::PoolTimedOut)
             }
         }
+    }
+
+    /// How many tasks wait for the one writer. Public for the tests that order writes which overlap:
+    /// SQLite shows no queue of its own.
+    pub fn waiting_writers(&self) -> usize {
+        self.waiting_writers.load(Ordering::SeqCst)
     }
 
     pub(crate) fn lock_connection(&self) -> Result<MutexGuard<'_, Connection>, SqliteError> {
@@ -1345,6 +1372,25 @@ mod tests {
             .acquire_writer_gate_with_timeout(Duration::from_millis(50))
             .await
             .expect("writer gate must be acquirable after tx finishes");
+    }
+
+    #[tokio::test]
+    async fn a_writer_counts_as_waiting_until_it_gets_its_turn_or_gives_up() {
+        let db = SqliteDb::open_in_memory().expect("open in-memory SQLite");
+        let tx = db.begin().await.expect("begin tx");
+        assert_eq!(db.waiting_writers(), 0, "the holder does not wait");
+
+        let mut gives_up = Box::pin(db.begin());
+        let mut waits = Box::pin(db.begin());
+        assert!(futures::poll!(&mut gives_up).is_pending());
+        assert!(futures::poll!(&mut waits).is_pending());
+        assert_eq!(db.waiting_writers(), 2);
+
+        drop(gives_up);
+        assert_eq!(db.waiting_writers(), 1);
+        tx.commit().await.expect("commit");
+        let _tx = waits.await.expect("its turn");
+        assert_eq!(db.waiting_writers(), 0);
     }
 
     /// Keeps the writer connection busy from another thread, so the next statement stays queued

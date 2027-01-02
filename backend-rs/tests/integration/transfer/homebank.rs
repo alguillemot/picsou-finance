@@ -12,6 +12,7 @@ use rust_decimal::Decimal;
 use serde_json::{Value, json};
 
 use super::support::{Part, admin_member, multipart, now};
+use crate::connectors::support::{d, keyword_rule, old_month, recategorize, store_old_credit};
 
 const CHECKING: &str = "a12b3c4d-1111-4111-8111-111111111111";
 const SAVINGS: &str = "a12b3c4d-2222-4222-8222-222222222222";
@@ -827,4 +828,87 @@ async fn a_balance_corrected_before_a_complete_file_does_not_hide_its_history() 
         .unwrap();
         assert_eq!(drawn, 2, "corrected to {corrected:?}, since: {since}");
     }
+}
+
+/// HomeBank knows nothing of the savings account, so its file states no transfer. The member already
+/// has the default categories: the import gives them its own transfer category, which would keep the
+/// defaults from being created.
+#[tokio::test]
+async fn an_import_pairs_a_transfer_with_the_side_the_member_already_had() {
+    let app = TestApp::with_admin().await;
+    let client = app.login_admin().await;
+    assert_eq!(client.get("/api/categories").send().await.status, 200);
+    store_old_credit(&app, admin_member(&app).await).await;
+    let mut payload: Value = serde_json::from_str(PAYLOAD).unwrap();
+    let data = &mut payload["data"];
+    data["accounts"] = json!([data["accounts"][0]]);
+    data["categories"] = json!([]);
+    data["transactions"] = json!([{
+        "id": "d12b3c4d-1111-4111-8111-111111111111", "accountID": CHECKING,
+        "amount": {"amount": -500, "currencyCode": "EUR"},
+        "date": {"year": 2025, "month": 6, "day": 10}, "memo": "To savings", "isForecast": false,
+    }]);
+    let preview = preview_hbk(&client, &payload.to_string()).await;
+    let request = json!({
+        "fileToken": preview["fileToken"],
+        "accountMappings": [create(CHECKING, "Synthetic Checking", "CHECKING")],
+        "categoryMappings": [],
+    });
+
+    let imported = execute(&client, &request).await;
+
+    assert_eq!(imported.status, 201, "{}", imported.text());
+    assert_eq!(old_month(&client).await, (d("0"), d("0")));
+}
+
+/// Imports one row of 500 EUR out of the checking account, two days before 500 EUR reach the savings
+/// account, for a member with a rule on its label.
+async fn import_row_with_a_rule(memo: &str, keyword: &str, category: &str) -> (TestApp, Client) {
+    let app = TestApp::with_admin().await;
+    let client = app.login_admin().await;
+    keyword_rule(&client, keyword, category).await;
+    store_old_credit(&app, admin_member(&app).await).await;
+    let mut payload: Value = serde_json::from_str(PAYLOAD).unwrap();
+    let data = &mut payload["data"];
+    data["accounts"] = json!([data["accounts"][0]]);
+    data["categories"] = json!([]);
+    data["transactions"] = json!([{
+        "id": "d12b3c4d-1111-4111-8111-111111111111", "accountID": CHECKING,
+        "amount": {"amount": -500, "currencyCode": "EUR"},
+        "date": {"year": 2025, "month": 6, "day": 8}, "memo": memo, "isForecast": false,
+    }]);
+    let preview = preview_hbk(&client, &payload.to_string()).await;
+    let request = json!({
+        "fileToken": preview["fileToken"],
+        "accountMappings": [create(CHECKING, "Synthetic Checking", "CHECKING")],
+        "categoryMappings": [],
+    });
+    let imported = execute(&client, &request).await;
+    assert_eq!(imported.status, 201, "{}", imported.text());
+    (app, client)
+}
+
+#[tokio::test]
+async fn an_import_leaves_the_rows_a_rule_files_to_the_recategorization() {
+    let (_app, client) = import_row_with_a_rule("Loyer juin", "loyer", "Logement").await;
+    assert_eq!(old_month(&client).await, (d("500"), d("500")));
+
+    recategorize(&client).await;
+
+    assert_eq!(old_month(&client).await, (d("500"), d("500")));
+}
+
+#[tokio::test]
+async fn an_import_pairs_a_transfer_under_the_category_its_rule_gives() {
+    let (app, client) = import_row_with_a_rule("Vers livret", "livret", "Épargne").await;
+
+    assert_eq!(old_month(&client).await, (d("0"), d("0")));
+    let category: String = picsou::db::query_scalar(
+        "SELECT c.name FROM \"transaction\" t JOIN category c ON c.id = t.category_id \
+         WHERE t.description = 'Vers livret'",
+    )
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(category, "Épargne");
 }

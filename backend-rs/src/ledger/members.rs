@@ -66,9 +66,11 @@ pub async fn lock<'e>(db: impl DbExec<'e>, member_id: i64) -> sqlx::Result<Optio
     .await
 }
 
-/// [`lock`] for a pass over the rows of a member, but compatible with [`lock_shared`]: a sync and
-/// another such pass wait, while a request that inserts a row that refers to the member goes on. It
-/// may already hold a row the caller wants, and [`lock`] would then leave each waiting for the other.
+/// What a sync, an import or a pass over the rows of a member takes before its first row, unless it
+/// takes [`lock`]: each writes the rows in an order of its own, so on PostgreSQL two of them at once
+/// could each hold a row the other wants, and one would fail. Compatible with [`lock_shared`]: a
+/// request that inserts a row that refers to the member goes on. It may already hold a row the caller
+/// wants, and [`lock`] would then leave each waiting for the other.
 pub async fn lock_no_key<'e>(db: impl DbExec<'e>, member_id: i64) -> sqlx::Result<()> {
     crate::db::query("SELECT id FROM family_member WHERE id = $1 FOR NO KEY UPDATE")
         .bind(member_id)

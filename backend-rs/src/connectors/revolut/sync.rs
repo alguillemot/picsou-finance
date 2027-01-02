@@ -448,6 +448,7 @@ pub async fn confirm_sync(
     )
     .await?;
     let mut tx = state.db.begin().await?;
+    members::lock_no_key(&mut tx, member_id).await?;
     if voluntary {
         for data in discovered.iter().filter(|d| is_selected(d)) {
             let forms = data

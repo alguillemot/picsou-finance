@@ -265,7 +265,8 @@ pub struct SyncTemplate<S: SyncStrategy> {
     owner: Owner,
     strategy: Arc<S>,
     /// Every write first locks the member row, so creation and deletion serialize even when no
-    /// session row exists yet (CORUM, Sofidy).
+    /// session row exists yet (CORUM, Sofidy). The commit of the other banks does too, for the rows it
+    /// writes.
     locks_member: bool,
     pool: Pool,
     /// The bank's name in the queue's own messages, when it differs from its label (Natixis).
@@ -920,8 +921,11 @@ impl<S: SyncStrategy> SyncTemplate<S> {
             .prefetch(&needs, state.clock.today())
             .await;
         let mut tx = state.db.begin().await?;
-        self.lock_member_if_needed(&mut tx.as_handle(), job.member_id)
-            .await?;
+        if self.locks_member {
+            members::lock_or_throw(&mut tx, job.member_id).await?;
+        } else {
+            members::lock_no_key(&mut tx, job.member_id).await?;
+        }
         let Some(mut current) =
             session::find_by_id_for_update(&mut tx, job.session_id, job.member_id).await?
         else {

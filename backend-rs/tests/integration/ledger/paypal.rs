@@ -12,6 +12,8 @@ use picsou::testing::{ADMIN_PASSWORD, ADMIN_USERNAME, TestApp, epoch};
 use rust_decimal::Decimal;
 use serde_json::json;
 
+use crate::connectors::support::during_a_pairing;
+
 const DEBIT: &str = "PRLV SEPA PayPal Europe S.a.r.l. et Cie 1000000000001/PAYPAL";
 const REFUND: &str = "VIR SEPA PAYPAL (EUROPE) S.A R.L. ET CIE";
 
@@ -127,6 +129,16 @@ async fn after_import_leaves_the_bank_debit_of_a_paypal_purchase_out_of_the_budg
     assert!(f.neutral(debit).await);
     assert!(!f.neutral(purchase).await);
     assert_eq!(f.run().await, 0);
+}
+
+#[tokio::test]
+async fn the_pass_can_overlap_a_pairing() {
+    let f = Fixture::new().await;
+    f.tx(f.paypal, "2026-11-02", "Example Merchant Ltd", "-12.50")
+        .await;
+    f.tx(f.bank, "2026-11-06", DEBIT, "-12.5").await;
+
+    assert_eq!(during_a_pairing(&f.app, f.member, f.run()).await, 1);
 }
 
 #[tokio::test]

@@ -252,8 +252,8 @@ spending. The rows stay visible on the account page and in exports.
 - **Ticker scheme:** `NATIXIS-<fundCode>`. Without a code, the ticker is the label slug cut
   to 21 characters, a hyphen, then the first 8 hex characters of the label's SHA-256. Two
   funds whose names start alike therefore never collide.
-- **Lock order:** the sync commit locks the member's Natixis accounts (by id), then the
-  session row. That is the order an account deletion already takes, so the two cannot
+- **Lock order:** the sync commit locks the member, the session row, then the member's Natixis
+  accounts (by id). An account deletion takes the last two in the same order, so the two cannot
   deadlock.
 - **Interrupted jobs:** at boot, every QUEUED or RUNNING job last updated before this
   backend started is failed as retryable at once. The jobs live in a process-local

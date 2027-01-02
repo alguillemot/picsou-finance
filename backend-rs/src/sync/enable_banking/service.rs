@@ -192,6 +192,7 @@ async fn link_session(
     mut requisition: Requisition,
     session_id: &str,
 ) -> Result<Vec<serde_json::Value>, EbError> {
+    let started = state.clock.now();
     let data = match connector::fetch_balances(state, session_id).await? {
         FetchedBalances::Accounts(data) if !data.is_empty() => data,
         FetchedBalances::AuthorizedEmpty => {
@@ -230,7 +231,7 @@ async fn link_session(
     requisition.last_synced_at = Some(now);
     requisitions::save(&mut tx, &requisition, now).await?;
     tx.commit().await?;
-    after_import::detect_recurring(state, requisition.member_id);
+    after_import::run(state, requisition.member_id, started).await;
     back_propagate_history(state, requisition.member_id).await;
     tracing::info!(
         "Completed Enable Banking sync for {}: {} accounts linked",
@@ -256,20 +257,26 @@ pub async fn all_requisitions(state: &AppState, member_id: i64) -> AppResult<Vec
     Ok(requisitions::find_all_by_member(&state.db, member_id).await?)
 }
 
-/// [`retry_one`] at the member's request, with the detection that follows an import.
+/// [`retry_one`] at the member's request, with what follows an import.
 pub async fn retry_sync(
     state: &AppState,
     id: i64,
     member_id: i64,
 ) -> Result<Vec<serde_json::Value>, EbError> {
     let _under_way = after_import::under_way(state);
+    let started = state.clock.now();
     let accounts = retry_one(state, id, member_id).await?;
-    after_import::detect_recurring(state, member_id);
+    after_import::run(state, member_id, started).await;
+    if !accounts.is_empty() {
+        back_propagate_history(state, member_id).await;
+    }
     Ok(accounts)
 }
 
 /// Refetches the accounts of a requisition with its stored session id. A SyncException marks it
-/// FAILED, and that status is kept.
+/// FAILED, and that status is kept. The caller back-propagates the history of what it returns, after
+/// `after_import::run` if it calls it: nothing may await between the commit and `run`, which a client
+/// that disconnects would then drop.
 async fn retry_one(
     state: &AppState,
     id: i64,
@@ -334,7 +341,6 @@ async fn retry_sync_inner(
     req.last_synced_at = Some(now);
     requisitions::save(&mut tx, &req, now).await?;
     tx.commit().await?;
-    back_propagate_history(state, member_id).await;
     tracing::info!(
         "Retry sync OK for {}: {} accounts linked",
         req.institution_name.as_deref().unwrap_or("null"),
@@ -427,14 +433,18 @@ pub async fn retry_failed_reporting(state: &AppState, member_id: i64) -> SourceS
     }
     let mut had_failure = false;
     for req in failed {
-        if let Err(e) = retry_one(state, req.id, member_id).await {
-            tracing::warn!(
-                "Scheduled retry failed for {} (requisition #{}): {}",
-                req.institution_name.as_deref().unwrap_or("null"),
-                req.id,
-                e.message()
-            );
-            had_failure = true;
+        match retry_one(state, req.id, member_id).await {
+            Ok(accounts) if accounts.is_empty() => {}
+            Ok(_) => back_propagate_history(state, member_id).await,
+            Err(e) => {
+                tracing::warn!(
+                    "Scheduled retry failed for {} (requisition #{}): {}",
+                    req.institution_name.as_deref().unwrap_or("null"),
+                    req.id,
+                    e.message()
+                );
+                had_failure = true;
+            }
         }
     }
     if had_failure {
@@ -606,6 +616,7 @@ async fn resync_latest(
     member_id: i64,
     institution_id: &str,
 ) -> Result<Vec<serde_json::Value>, EbError> {
+    let started = state.clock.now();
     let mut req = requisitions::find_by_status_member_and_institution(
         &state.db,
         RequisitionStatus::Linked,
@@ -637,7 +648,7 @@ async fn resync_latest(
     req.last_synced_at = Some(now);
     requisitions::save(&mut tx, &req, now).await?;
     tx.commit().await?;
-    after_import::detect_recurring(state, member_id);
+    after_import::run(state, member_id, started).await;
     back_propagate_history(state, member_id).await;
     tracing::info!(
         "Refreshed {} accounts for {}",

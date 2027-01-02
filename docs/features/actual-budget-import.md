@@ -1,6 +1,6 @@
 # Feature: Actual Budget import
 
-> Last updated: 2026-12-16
+> Last updated: 2026-12-28
 
 ## Context
 
@@ -122,7 +122,11 @@ A budget is single-currency. When the file records no currency, the wizard asks 
   slug `actual_group_<id>`; the category's slug is `actual_<id>`), `MAP_EXISTING` (an active
   category of the same income/expense kind), or `UNCATEGORIZED` (left for the categorizer).
 - **Transfers and starting balances** go to the member's default `virement-interne` category,
-  or to an `actual-transfer` category created once.
+  or to an `actual-transfer` category created once. A row Actual neither links nor files,
+  and that no rule or brand would file as income or spending, is paired with its other side on
+  another account when there is one ([Internal transfer pairing](budget.md#internal-transfer-pairing)).
+  The other side of a transfer Actual links to a skipped account is not: it is left for the member to
+  categorise.
 
 ### The import on the page
 
@@ -241,11 +245,11 @@ execute ─► validate mappings + sync plan ─► consume token ─► @Transa
 - **A parent whose children were all deleted** is imported as a plain row.
 - **Re-importing after deleting a created account** is refused (the account id is
   soft-deleted); restore the account or map the Actual account elsewhere.
-- **Concurrent imports are not serialised by a lock.** A member holds one live preview (a new
-  upload evicts the previous token) and a token is consumed atomically, so two imports only
-  overlap if a second upload lands while the first execute is running. Rows into the same
-  account then hit the `(account_id, external_id)` unique index and roll back; two
-  `CREATE_NEW` accounts would not, which is the gap a member-level lock would close.
+- **Concurrent imports run one after the other.** A member holds one live preview (a new upload
+  evicts the previous token) and a token is consumed atomically, so two imports only overlap if a
+  second upload lands while the first execute is running. The second then waits for the member's
+  lock (`members::lock_no_key`) before it resolves its accounts and its plan, so it finds what the
+  first one created. A sync and the pairing of transfers wait for it too.
 
 ## Tests
 

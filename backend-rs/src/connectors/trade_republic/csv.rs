@@ -154,11 +154,12 @@ pub async fn import_transactions_csv(
     csv: &str,
     member_id: i64,
 ) -> AppResult<ImportResult> {
+    let started = state.clock.now();
     let mut tx = state.db.begin().await?;
     accounts::get_or_throw(&mut tx, account_id, member_id).await?;
     let result = import_transactions(state, &mut tx.as_handle(), csv, member_id).await?;
     tx.commit().await?;
-    after_import::detect_recurring(state, member_id);
+    after_import::run(state, member_id, started).await;
     Ok(result)
 }
 

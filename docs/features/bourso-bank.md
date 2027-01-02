@@ -1,6 +1,6 @@
 # Feature: BoursoBank sync
 
-> Last updated: 2026-12-14
+> Last updated: 2027-01-01
 > Status: ✅ **Validated end-to-end against a live BoursoBank account**
 > (2026-08-11) — login, dashboard, PEA with 9 positions, reconciled exactly.
 > See "Verification boundaries" for what that run did and did not exercise.
@@ -31,7 +31,7 @@ why.
 
 | Imported | Not imported |
 |---|---|
-| Current accounts → `CHECKING`, with 90 days of transactions | Loans (`data-summary-loan`), insurance, `Bourso Protect` (`data-summary-insurance` / `data-summary-assurance`), accounts held for a minor (`data-summary-child`, "Comptes de mes enfants") |
+| Current accounts → `CHECKING`, with 90 days of transactions (like every row below, also read from `data-summary-others`) | Loans (`data-summary-loan`), insurance, `Bourso Protect` (`data-summary-insurance` / `data-summary-assurance`), accounts held for a minor (`data-summary-child`, "Comptes de mes enfants") |
 | Livrets → `LIVRET_A`, `LDDS`, `LEP`, `LIVRET_JEUNE`, `PEL`, `CEL`, else `SAVINGS`, with 90 days of transactions | Accounts BoursoBank aggregates from **other banks** |
 | PEA, PEA-PME → `PEA` | Securities-account transactions |
 | Compte-titres → `COMPTE_TITRES`, with positions | Orders, statements |
@@ -174,8 +174,12 @@ to execute. That keeps this sidecar a tenth the size of the Playwright ones.
 4. `POST /connexion/saisie-mot-de-passe` — a *multipart* form with eight fields.
    Anything but a 302 is a failure; the two known French error strings map to
    `INVALID_CREDENTIALS`.
-5. `GET /` — `href="/se-deconnecter"` means signed in, `/securisation` means a
-   second factor.
+5. `GET /`, redirects followed. Ending on `/securisation` or below it means a
+   second factor, whatever the page says: that page carries the logout link too,
+   and a signed-in page may link to it ([#845](https://github.com/Picsou-Finance/picsou-finance/issues/845)).
+   Otherwise `href="/se-deconnecter"` means signed in, unless the account list
+   itself redirects to `/securisation`: that asks for the second factor as well.
+   A list that fails, or says nothing for 10 s, is not taken for parked.
 
 #### The second factor is app-push only
 
@@ -191,6 +195,15 @@ error telling the user to switch to app validation — rather than as a
 wrong-password accusation. Only the app path is proven upstream, and a
 half-working OTP path that silently burns login attempts is worse than a clear
 refusal.
+
+**A lost `/auth/complete` is not a failed login.** iOS drops the pending request
+while the member approves in the BoursoBank app on the same phone, and the backend
+finishes the login regardless. With no answer from Picsou (a network error, or a
+proxy's 502, 504 or 524 without a `detail`), `BoursoPanel` keeps the waiting card and
+reads the session status through `use-lost-confirmation.ts`, until a new session is
+active or the backend's 150 s are over. A session that was already active counts only
+once its import state changes (`isNewSession`). The attempt is never sent again, and a
+status read that fails meanwhile shows no error.
 
 ### The virtual keyboard
 
@@ -212,13 +225,37 @@ than falling back to DOM order, which is shuffled.
 
 `GET /dashboard/liste-comptes?rumroute=dashboard.new_accounts&_hinclude=1`
 returns HTML grouped into `data-summary-bank` / `-savings` / `-trading` /
-`-loan` / `-insurance` / `-assurance` / `-child`. Balances come out of each card's `aria-label` (`Solde : 11 010,00 €`),
+`-loan` / `-insurance` / `-assurance` / `-child` / `-others`. Balances come out of each card's `aria-label` (`Solde : 11 010,00 €`),
 negatives use U+2212 rather than an ASCII hyphen. Insurance sections and the
 children's section ("Comptes de mes enfants", accounts the holder manages for a
 minor, which belong to the child rather than to the holder's net worth) are
 recognized so their cards can be skipped explicitly, the same way loans are:
 an unparsed card inside a known section still fails the sync, while a card in
 an unknown section keeps failing it too.
+
+**Each section is read up to the closing tag of its own list** (`section_blocks`).
+A card can hold a nested list, its attached bank cards, and the accounts after it
+are still in the section. A list that is never closed, or that holds a list under
+another marker, yields no card: where it ends is unknown, so the completeness
+check fails the sync.
+
+**`data-summary-others` mixes products**
+([#346](https://github.com/Picsou-Finance/picsou-finance/issues/346)): a member
+saw a current account, a Livret A and an LDDS there. The card's link gives the
+section it is read as: `/compte/cav/` a current account, `/compte/epargne/` a
+passbook, `/compte/pea/`, `/compte/ord/`, `/compte/assurance-vie/` and
+`/compte/per/` an investment account. Any other product fails the sync. An account
+listed in another section too keeps that section, and fails the sync when that
+section cannot give it: read from `others` alone, a child's account would become
+the member's own. A plain link outside the lists does not count as a section.
+Nothing known in the page tells an account held by proxy apart, and one of the
+unread accounts reported on #346 was one: if BoursoBank lists it there, it is
+imported like the member's own. Deleting it in Picsou keeps it out of the next
+syncs.
+
+**An unread card is logged by its place**: the last `data-summary-*` marker before
+it and the first two words of its link (`/compte/cav/*/`). That is what a report
+needs, without the account id, the label or the balance.
 
 Every text field goes through `text_value()`, which strips tags, then decodes
 HTML entities once, then collapses whitespace. BoursoBank escapes apostrophes
@@ -391,8 +428,8 @@ backend makes again, refuse the whole sync. In order of how likely each is to bi
   like a valid, smaller portfolio — this is the check that catches it.
 - **Completeness of the dashboard**: every `/compte/…/{32-hex}/` link on the page
   must be accounted for. Counted over the whole page rather than per section on
-  purpose — the section regexes stop at the first closing tag, so a card gaining
-  a nested list would truncate its section and silently drop everything after it.
+  purpose: a card under an unknown marker, or outside any section, fails the sync
+  instead of being silently dropped.
 - A card that matches but whose id/name/balance/sub-label fails to parse fails
   the **whole sync**, rather than being skipped.
 - A position valued in anything but EUR → `INVALID_DATA`. A native `last`
@@ -539,11 +576,33 @@ See [the ADR](../decisions/2026-08-11-boursobank-httpx-sidecar.md).
   successful by its `302`.
 - **Negative balances use U+2212**, not ASCII `-`. Parsing a loan as positive
   would flip a debt into an asset.
-- **The section regexes stop at the first closing tag.** That is why the
-  completeness check counts account links across the whole page — a savings card
-  that gained a nested `<ul>` would truncate its section silently.
 - **The trading board is authoritative over the dashboard tile** for a securities
   account: its `total` is the figure the reconciliations ran against.
+- **A session parked on `/securisation` is expired, not signed in.** The home
+  page or the account list that leads there reads as `SESSION_EXPIRED`: only a new
+  login can ask for the app push. `/complete` refuses a validation after which one
+  of them still does. Never test the page text for `/securisation` to decide this.
+  An investment page that leads there only skips its account: the login does not
+  look at that page, so reconnecting would not ask for the push.
+- **An unattended login sends the stored password once.** When it meets a second
+  factor or a page Picsou cannot read, the session is deactivated and the panel
+  asks to reconnect: otherwise every scheduled sync would send the password again.
+  The connector's answer does not say how far the login went, so an unreadable page
+  met before the password is sent ends the session too.
+  If the factor is the app push, the member receives one that nothing waits for.
+  Two answers keep the session, and the next sync signs in again:
+  `UPSTREAM_UNAVAILABLE` (a 408, 429 or 5xx answer or a network failure at any step
+  of the login, or a refused app push), and `FRAUD_ACK_REQUIRED`, whose message says
+  what to do on the bank's site.
+- **Known limit: several identities.** The login checks the account list before
+  the switch to the personal identity, and before any profile notice is dismissed.
+  A list parked only after the switch, or behind such a notice, reads as
+  `SESSION_EXPIRED`, and the next login does not ask for the push. Nobody has
+  reported it.
+- **Known limit: servers at a hosting provider or behind a VPN.** From such an
+  address, `/securisation/validation` can answer "Opération non autorisée" instead
+  of the push form (live test described on #856). No notification is sent, and the
+  login fails with `UPSTREAM_FORMAT_CHANGED`: nothing tells that refusal apart yet.
 - **`API_URL` in `BRS_CONFIG` has escaped slashes** (`https:\/\/…`).
 - **The trading summary splits `account` and `positions` across sections.** Do
   not read them off the same list entry; that is the bug that reported a funded
@@ -579,7 +638,7 @@ See [the ADR](../decisions/2026-08-11-boursobank-httpx-sidecar.md).
 
 ## Verification boundaries
 
-`services/bourso-auth` — 183 tests run inside the built image in CI, including the
+`services/bourso-auth` — its tests run inside the built image in CI, including the
 9 movement-parser tests of `test_transactions.py`: pad decoding
 against the real SVGs (and its refusal on an unknown one), password encoding, the
 dashboard parsed from a real captured page including the third-party filter and
@@ -606,7 +665,8 @@ plus the BoursoBank cases added to `AccountServiceTest`,
 
 Frontend — `BoursoTab.test.tsx` (6): the app-push wait, the direct sign-in,
 numeric-only credentials, error-code translation, a failed background sync read
-from the polled status, and disconnect.
+from the polled status, and disconnect. `BoursoPanel.test.tsx`: a lost validation
+request, followed until the new session, the end of the wait, or an error Picsou did answer.
 
 **Validated against a live account (2026-08-11).** End to end: the `__brs_mit`
 bootstrap, the virtual keyboard (decoded correctly on the first attempt — the
@@ -637,6 +697,8 @@ two-section payload shape, and the existence of a separate ISIN feed.
   mapped but unexercised against *live* markup. The LDDS the parser tests assert
   on comes from `DASHBOARD_HTML`, which is transcribed from the `bourso-api`
   reference implementation rather than captured from the validated account;
+- the **`data-summary-others` list** — described by a member on #346, rebuilt here
+  as a synthetic page;
 - a **foreign-currency line**, which is why the EUR guard is written to refuse
   rather than convert.
 - a **single-fund contract** — its shape comes from the anonymised payload in
@@ -651,6 +713,8 @@ two-section payload shape, and the existence of a separate ISIN feed.
   [#153](https://github.com/Cloeille/picsou-finance/issues/153) description with
   synthetic HTML. The anchor shape, the label text and the business markers are
   inferred, and the switch has not been run against a real multi-identity access.
+- the **redirects to `/securisation`** — described by members on #845 and #1200,
+  rebuilt here as synthetic pages.
 
 ⚠️ **One limit worth stating.** The completeness check proves every account link
 *of the expected shape* (`/compte/…/{32-hex}/`) was accounted for. It cannot prove

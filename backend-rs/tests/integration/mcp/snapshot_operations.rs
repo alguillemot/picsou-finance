@@ -274,7 +274,7 @@ async fn a_category_filed_by_hand_while_a_snapshot_corrects_the_row_is_kept() {
         async {
             if sqlite {
                 // One writer: the member's request waits for this one too.
-                tokio::time::sleep(Duration::from_millis(300)).await;
+                f.app.wait_for_blocked(2).await;
             } else {
                 filed.notified().await;
             }

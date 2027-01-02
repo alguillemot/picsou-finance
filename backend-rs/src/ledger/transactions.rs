@@ -223,8 +223,9 @@ pub async fn find_by_accounts_between<'e>(
     .await
 }
 
-/// The date of the oldest synced row of the member's visible accounts stored since `since`.
-pub async fn oldest_synced_since<'e>(
+/// The date of the oldest row of the member's visible accounts stored since `since`. The rows of a
+/// file count too, though they are marked manual.
+pub async fn oldest_stored_since<'e>(
     db: impl DbExec<'e>,
     member_id: i64,
     since: DateTime<Utc>,
@@ -232,7 +233,7 @@ pub async fn oldest_synced_since<'e>(
     crate::db::query_scalar(
         "SELECT MIN(t.date) FROM \"transaction\" t JOIN account a ON a.id = t.account_id \
          WHERE a.member_id = $1 AND a.deleted_at IS NULL AND a.hidden = false \
-         AND t.is_manual = false AND t.created_at >= $2",
+         AND t.created_at >= $2",
     )
     .bind(member_id)
     .bind(since)

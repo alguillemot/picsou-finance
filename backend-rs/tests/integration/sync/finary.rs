@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use wiremock::matchers::{body_string_contains, header, method, path, path_regex, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-use crate::connectors::support::{MONTHLY, awaited_sync, series};
+use crate::connectors::support::{MONTHLY, awaited_sync, during_a_pairing, series};
 use crate::native_sidecars_a::euro_info_login::capture_logs;
 
 type TxRow = (String, String, Decimal, Option<String>, Option<String>);
@@ -1355,6 +1355,23 @@ async fn auto_sync_finds_the_recurring_payments() {
 
     assert!(waited_for);
     assert_eq!(series(&f.app, &f.admin).await, ["SPOTIFY"]);
+}
+
+#[tokio::test]
+async fn a_sync_that_replaces_its_rows_can_overlap_a_pairing() {
+    let f = a_subscription().await;
+    let account = f.account("Courant", AccountType::Checking, |a| {
+        a.external_account_id = Some("finary_checkings_chk-1".into())
+    });
+    account.await;
+    f.sync_later().await;
+    // A row Finary still reports as it is stored is left alone.
+    picsou::db::query("UPDATE \"transaction\" SET amount = -9")
+        .execute(&f.app.state.db)
+        .await
+        .unwrap();
+
+    during_a_pairing(&f.app, f.member_id, f.sync_later()).await;
 }
 
 #[tokio::test]

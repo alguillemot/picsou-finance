@@ -149,6 +149,7 @@ pub async fn delete_connection<'e>(
 
 /// The manual sync: the accounts it updated, as AccountResponse JSON.
 pub async fn sync(state: &AppState, member_id: i64) -> AppResult<Vec<serde_json::Value>> {
+    let started = state.clock.now();
     let Some(stored) = connection::find_by_member(&state.db, member_id).await? else {
         return Err(
             SyncError::new("No SimpleFIN connection. Connect with a setup token first.").into(),
@@ -156,7 +157,7 @@ pub async fn sync(state: &AppState, member_id: i64) -> AppResult<Vec<serde_json:
     };
     let _under_way = after_import::under_way(state);
     let updated = sync_with_connection(state, &stored, member_id).await?;
-    after_import::detect_recurring(state, member_id);
+    after_import::run(state, member_id, started).await;
     Ok(updated)
 }
 

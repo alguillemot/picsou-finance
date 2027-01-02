@@ -12,3 +12,4 @@ mod savings;
 mod statement_cards;
 mod support;
 mod tracked;
+mod transfer_pairing;

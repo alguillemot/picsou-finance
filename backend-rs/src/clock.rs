@@ -21,28 +21,37 @@ impl Clock for SystemClock {
     }
 }
 
-/// A clock that only moves when told to.
+/// A clock that only moves when told to: its time, and what each reading adds to it.
 #[derive(Debug)]
-pub struct FixedClock(Mutex<DateTime<Utc>>);
+pub struct FixedClock(Mutex<(DateTime<Utc>, chrono::Duration)>);
 
 impl FixedClock {
     pub fn new(at: DateTime<Utc>) -> Self {
-        Self(Mutex::new(at))
+        Self(Mutex::new((at, chrono::Duration::zero())))
     }
 
     pub fn set(&self, at: DateTime<Utc>) {
-        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = at;
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).0 = at;
     }
 
     pub fn advance(&self, by: Duration) {
-        let mut now = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        *now += chrono::Duration::from_std(by).unwrap_or(chrono::Duration::MAX);
+        let mut clock = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        clock.0 += chrono::Duration::from_std(by).unwrap_or(chrono::Duration::MAX);
+    }
+
+    /// From now on each reading is a millisecond after the one before, so that a test tells what the
+    /// code read first.
+    pub fn tick(&self) {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).1 = chrono::Duration::milliseconds(1);
     }
 }
 
 impl Clock for FixedClock {
     fn now(&self) -> DateTime<Utc> {
-        *self.0.lock().unwrap_or_else(|e| e.into_inner())
+        let mut clock = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let (now, step) = *clock;
+        clock.0 = now + step;
+        now
     }
 }
 

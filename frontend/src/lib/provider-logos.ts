@@ -99,9 +99,11 @@ export function matchInsurerProviders(query: string): readonly ManualProviderOpt
  * `NatixisSyncService.PROVIDER`; Trade Republic writes
  * its name inline in `TradeRepublicSyncService.upsertAccount`; both CORUM connectors (SCPI and
  * CORUM Life) write `ScpiProvider.CORUM.displayName()`, and Louve Invest writes
- * `ScpiProvider.LOUVE.displayName()`, and La Première Brique writes `providers::PREMIERE_BRIQUE`
- * (its symbol, from lapremierebrique.fr's header, in its brick red). `provider-logos.test.ts` pins
- * every literal so a rename on either side fails loudly instead of silently dropping the logo.
+ * `ScpiProvider.LOUVE.displayName()`, La Première Brique writes `providers::PREMIERE_BRIQUE`
+ * (its symbol, from lapremierebrique.fr's header, in its brick red), and Société Générale writes
+ * `providers::SOCIETE_GENERALE` (its official square mark, from particuliers.sg.fr).
+ * `provider-logos.test.ts` pins every literal so a rename on either side fails loudly instead of
+ * silently dropping the logo.
  *
  * BNP Paribas, Revolut, American Express, Wise, Fortuneo, CIC and Crédit Mutuel use the drawings of
  * the Connections page (`IntegrationLogos.tsx`), so an account wears the mark its connection does.
@@ -127,6 +129,7 @@ export const PROVIDER_LOGOS: Record<string, string> = {
   CIC: '/providers/cic.svg',
   'CRÉDIT MUTUEL': '/providers/credit-mutuel.svg',
   'CRÉDIT MUTUEL ÉPARGNE SALARIALE': '/providers/credit-mutuel.svg',
+  'SOCIÉTÉ GÉNÉRALE': '/providers/societe-generale.svg',
 }
 
 /**

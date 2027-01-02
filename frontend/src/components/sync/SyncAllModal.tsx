@@ -459,6 +459,7 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
   const [trProcessId, setTrProcessId] = useState<string | null>(null)
   const [trCountdown, setTrCountdown] = useState(0)
   const [trAuthenticator, setTrAuthenticator] = useState(false)
+  const [trCodeStartedAt, setTrCodeStartedAt] = useState<string>()
   const [trReconnectOff, setTrReconnectOff] = useState(false)
   const trMaskedPhone = trStatus?.maskedPhone ?? null
   const trReconnecting = trMaskedPhone !== null && !trReconnectOff
@@ -877,9 +878,9 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
   // failure has no valid processId, so stay on the phone/PIN step and clear
   // pending state; a complete failure keeps the processId so the user can
   // retry the code without re-entering phone/PIN.
-  const watchLostTrConfirmation = useLostTrConfirmation(trAuthStep === 'app')
+  const lostTrConfirmation = useLostTrConfirmation(trAuthStep === 'app' || trAuthStep === 'tan')
 
-  /** With `startedAt`, there is no code: the request stays open until the member confirms in the app. */
+  /** `startedAt` comes with a login confirmed in the app, code or not: the request stays open until then. */
   function completeTrLogin(processId: string, { tan, startedAt }: { tan?: string; startedAt?: string }) {
     completeTrMutation.mutate(
       { processId, tan },
@@ -892,10 +893,12 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
         },
         onError: (err: unknown) => {
           if (startedAt !== undefined && isLostConfirmation(err)) {
-            watchLostTrConfirmation(startedAt, {
+            lostTrConfirmation.follow(startedAt, {
               onConnected: resetTrAuth,
               onTimeout: () => {
                 setTrAuthError(t('sync.tr.errors.appValidationTimeout'))
+                setTrTan('')
+                setTrTanAttempted(false)
                 setTrProcessId(null)
                 setTrAuthStep('phone')
               },
@@ -919,6 +922,8 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
     e.preventDefault()
     const callbacks = {
       onSuccess: (data: TrAuthInitResponse) => {
+        // The end of an attempt the member left must not touch this one.
+        completeTrMutation.reset()
         setTrProcessId(data.processId)
         setTrAuthError(null)
         if (data.flow === 'confirmInApp') {
@@ -928,6 +933,8 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
           return
         }
         setTrAuthenticator(data.flow === 'authenticator')
+        // Trade Republic asks for a confirmation in its app after this code, and for none after the 4 digits.
+        setTrCodeStartedAt(data.flow === 'authenticator' ? data.startedAt : undefined)
         setTrAuthStep('tan')
       },
       onError: (err: unknown) => {
@@ -951,15 +958,17 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
 
   function handleTrComplete(e: React.FormEvent) {
     e.preventDefault()
-    if (!trProcessId) return
+    if (!trProcessId || lostTrConfirmation.following) return
     if (trTan.length !== trCodeLength) {
       setTrTanAttempted(true)
       return
     }
-    completeTrLogin(trProcessId, { tan: trTan })
+    setTrAuthError(null)
+    completeTrLogin(trProcessId, { tan: trTan, startedAt: trCodeStartedAt })
   }
 
   function resetTrAuth() {
+    completeTrMutation.reset()
     setTrTanAttempted(false)
     setTrAuthStep('idle')
     setTrPhone('')
@@ -1200,7 +1209,7 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
                                 label={t('sync.tr.connect')}
                                 variant="primary"
                                 size="sm"
-                                isLoading={completeTrMutation.isPending}
+                                isLoading={completeTrMutation.isPending || lostTrConfirmation.following}
                               />
                               <Button type="button" label={t('common.cancel')} variant="secondary" size="sm" onClick={resetTrAuth} />
                             </div>

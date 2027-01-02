@@ -19,11 +19,11 @@ The chart is published on GHCR next to the images, in two channels:
 
 ```bash
 # Latest release
-helm install picsou oci://ghcr.io/cloeille/charts/picsou -n picsou --create-namespace -f values.yaml
+helm install picsou oci://ghcr.io/picsou-finance/charts/picsou -n picsou --create-namespace -f values.yaml
 # A given release
-helm install picsou oci://ghcr.io/cloeille/charts/picsou --version 1.2.0 -n picsou --create-namespace -f values.yaml
+helm install picsou oci://ghcr.io/picsou-finance/charts/picsou --version 1.3.18 -n picsou --create-namespace -f values.yaml
 # Latest build of main
-helm install picsou oci://ghcr.io/cloeille/charts/picsou --devel -n picsou --create-namespace -f values.yaml
+helm install picsou oci://ghcr.io/picsou-finance/charts/picsou --devel -n picsou --create-namespace -f values.yaml
 ```
 
 Pre-releases are ignored unless asked for (`--devel`, or a version constraint
@@ -36,10 +36,9 @@ main. A chart published from main pins the images of its own commit rather than
 `nightly`, so a given chart version always deploys the same code. The `nightly` images
 move only when a maintainer publishes one, so this channel is ahead of them.
 
-The repository moved to the `Picsou-Finance` organization on 2026-12-26. Releases are published at both
-addresses. The main channel, and the `sha-<short>` images, go only to
-`oci://ghcr.io/picsou-finance/charts/picsou` and `ghcr.io/picsou-finance/picsou-finance`: an install that
-follows main has to change its address.
+The repository moved to the `Picsou-Finance` organization on 2026-12-26. Releases are also copied to the
+chart's old address, `oci://ghcr.io/cloeille/charts/picsou`, which is the only one that has the versions before
+1.3.18. The main channel is not copied: an install that follows it has to take the chart from the address above.
 
 A typical `values.yaml`:
 
@@ -354,7 +353,7 @@ use `--dry-run=server` to check against the cluster. GitOps still requires
 Allow the hook to finish before Helm times out (Helm defaults to only five minutes):
 
 ```bash
-helm upgrade picsou oci://ghcr.io/cloeille/charts/picsou -n picsou -f values.yaml --timeout 35m
+helm upgrade picsou oci://ghcr.io/picsou-finance/charts/picsou -n picsou -f values.yaml --timeout 35m
 ```
 
 The default `migrationJob.activeDeadlineSeconds` is 1800 (30 minutes). If you
@@ -382,7 +381,7 @@ When switching an existing release from an external database
 the new database Service and StatefulSet exist. For that specific upgrade, use:
 
 ```bash
-helm upgrade picsou oci://ghcr.io/cloeille/charts/picsou -n picsou -f values.yaml \
+helm upgrade picsou oci://ghcr.io/picsou-finance/charts/picsou -n picsou -f values.yaml \
   --set postgresql.enabled=true --set migrationJob.enabled=false
 ```
 
@@ -570,7 +569,7 @@ Upgrading a release whose old fullname was truncated changes its resource names;
 plan the migration of existing claims and Secrets explicitly before upgrading.
 
 A chart installed or packaged from a checkout defaults to the upstream
-`ghcr.io/cloeille/picsou-finance` images and `nightly` tag. For local fork installs,
+`ghcr.io/picsou-finance/picsou-finance` images and `nightly` tag. For local fork installs,
 set `global.imageRepository=ghcr.io/<owner>/<repository>` and `global.imageTag`
 to a tag published by that fork. CI-published charts already stamp both values.
 
@@ -580,7 +579,7 @@ See [`values.yaml`](values.yaml), every key is commented. The main ones:
 
 | Key | Default | Description |
 |---|---|---|
-| `global.imageRepository` | `ghcr.io/cloeille/picsou-finance` | App image; sidecars use `<this>/<sidecar>`. Set by CI to the publishing repository |
+| `global.imageRepository` | `ghcr.io/picsou-finance/picsou-finance` | App image; sidecars use `<this>/<sidecar>`. Set by CI to the publishing repository |
 | `global.imageTag` | `""` (appVersion) | Tag for every Picsou image |
 | `secrets.existingSecret` | `""` | Secret with the keys above; required with GitOps |
 | `app.env` | `SPRING_PROFILES_ACTIVE: prod` | Extra environment variables for the app |

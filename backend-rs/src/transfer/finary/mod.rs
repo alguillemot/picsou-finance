@@ -468,6 +468,7 @@ async fn execute(
     parsed: &ParsedData,
     req: &ImportRequest,
 ) -> AppResult<ImportResultResponse> {
+    let started = state.clock.now();
     members::find_by_id(&state.db, member_id)
         .await?
         .ok_or_else(|| AppError::NotFound("Family member not found".into()))?;
@@ -524,6 +525,7 @@ async fn execute(
         .prefetch(&needs, state.clock.today())
         .await;
     let mut tx = state.db.begin().await?;
+    members::lock_no_key(&mut tx, member_id).await?;
     for mapping in mappings {
         let Some(finary) = by_key.get(&mapping.key()).copied() else {
             continue;
@@ -593,7 +595,7 @@ async fn execute(
         });
     }
     tx.commit().await?;
-    after_import::detect_recurring(state, member_id);
+    after_import::run(state, member_id, started).await;
     Ok(result)
 }
 

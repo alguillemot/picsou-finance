@@ -1,6 +1,6 @@
 # Feature: CIC and Crédit Mutuel online-banking sync (livrets)
 
-> Last updated: 2026-12-26
+> Last updated: 2027-01-02
 
 ## Context
 
@@ -127,7 +127,8 @@ balance.
   backend finishes regardless: `http::finish_login_completions` runs the completion as its own task,
   since axum drops a handler whose client left. A
   completion lost without an answer (network error, 502/504) keeps the waiting card and polls the
-  session status for up to 150 s instead of reporting a failure.
+  session status for up to 150 s instead of reporting a failure. A status read that fails during the
+  wait shows no error (see [frontend-error-display.md](frontend-error-display.md#direct-bank-connector-failures)).
 
 ## Crédit Mutuel
 
