@@ -652,6 +652,23 @@ describe('CaisseEpargneTab', () => {
       expect(screen.getByTestId('caisse-epargne-countdown')).toHaveTextContent('2:28')
     })
 
+    it('shows no error for a status read that fails while it waits for the approval', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true })
+      apiPost
+        .mockResolvedValueOnce({ data: INITIATED })
+        .mockResolvedValueOnce({ data: KEYPAD_DONE })
+        .mockReturnValueOnce(new Promise(() => {}))
+      renderTab()
+      await toSecurPass()
+      await screen.findByText('sync.caisseEpargne.securPassPrompt')
+
+      // The regular status read comes every 30 s.
+      apiGet.mockRejectedValue(new Error('Network Error'))
+      await act(() => vi.advanceTimersByTimeAsync(31_000))
+      expect(screen.getByText('sync.caisseEpargne.securPassPrompt')).toBeInTheDocument()
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    })
+
     it('makes one long complete call without replaying authentication', async () => {
       vi.useFakeTimers({ shouldAdvanceTime: true })
       apiPost

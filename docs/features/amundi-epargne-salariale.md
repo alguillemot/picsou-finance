@@ -1,6 +1,6 @@
 # Feature: Amundi Épargne Salariale sync
 
-> Last updated: 2026-08-24
+> Last updated: 2027-01-02
 
 ## Context
 
@@ -144,7 +144,8 @@ See [the ADR](../decisions/2026-08-09-amundi-epargne-salariale-sidecar.md).
   to 120 s while the page polls Amundi; `AmundiAdapter`'s validation timeout is
   150 s so it always outlives the sidecar's, and the frontend shows a waiting
   card rather than a form. Cutting this shorter would fail validations that
-  were about to succeed.
+  were about to succeed. A status read that fails meanwhile shows no error (see
+  [frontend-error-display.md](frontend-error-display.md#direct-bank-connector-failures)).
 - **`liveBalanceEur` needs the provider-valued fallback.** FCPEs are never
   Yahoo-priceable, so without `AccountService.PROVIDER_VALUED` every Amundi
   account reads as 0 € and the dashboard books the whole plan as a loss. That

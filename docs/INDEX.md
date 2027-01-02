@@ -109,7 +109,7 @@
 | 2026-12-02 | [Dual-transport MCP (`AUTO`) by default](./decisions/2026-12-02-mcp-auto-dual-transport.md) | Active |
 | 2026-12-03 | [The transaction hook lives under /mcp, behind the access key](./decisions/2026-12-03-transaction-hook-under-mcp.md) | ✅ Active |
 | 2026-12-03 | [Yomoni assurance-vie sync](./decisions/2026-12-03-yomoni-sync.md) | Proposed |
-| 2026-12-04 | [Société Générale through a Chromium sidecar](./decisions/2026-12-04-societe-generale-sidecar.md) | Proposed (verified on one real account) |
+| 2026-12-04 | [Société Générale through a Chromium sidecar](./decisions/2026-12-04-societe-generale-sidecar.md) | Proposed |
 | 2026-12-05 | [Linxea through a native in-process connector, with a remembered device](./decisions/2026-12-05-linxea-native-connector.md) | ✅ Active |
 | 2026-12-14 | [BuildKit layer caches in GHCR tags, not in the Actions cache](./decisions/2026-12-14-buildkit-layer-cache-in-ghcr.md) | ✅ Active |
 | 2026-12-14 | [Shared controls for direct bank connectors](./decisions/2026-12-14-connector-controls.md) | Active |
@@ -119,10 +119,12 @@
 | 2026-12-14 | [Revolut login through a remote Firefox the member drives](./decisions/2026-12-14-revolut-remote-browser-login.md) | ✅ Active |
 | 2026-12-14 | [Share the scheduled import path for bank connectors](./decisions/2026-12-14-scheduled-sidecars.md) | Active |
 | 2026-12-16 | [Redesign the interface on Astryx, with Hubot Sans and Libre Franklin](./decisions/2026-12-16-astryx-redesign.md) | ✅ Active |
+| 2026-12-22 | [The snapshot contract, version 1](./decisions/2026-12-22-snapshot-contract-v1.md) | 🟡 Proposed |
 | 2026-12-23 | [Five banks run in the app by default, with one release to go back](./decisions/2026-12-23-native-banks-by-default.md) | ✅ Active |
 | 2026-12-23 | [One CI run of `main` at a time, macOS once a night](./decisions/2026-12-23-one-main-ci-run-at-a-time.md) | ✅ Active |
 | 2026-12-23 | [Two release channels, `stable` and `nightly`](./decisions/2026-12-23-stable-and-nightly-channels.md) | ✅ Active |
 | 2026-12-26 | [The first screen asks about anonymous reports, with two equal buttons](./decisions/2026-12-26-anonymous-reports-on-the-first-screen.md) | ✅ Active |
+| 2026-12-26 | [Releases are also copied to the images' old address](./decisions/2026-12-26-images-at-the-old-address.md) | ✅ Active |
 
 ## Feature notes
 
@@ -146,6 +148,7 @@
 | [Admin password recovery](./features/admin-recovery.md) |
 | [American Express France sidecar](./features/amex-sidecar.md) |
 | [Amundi Épargne Salariale sync](./features/amundi-epargne-salariale.md) |
+| [Anonymous reports & privacy](./features/telemetry.md) |
 | [Bank Sync](./features/bank-sync.md) |
 | [Banque Populaire sync](./features/banque-populaire.md) |
 | [BNP Paribas / Hello bank! (sidecar)](./features/bnp-paribas.md) |
@@ -200,13 +203,13 @@
 | [Login timing equalization (username-enumeration defense)](./features/login-timing-attack.md) |
 | [Logos on Account Cards](./features/bank-logos.md) |
 | [Louve Invest SCPI sync](./features/louve-invest.md) |
+| [Manual loans in a crowdfunding account](./features/crowdfunding-manual-loans.md) |
 | [Manual Transactions](./features/manual-transactions.md) |
 | [Member profile (personal and fiscal context)](./features/member-profile.md) |
 | [Migration-safe release deployment](./features/release-deployment.md) |
 | [Multi-account family system](./features/multi-account-family.md) |
 | [Natixis Interépargne sync](./features/natixis-interepargne.md) |
 | [Navigation (app frame, menu and tab bar)](./features/sidebar-navigation.md) |
-| [Opt-in anonymous telemetry & privacy](./features/telemetry.md) |
 | [Optional AI transaction categorization](./features/ai-categorization.md) |
 | [Ownership shares](./features/account-ownership-shares.md) |
 | [Peer loans (receivables between individuals)](./features/peer-loans.md) |
@@ -228,9 +231,12 @@
 | [SCPI shares](./features/scpi.md) |
 | [Security Insight (asset type + ETF composition)](./features/security-insight.md) |
 | [Settings page (a list of sections)](./features/settings-page.md) |
+| [Share splits](./features/share-splits.md) |
 | [SimpleFIN sync](./features/simplefin-sync.md) |
+| [Snapshot hook for a source Picsou has no connector for](./features/snapshot-hook.md) |
 | [Société Générale (SG) sync](./features/societe-generale.md) |
 | [SSO login (OIDC), alongside passwords](./features/sso-login.md) |
+| [The snapshot contract (version 1)](./features/snapshot-contract.md) |
 | [Theme persistence + theme-adaptive rendering (dark / light / system)](./features/theme-persistence.md) |
 | [Tracked fund (an account that holds one fund)](./features/tracked-fund.md) |
 | [Trade Republic Holding Deduplication](./features/trade-republic-holding-deduplication.md) |

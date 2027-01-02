@@ -311,6 +311,29 @@ describe('LbpTab', () => {
     expect(apiPost.mock.calls.filter(c => c[0] === '/lbp/auth/complete')).toHaveLength(1)
   })
 
+  it('shows no error for a status read that fails while it waits for the approval', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    apiPost.mockImplementation((url: string) => {
+      if (url === '/lbp/auth/initiate') return Promise.resolve({ data: INITIATED })
+      if (url === '/lbp/auth/keypad') return Promise.resolve({ data: KEYPAD_DONE })
+      return new Promise(() => {})
+    })
+    renderTab()
+    await signIn()
+    await screen.findByTestId('lbp-keypad-grid')
+    for (const index of [0, 1, 2, 3, 4, 5]) {
+      fireEvent.click(keyButtons()[index])
+    }
+    fireEvent.click(validateButton())
+    await screen.findByText('sync.lbp.securPassPrompt')
+
+    // The regular status read comes every 30 s.
+    apiGet.mockRejectedValue(new Error('Network Error'))
+    await act(() => vi.advanceTimersByTimeAsync(31_000))
+    expect(screen.getByText('sync.lbp.securPassPrompt')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
   it('reports a timeout 180 s after a lost completion that never brings a session', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     const NETWORK_ERROR = Object.assign(new Error('Network Error'), { code: 'ERR_NETWORK' })

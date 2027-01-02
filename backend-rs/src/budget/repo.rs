@@ -119,11 +119,12 @@ pub async fn member_between<'e>(
         .await
 }
 
-/// Summaries only need six fields. The external id pairs a trade's cash and investment legs.
+/// The external id pairs a trade's cash and investment legs.
 #[derive(DbFromRow)]
 pub(super) struct Movement {
     pub account_id: i64,
     pub date: NaiveDate,
+    pub card_settlement_due_date: Option<NaiveDate>,
     pub amount: Decimal,
     native_currency: String,
     category_id: Option<i64>,
@@ -153,8 +154,7 @@ pub(super) async fn movements(
     to: NaiveDate,
     selection: Selection,
 ) -> sqlx::Result<(Vec<Movement>, Refs)> {
-    const FIELDS: &str =
-        "t.account_id, t.date, t.amount, t.native_currency, t.category_id, t.external_id";
+    const FIELDS: &str = "t.account_id, t.date, t.amount, t.native_currency, t.category_id, t.external_id, t.card_settlement_due_date";
     let sql = match selection {
         Selection::All => member_range(FIELDS),
         // Keep the transfer query's original order. Ties in the diagram retain insertion order.

@@ -163,6 +163,7 @@ async fn a_sync_detects_again_once_a_stored_payment_has_changed() {
         "description = 'GYM CLUB'",
         "counterparty = 'GYM CLUB PARIS'",
         "merchant_label = 'Gym'",
+        "tx_type = 'WITHDRAWAL'",
         "category_id = (SELECT MIN(id) FROM category WHERE slug = 'abonnements')",
         "date = '2026-01-06' WHERE date = '2026-01-05'",
     ] {

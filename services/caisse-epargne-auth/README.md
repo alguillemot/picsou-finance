@@ -20,7 +20,8 @@ The login, replay and import code is the shared `bpce` package
 4. `POST {token}` (form `grant_type=authorization_code, client_id, code, code_verifier, redirect_uri`) -> `{access_token, token_type: Bearer, expires_in}` (about 267 s)
 
 Step 2's status is the validity signal. Any other status, a 401/403, or an empty
-or unusable body means the session is dead (`SESSION_EXPIRED`).
+or unusable body means the session is dead (`SESSION_EXPIRED`). On `iag`, only a 401/403 or a
+requested factor means that: an empty or unreadable answer is an upstream error and keeps the session.
 `/gsu/sessions/me/status` is not used: it answers 202 on live sessions too.
 
 ## API

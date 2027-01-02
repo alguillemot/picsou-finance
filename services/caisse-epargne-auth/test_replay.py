@@ -541,6 +541,20 @@ class IagReplayTest(unittest.IsolatedAsyncioTestCase):
                 await self.run_chain(bank)
             self.assertNotIn("/api/oauth/v2/token", bank.paths())
 
+    async def test_an_address_or_value_that_cannot_be_sent_is_an_upstream_error(self):
+        # httpx raises neither of its HTTPError types for these two.
+        lone_surrogate, too_long = "\ud800", "x" * 70_000
+        for bad in (lone_surrogate, too_long):
+            for bank in (
+                IagFakeBank(authorize={"action": f"{IAG_HOST}/am/{bad}"}),
+                IagFakeBank(authorize={"parameters": {"request": bad}}),
+                IagFakeBank(pending={"authenticate_url": f"{IAG_HOST}/am/{bad}"}),
+                IagFakeBank(success_url=f"{IAG_HOST}/am/{bad}"),
+            ):
+                with self.subTest(length=len(bad)), self.assertRaises(replay.UpstreamError):
+                    await self.run_chain(bank)
+                self.assertNotIn("/api/oauth/v2/token", bank.paths())
+
     async def test_an_unreadable_form_or_a_redirect_loop_is_an_upstream_error(self):
         for bank in (IagFakeBank(form="<html></html>"), IagFakeBank(redirect="/am/oauth2/authorize")):
             with self.subTest(), self.assertRaises(replay.UpstreamError):

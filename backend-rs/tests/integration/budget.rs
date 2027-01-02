@@ -4992,3 +4992,351 @@ async fn older_payments_do_not_change_a_series_of_the_last_year() {
     assert_eq!(energy["nextDueDate"], "2026-01-20");
     assert_eq!(num(&energy["amountMin"]), "-50.00");
 }
+
+impl Ctx {
+    async fn retype(&self, payee: &str, tx_type: &str) {
+        picsou::db::query(&format!(
+            "UPDATE \"transaction\" SET tx_type = '{tx_type}' WHERE counterparty = $1"
+        ))
+        .bind(payee)
+        .execute(&self.app.state.db)
+        .await
+        .unwrap();
+    }
+
+    /// Three monthly payments that vary, so their series is only suggested.
+    async fn varying_income(&self, account: &Account, payee: &str) {
+        for (date, amount) in [
+            ("2025-10-05", "10"),
+            ("2025-11-05", "20"),
+            ("2025-12-05", "15"),
+        ] {
+            self.tx(account, date, amount, payee, None).await;
+        }
+    }
+
+    /// The label and status of each series, by label.
+    async fn statuses(&self) -> Vec<(String, String)> {
+        let series = self.detected().await.into_iter();
+        let mut statuses: Vec<_> = series.map(|(_, label, status)| (label, status)).collect();
+        statuses.sort();
+        statuses
+    }
+}
+
+#[tokio::test]
+async fn dividends_are_not_suggested_as_a_recurring_payment() {
+    let c = ctx().await;
+    let broker = c.account("Broker", AccountType::CompteTitres).await;
+    for payee in ["EXAMPLE SHARE", "EXAMPLE RENT"] {
+        for (date, amount) in [
+            ("2025-03-10", "10"),
+            ("2025-06-10", "20"),
+            ("2025-09-10", "15"),
+            ("2025-12-10", "30"),
+        ] {
+            c.tx(&broker, date, amount, payee, None).await;
+        }
+    }
+    c.retype("EXAMPLE SHARE", "DIVIDEND").await;
+    c.retype("EXAMPLE RENT", "DEPOSIT").await;
+    assert_eq!(c.statuses().await, [due("EXAMPLE RENT", "SUGGESTED")]);
+}
+
+/// Suggested before dividends were left out: only what nobody answered or edited goes, and only when
+/// all of it is dividends.
+#[tokio::test]
+async fn a_dividend_suggestion_goes_unless_the_member_answered_or_edited_it() {
+    let c = ctx().await;
+    let broker = c.account("Broker", AccountType::CompteTitres).await;
+    let payees = [
+        "CONFIRMED",
+        "EDITED",
+        "FILED",
+        "IGNORED",
+        "MIXED",
+        "UNANSWERED",
+    ];
+    let income = c.category("Example income", "INCOME", None).await;
+    for payee in payees {
+        c.varying_income(&broker, payee).await;
+    }
+    for date in ["2025-10-05", "2025-11-05", "2025-12-05"] {
+        c.tx(&broker, date, "10", "AUTOMATIC", None).await;
+    }
+    for (id, label, _) in c.detected().await {
+        let r = match label.as_str() {
+            "CONFIRMED" => c.client.post(&format!("/api/recurring/{id}/confirm")),
+            "IGNORED" => c.client.post(&format!("/api/recurring/{id}/ignore")),
+            "EDITED" => c.client.put(&format!("/api/recurring/{id}")).json(
+                &json!({"label": label, "expectedAmount": 40, "cadence": "MONTHLY", "nextDueDate": "2026-01-20"}),
+            ),
+            "FILED" => {
+                let series = c.get("/api/recurring").await;
+                let stored = series.as_array().unwrap().iter().find(|s| s["id"] == id).unwrap();
+                c.client.put(&format!("/api/recurring/{id}")).json(&json!({
+                    "label": label, "counterparty": stored["counterparty"],
+                    "expectedAmount": stored["expectedAmount"], "cadence": stored["cadence"],
+                    "nextDueDate": stored["nextDueDate"], "categoryId": income,
+                }))
+            }
+            _ => continue,
+        };
+        assert_eq!(r.send().await.status, 200, "{label}");
+    }
+    for payee in payees.into_iter().chain(["AUTOMATIC"]) {
+        c.retype(payee, "DIVIDEND").await;
+    }
+    picsou::db::query(
+        "UPDATE \"transaction\" SET tx_type = NULL WHERE counterparty = 'MIXED' AND date = '2025-10-05'",
+    )
+    .execute(&c.app.state.db)
+    .await
+    .unwrap();
+
+    let kept = [
+        due("AUTOMATIC", "CONFIRMED"),
+        due("CONFIRMED", "CONFIRMED"),
+        due("EDITED", "SUGGESTED"),
+        due("FILED", "SUGGESTED"),
+        due("IGNORED", "IGNORED"),
+        due("MIXED", "SUGGESTED"),
+    ];
+    assert_eq!(c.statuses().await, kept);
+    assert_eq!(c.statuses().await, kept, "a second run changes nothing");
+
+    // A new payment must not end the edit, or the next run would delete the suggestion.
+    c.tx(&broker, "2026-01-05", "25", "EDITED", None).await;
+    c.retype("EDITED", "DIVIDEND").await;
+    c.detected().await;
+    assert_eq!(c.statuses().await, kept, "nor does a new payment");
+}
+
+/// With nothing else to detect, and without touching what another member has.
+#[tokio::test]
+async fn the_only_series_of_a_member_goes_when_it_is_a_dividend_suggestion() {
+    let c = ctx().await;
+    let broker = c.account("Broker", AccountType::CompteTitres).await;
+    c.varying_income(&broker, "EXAMPLE SHARE").await;
+    assert_eq!(c.statuses().await, [due("EXAMPLE SHARE", "SUGGESTED")]);
+    c.retype("EXAMPLE SHARE", "DIVIDEND").await;
+
+    c.app.create_member("bob", "password-1234").await;
+    let bob = c.app.login("bob", "password-1234").await;
+    let r = bob.post("/api/recurring/detect").send().await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    assert_eq!(c.get("/api/recurring").await.as_array().unwrap().len(), 1);
+
+    assert!(c.statuses().await.is_empty());
+}
+
+/// The older payments may have no type: only the recent ones are recognised as dividends.
+#[tokio::test]
+async fn a_confirmed_dividend_series_keeps_following_its_payee() {
+    for older_are_typed in [true, false] {
+        let c = ctx().await;
+        let broker = c.account("Broker", AccountType::CompteTitres).await;
+        c.varying_income(&broker, "EXAMPLE SHARE").await;
+        let (id, ..) = c.detected().await.pop().unwrap();
+        let r = c.client.post(&format!("/api/recurring/{id}/confirm"));
+        assert_eq!(r.send().await.status, 200);
+
+        if older_are_typed {
+            c.retype("EXAMPLE SHARE", "DIVIDEND").await;
+        }
+        let new = c
+            .tx(&broker, "2026-01-05", "25", "EXAMPLE SHARE", None)
+            .await;
+        picsou::db::query("UPDATE \"transaction\" SET tx_type = 'DIVIDEND' WHERE id = $1")
+            .bind(new)
+            .execute(&c.app.state.db)
+            .await
+            .unwrap();
+        c.varying_income(&broker, "OTHER SHARE").await;
+        c.retype("OTHER SHARE", "DIVIDEND").await;
+        assert_eq!(c.statuses().await, [due("EXAMPLE SHARE", "CONFIRMED")]);
+        assert_eq!(c.linked(id, "EXAMPLE SHARE").await, 4, "{older_are_typed}");
+        let series = c.get("/api/recurring").await;
+        assert_eq!(series[0]["nextDueDate"], "2026-02-05", "{older_are_typed}");
+    }
+}
+
+#[tokio::test]
+async fn a_dividend_series_typed_by_hand_takes_its_payments() {
+    let c = ctx().await;
+    let broker = c.account("Broker", AccountType::CompteTitres).await;
+    c.typed("Example share", None, 15, "2026-01-05").await;
+    c.varying_income(&broker, "EXAMPLE SHARE").await;
+    c.retype("EXAMPLE SHARE", "DIVIDEND").await;
+    let (id, ..) = c.detected().await.pop().unwrap();
+    assert_eq!(c.statuses().await, [due("Example share", "CONFIRMED")]);
+    assert_eq!(c.linked(id, "EXAMPLE SHARE").await, 3);
+}
+
+/// Only the recent dividends are recognised, so the older ones of a first import have no type.
+#[tokio::test]
+async fn the_older_untyped_dividends_of_a_payee_start_no_series_and_move_none_back() {
+    for suggested_before in [false, true] {
+        let c = ctx().await;
+        let broker = c.account("Broker", AccountType::CompteTitres).await;
+        c.varying_income(&broker, "EXAMPLE SHARE").await;
+        let last = c
+            .tx(&broker, "2026-01-05", "25", "EXAMPLE SHARE", None)
+            .await;
+        if suggested_before {
+            c.detected().await;
+        }
+        let before = c.get("/api/recurring").await;
+        assert_eq!(
+            before.as_array().unwrap().len(),
+            usize::from(suggested_before)
+        );
+        picsou::db::query("UPDATE \"transaction\" SET tx_type = 'DIVIDEND' WHERE id = $1")
+            .bind(last)
+            .execute(&c.app.state.db)
+            .await
+            .unwrap();
+        c.detected().await;
+        assert_eq!(c.get("/api/recurring").await, before);
+    }
+}
+
+/// The edit ends with the next payment, but the amount typed stays.
+#[tokio::test]
+async fn a_dividend_suggestion_whose_amount_was_typed_stays_after_a_payment() {
+    let c = ctx().await;
+    let broker = c.account("Broker", AccountType::CompteTitres).await;
+    c.varying_income(&broker, "EXAMPLE SHARE").await;
+    let (id, label, _) = c.detected().await.pop().unwrap();
+    let typed = json!({"label": label, "expectedAmount": 40, "cadence": "MONTHLY", "nextDueDate": "2026-01-05"});
+    let r = c.client.put(&format!("/api/recurring/{id}")).json(&typed);
+    assert_eq!(r.send().await.status, 200);
+    c.tx(&broker, "2026-01-05", "40", "EXAMPLE SHARE", None)
+        .await;
+    c.detected().await;
+    c.retype("EXAMPLE SHARE", "DIVIDEND").await;
+    assert_eq!(c.statuses().await, [due("EXAMPLE SHARE", "SUGGESTED")]);
+}
+
+/// What else a payer of dividends takes or pays is no dividend: its type or its account tells.
+#[tokio::test]
+async fn a_dividend_hides_no_fee_interest_or_wage_of_its_payee() {
+    for (amount, tx_type, same_account) in [
+        ("-5", "NULL", true),
+        ("5", "'INTEREST'", true),
+        ("2000", "'DEPOSIT'", false),
+    ] {
+        let c = ctx().await;
+        let checking = c.account("Checking", AccountType::Checking).await;
+        let broker = c.account("Broker", AccountType::CompteTitres).await;
+        for date in ["2025-10-05", "2025-11-05", "2025-12-05"] {
+            c.tx(&checking, date, amount, "EXAMPLE BANK", None).await;
+        }
+        let paid_in = if same_account { &checking } else { &broker };
+        c.tx(paid_in, "2025-12-20", "40", "EXAMPLE BANK", None)
+            .await;
+        picsou::db::query(&format!(
+            "UPDATE \"transaction\" SET tx_type = CASE WHEN date = '2025-12-20' \
+             THEN 'DIVIDEND' ELSE {tx_type} END"
+        ))
+        .execute(&c.app.state.db)
+        .await
+        .unwrap();
+        assert_eq!(c.detected().await.len(), 1, "{amount} {tx_type}");
+
+        if tx_type != "'DEPOSIT'" {
+            // Followed now, it does not take the dividends in.
+            let next = c
+                .tx(&checking, "2026-01-05", amount, "EXAMPLE BANK", None)
+                .await;
+            picsou::db::query(&format!(
+                "UPDATE \"transaction\" SET tx_type = {tx_type} WHERE id = $1"
+            ))
+            .bind(next)
+            .execute(&c.app.state.db)
+            .await
+            .unwrap();
+            c.detected().await;
+            let series = c.get("/api/recurring").await;
+            assert_eq!(series[0]["nextDueDate"], "2026-02-05", "{amount} {tx_type}");
+        }
+    }
+}
+
+/// The fee keeps the dividends of the bank among the payments read.
+#[tokio::test]
+async fn a_followed_fee_does_not_let_the_dividends_of_its_payee_start_a_series() {
+    let c = ctx().await;
+    let checking = c.account("Checking", AccountType::Checking).await;
+    let dates = ["2025-10-05", "2025-11-05", "2025-12-05"];
+    let fee = dates.map(|date| (date, "PRLV SEPA EXAMPLE BANK RUM F900"));
+    c.described(&checking, "-5", &fee).await;
+    let series = c.detected().await;
+    assert_eq!(series.len(), 1);
+    let older = dates.map(|date| (date, "VIR SEPA EXAMPLE BANK RUM A100"));
+    c.described(&checking, "10", &older).await;
+    let last = [("2026-01-05", "VIR SEPA EXAMPLE BANK RUM A100")];
+    c.described(&checking, "10", &last).await;
+    picsou::db::query("UPDATE \"transaction\" SET tx_type = 'DIVIDEND' WHERE date = '2026-01-05'")
+        .execute(&c.app.state.db)
+        .await
+        .unwrap();
+    assert_eq!(c.detected().await, series);
+}
+
+#[tokio::test]
+async fn older_untyped_dividends_are_known_by_their_payee_when_the_reference_changes() {
+    let c = ctx().await;
+    let broker = c.account("Broker", AccountType::CompteTitres).await;
+    let older = "VIR SEPA EXAMPLE SHARE RUM A100";
+    let rows = ["2025-10-05", "2025-11-05", "2025-12-05"].map(|date| (date, older));
+    c.described(&broker, "10", &rows).await;
+    let last = "VIR SEPA EXAMPLE SHARE RUM B200";
+    c.described(&broker, "10", &[("2026-01-05", last)]).await;
+    picsou::db::query("UPDATE \"transaction\" SET tx_type = 'DIVIDEND' WHERE date = '2026-01-05'")
+        .execute(&c.app.state.db)
+        .await
+        .unwrap();
+    assert!(c.detected().await.is_empty());
+}
+
+/// The money a broker sends once a year is no bill, even when its other leg is typed a dividend.
+#[tokio::test]
+async fn a_transfer_whose_other_leg_is_a_dividend_is_not_suggested() {
+    for received in [false, true] {
+        let c = ctx().await;
+        let broker = c.account("Broker", AccountType::CompteTitres).await;
+        let checking = c.account("Checking", AccountType::Checking).await;
+        for date in ["2024-12-10", "2025-12-10"] {
+            c.tx(&broker, date, "-100", "EXAMPLE SENT", None).await;
+            if received {
+                c.tx(&checking, date, "100", "EXAMPLE RECEIVED", None).await;
+            }
+        }
+        c.retype("EXAMPLE RECEIVED", "DIVIDEND").await;
+        let suggested = c.detected().await;
+        assert_eq!(suggested.is_empty(), received, "{suggested:?}");
+    }
+}
+
+/// The amounts became equal, but the last payment says what they are.
+#[tokio::test]
+async fn a_suggestion_of_untyped_dividends_does_not_confirm_itself() {
+    let c = ctx().await;
+    let broker = c.account("Broker", AccountType::CompteTitres).await;
+    c.varying_income(&broker, "EXAMPLE SHARE").await;
+    assert_eq!(c.statuses().await, [due("EXAMPLE SHARE", "SUGGESTED")]);
+    picsou::db::query("UPDATE \"transaction\" SET amount = 10")
+        .execute(&c.app.state.db)
+        .await
+        .unwrap();
+    let last = c
+        .tx(&broker, "2026-01-05", "10", "EXAMPLE SHARE", None)
+        .await;
+    picsou::db::query("UPDATE \"transaction\" SET tx_type = 'DIVIDEND' WHERE id = $1")
+        .bind(last)
+        .execute(&c.app.state.db)
+        .await
+        .unwrap();
+    assert_eq!(c.statuses().await, [due("EXAMPLE SHARE", "SUGGESTED")]);
+}

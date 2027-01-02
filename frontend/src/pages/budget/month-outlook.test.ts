@@ -37,6 +37,42 @@ function due(dueDate: string, expectedAmount: number, label = dueDate): Recurrin
 }
 
 describe('monthOutlook', () => {
+  it('counts an imported deferred card purchase once when its settlement is due', () => {
+    const outlook = monthOutlook(
+      flow({ income: 1000, expense: 100, net: 900, cardSettlementOverlap: { '-1:2026-12-31': 100 } }),
+      [{ ...due('2026-12-31', -100, 'Deferred card settlement'), seriesId: -1, creditCardPayment: true }],
+      TODAY,
+    )
+    expect(outlook.leftSoFar).toBe(900)
+    expect(outlook.leftAtEnd).toBe(900)
+  })
+
+  it('deducts only the remaining part of a partially counted settlement', () => {
+    const settlement = {
+      ...due('2026-12-31', -100, 'Deferred card settlement'),
+      seriesId: -1,
+      creditCardPayment: true,
+    }
+    const outlook = monthOutlook(
+      flow({ income: 1000, expense: 60, net: 940, cardSettlementOverlap: { '-1:2026-12-31': 60 } }),
+      [settlement],
+      TODAY,
+    )
+    expect(outlook.leftSoFar).toBe(940)
+    expect(outlook.upcomingTotal).toBe(-40)
+    expect(outlook.leftAtEnd).toBe(900)
+    expect(outlook.upcoming[0].expectedAmount).toBe(-100)
+  })
+
+  it('counts the settlement when no card purchases are in the cycle', () => {
+    const outlook = monthOutlook(
+      flow({ income: 1000, expense: 0, net: 1000 }),
+      [{ ...due('2026-12-31', -100, 'Deferred card settlement'), creditCardPayment: true }],
+      TODAY,
+    )
+    expect(outlook.leftAtEnd).toBe(900)
+  })
+
   // The diagram's unspent is income + withdrawn + received − (expense + saved + sent): the amount
   // left so far must be that same figure, or the page would show two.
   it('takes savings and money sent elsewhere off the income less spending', () => {

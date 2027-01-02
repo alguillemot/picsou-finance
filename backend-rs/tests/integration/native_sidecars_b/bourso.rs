@@ -31,6 +31,8 @@ use serde_json::{Value, json};
 use wiremock::matchers::{method, path, path_regex, query_param};
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
+use crate::native_sidecars_a::euro_info_login::capture_logs;
+
 fn d(raw: &str) -> Decimal {
     raw.parse().expect("valid test decimal")
 }
@@ -882,6 +884,339 @@ fn amounts_account_types_and_dashboard_parsing() {
     // Only third-party fails incomplete.
     let foreign = DASHBOARD_HTML.replace("BoursoBank", "Crédit Mutuel");
     assert_eq!(parse_dashboard(&foreign).unwrap_err().code, INCOMPLETE);
+}
+
+fn card(link: &str, name: &str, bank: &str, attached: &str) -> String {
+    format!(
+        r#"<li><a class="c-info-box__link-wrapper" href="{link}" aria-label="Détails du compte {name} - Solde : 10,00 €">
+          <span class="c-info-box__account-label" data-brs-list-item-label>{name}</span>
+          <span class="c-info-box__account-sub-label" data-brs-list-item-label>{bank}</span>{attached}
+        </a></li>"#
+    )
+}
+
+/// The "other accounts" list (#346): every product in one list, after a card that holds bank cards,
+/// under a tag whose quoted value holds a `>`.
+fn other_accounts() -> String {
+    let attached = "<ul><li><div>Carte</div></li><li><div>Carte virtuelle</div></li></ul>";
+    let cards: String = [
+        ("/compte/cav", "1", "Compte", "BoursoBank", attached),
+        (
+            "/compte/epargne/livret-a",
+            "2",
+            "Livret A",
+            "BoursoBank",
+            "",
+        ),
+        ("/compte/pea", "3", "PEA", "BoursoBank", ""),
+        ("/compte/ord", "4", "Titres", "BoursoBank", ""),
+        ("/compte/assurance-vie", "5", "Contrat un", "BoursoBank", ""),
+        ("/compte/per", "6", "Contrat deux", "BoursoBank", ""),
+        ("/budget/compte", "7", "Compte externe", "CIC", ""),
+    ]
+    .iter()
+    .map(|(path, digit, name, bank, attached)| {
+        card(
+            &format!("{path}/{}/", digit.repeat(32)),
+            name,
+            bank,
+            attached,
+        )
+    })
+    .collect();
+    format!(
+        r#"<div><ul aria-label="Solde > 0" data-summary-others class="c-info-box">{cards}</ul></div>"#
+    )
+}
+
+#[test]
+fn the_other_accounts_are_read_by_the_product_their_link_names() {
+    let (accounts, third_party) = parse_dashboard(&other_accounts()).unwrap();
+
+    assert_eq!(third_party, 1);
+    assert_eq!(
+        accounts
+            .iter()
+            .map(|a| (a.kind, a.section))
+            .collect::<Vec<_>>(),
+        [
+            (AccountKind::Checking, "banking"),
+            (AccountKind::LivretA, "savings"),
+            (AccountKind::Pea, "trading"),
+            (AccountKind::CompteTitres, "trading"),
+            (AccountKind::AssuranceVie, "trading"),
+            (AccountKind::Per, "trading"),
+        ]
+    );
+}
+
+#[test]
+fn the_other_accounts_are_classified_by_their_own_card() {
+    let elsewhere = format!(r#"<a href="/compte/{}/">Voir</a>"#, "1".repeat(32));
+
+    let (accounts, _) =
+        parse_dashboard(&format!("{elsewhere}{}{elsewhere}", other_accounts())).unwrap();
+
+    assert_eq!(accounts[0].section, "banking");
+    assert_eq!(accounts[0].href, format!("/compte/cav/{}/", "1".repeat(32)));
+}
+
+#[test]
+fn a_plain_link_outside_the_lists_does_not_block_an_other_account() {
+    let elsewhere = format!(
+        r#"<footer><a href="/compte/cav/{}/">Voir</a></footer>"#,
+        "1".repeat(32)
+    );
+    let loans = "<ul data-summary-loan><li data-summary-title>Crédits</li></ul>";
+    let others = other_accounts();
+    for html in [
+        format!("{loans}{elsewhere}{others}"),
+        format!("{others}{loans}{elsewhere}"),
+    ] {
+        assert_eq!(parse_dashboard(&html).unwrap().0.len(), 6, "{html}");
+    }
+}
+
+#[test]
+fn links_around_the_cards_do_not_hide_them() {
+    let id = "1".repeat(32);
+    let account = |digit: &str| {
+        card(
+            &format!("/compte/cav/{}/", digit.repeat(32)),
+            "Compte",
+            "BoursoBank",
+            "",
+        )
+    };
+    let (first, second) = (account("1"), account("2"));
+    let shortcuts = r#"<li><a href="/compte/ouvrir/">Ouvrir</a><a href="/aide">Aide</a></li>"#;
+    let bank_cards = format!(
+        r#"<li><ul><li><a href="/compte/cav/{id}/cartes/a/">Carte</a></li><li><a href="/compte/cav/{id}/cartes/b/">Carte</a></li></ul></li>"#
+    );
+    for (cards, count) in [
+        (format!("{shortcuts}{first}"), 1),
+        (format!("{first}{bank_cards}{second}"), 2),
+    ] {
+        for marker in ["bank", "others"] {
+            let html = format!("<ul data-summary-{marker}>{cards}</ul>");
+            assert_eq!(parse_dashboard(&html).unwrap().0.len(), count, "{html}");
+        }
+    }
+}
+
+#[test]
+fn a_card_never_takes_the_balance_of_the_next_one() {
+    let account = |digit: &str| {
+        card(
+            &format!("/compte/cav/{}/", digit.repeat(32)),
+            "Compte",
+            "BoursoBank",
+            "",
+        )
+    };
+    let no_balance = account("1").replace("Solde : 10,00 €", "");
+    // The second account is listed twice, so it alone would not fail the sync.
+    let html = format!(
+        "<ul data-summary-bank>{no_balance}{}</ul><ul data-summary-bank>{}</ul>",
+        account("2"),
+        account("2")
+    );
+
+    let error = parse_dashboard(&html).unwrap_err();
+
+    assert!(error.message.starts_with("1 account card(s)"), "{error}");
+}
+
+#[test]
+fn a_card_never_takes_the_values_of_a_next_card_with_another_kind_of_link() {
+    let no_balance = card(
+        &format!("/compte/cav/{}/", "1".repeat(32)),
+        "Un",
+        "BoursoBank",
+        "",
+    )
+    .replace("Solde : 10,00 €", "");
+    let id = "2".repeat(32);
+    for link in [
+        format!("/credit/immobilier/{id}/"),
+        format!("/compte/cav/{id}/?rumroute=x"),
+        "/aide".to_owned(),
+    ] {
+        let next = card(&link, "Deux", "BoursoBank", "");
+        let single_quoted = next.replace(&format!("\"{link}\""), &format!("'{link}'"));
+        for next in [next, single_quoted] {
+            let error =
+                parse_dashboard(&format!("<ul data-summary-others>{no_balance}{next}</ul>"))
+                    .unwrap_err();
+            assert!(error.message.starts_with("1 account card(s)"), "{error}");
+        }
+    }
+}
+
+#[test]
+fn an_account_another_list_names_but_does_not_give_is_not_imported_from_the_others() {
+    let account = card(
+        &format!("/compte/cav/{}/", "1".repeat(32)),
+        "Un",
+        "BoursoBank",
+        "",
+    );
+    let others =
+        format!("<ul data-summary-others><li data-summary-title>Comptes</li>{account}</ul>");
+    assert_eq!(parse_dashboard(&others).unwrap().0.len(), 1);
+
+    // That list can be a child's: the account must not become the member's own.
+    for elsewhere in [
+        format!("<ul data-summary-child>{account}"),
+        format!("<ul data-summary-child>{account}<li><ul data-summary-foobar></ul></li></ul>"),
+        format!(
+            "<ul data-summary-child>{}</ul>",
+            account.replace("Solde : 10,00 €", "")
+        ),
+        format!("<ul data-summary-foobar>{account}</ul>"),
+        format!("<ul data-summary-child><li>Enfants</li></ul><ul>{account}</ul>"),
+        format!(
+            r#"<ul data-summary-child><li><a href="/compte/cav/{}/">Un</a></li></ul>"#,
+            "1".repeat(32)
+        ),
+    ] {
+        for html in [
+            format!("{others}{elsewhere}"),
+            format!("{elsewhere}{others}"),
+        ] {
+            let error = parse_dashboard(&html).unwrap_err();
+            assert!(
+                error.message.starts_with("1 account card(s)"),
+                "{error}: {html}"
+            );
+        }
+    }
+}
+
+#[test]
+fn only_a_marker_that_is_an_attribute_starts_a_section() {
+    let cards = card(
+        &format!("/compte/cav/{}/", "1".repeat(32)),
+        "Un",
+        "BoursoBank",
+        "",
+    );
+    for html in [
+        format!("<UL DATA-X='1' data-summary-bank>{cards}</ul>"),
+        // Another marker on an inner tag does not end the list.
+        format!("<ul data-summary-bank><li data-summary-title>Comptes</li>{cards}</ul>"),
+        format!(r#"<ul data-summary-bank><li title=" data-summary-loan">Comptes</li>{cards}</ul>"#),
+    ] {
+        assert_eq!(parse_dashboard(&html).unwrap().0.len(), 1, "{html}");
+    }
+}
+
+#[test]
+fn a_list_whose_end_is_unknown_fails_the_sync() {
+    let cards = card(
+        &format!("/compte/cav/{}/", "1".repeat(32)),
+        "Un",
+        "BoursoBank",
+        "",
+    );
+    for html in [
+        format!("<ul data-summary-bank>{cards}"),
+        // What follows an unclosed inner list could belong to someone else.
+        format!("<ul data-summary-bank><li><ul></li>{cards}</ul>"),
+        format!("<ul data-summary-bank><li><ul data-summary-foobar>{cards}</ul></li></ul>"),
+        format!("<ul data-summary-bank><li><ul data-summary-loan></ul></li>{cards}</ul>"),
+    ] {
+        let error = parse_dashboard(&format!("{DASHBOARD_HTML}{html}")).unwrap_err();
+        assert!(error.message.starts_with("1 account card(s)"), "{error}");
+    }
+}
+
+#[test]
+fn an_unknown_product_in_the_other_accounts_fails_the_sync_and_names_its_link_only() {
+    let error =
+        parse_dashboard(&other_accounts().replace("/compte/cav/", "/compte/inconnu/")).unwrap_err();
+
+    assert_eq!(error.code, FORMAT_CHANGED);
+    assert!(error.message.ends_with(": /compte/inconnu/*/"), "{error}");
+}
+
+#[test]
+fn an_account_listed_in_its_own_section_too_keeps_it() {
+    let children = other_accounts().replace("data-summary-others", "data-summary-child");
+
+    // Listed first under `others`: the children's section still decides.
+    let (accounts, _) =
+        parse_dashboard(&format!("{}{children}{DASHBOARD_HTML}", other_accounts())).unwrap();
+
+    assert_eq!(accounts.len(), 3);
+}
+
+#[test]
+fn every_section_is_read_to_its_own_closing_tag() {
+    let attached = "<ul><li><div>Carte</div></li></ul>";
+    for (marker, product, kind) in [
+        ("data-summary-bank", "cav", AccountKind::Checking),
+        (
+            "data-summary-savings",
+            "epargne/livret",
+            AccountKind::Savings,
+        ),
+        ("data-summary-trading", "ord", AccountKind::CompteTitres),
+    ] {
+        let html = format!(
+            "<div><ul {marker}>{}{}</ul></div>",
+            card(
+                &format!("/compte/{product}/{}/", "1".repeat(32)),
+                "Un",
+                "BoursoBank",
+                attached
+            ),
+            card(
+                &format!("/compte/{product}/{}/", "2".repeat(32)),
+                "Deux",
+                "BoursoBank",
+                ""
+            ),
+        );
+        let (accounts, _) = parse_dashboard(&html).unwrap();
+        assert_eq!(
+            accounts.iter().map(|a| a.kind).collect::<Vec<_>>(),
+            [kind, kind],
+            "{marker}"
+        );
+    }
+}
+
+#[test]
+fn an_unread_card_is_reported_by_its_place_and_never_by_its_account() {
+    let id = "c0".repeat(16);
+    let outside = card(&format!("/compte/cav/{id}/"), "Exemple", "BoursoBank", "");
+    for (html, place) in [
+        (
+            format!("<ul data-summary-foobar>{outside}</ul>"),
+            "last marker foobar, link /compte/cav/*/",
+        ),
+        (
+            outside.replace("/compte/cav/", "/compte/cav/exemple/123/"),
+            "last marker loan, link /compte/cav/*/*/*/",
+        ),
+        (
+            outside.replace("/cav/", "/0123456789/"),
+            "last marker loan, link /compte/*/*/",
+        ),
+        (
+            outside.replace("/cav/", &format!("/{}/", "a".repeat(20))),
+            "last marker loan, link /compte/*/*/",
+        ),
+        (outside, "last marker loan, link /compte/cav/*/"),
+    ] {
+        let error = parse_dashboard(&format!("{DASHBOARD_HTML}{html}")).unwrap_err();
+        assert_eq!(error.code, FORMAT_CHANGED);
+        assert_eq!(
+            error.message,
+            format!("1 account card(s) on the dashboard did not parse ({place})")
+        );
+    }
 }
 
 // ─── Trading Summary & Single Fund Tests ────────────────────────────────────
@@ -3086,6 +3421,621 @@ async fn initiate_and_complete_edge_cases_credentials_sms_timeout_capacity() {
     // close_all_pending clears remaining attempts.
     bourso.close_all_pending().await;
     assert_eq!(bourso.pending_len().await, 0);
+}
+
+// ─── A session parked on /securisation (#845) ───────────────────────────────
+
+/// BoursoBank's strong-authentication page is served inside the signed-in layout, logout link
+/// included, so that link alone cannot tell a usable session from one waiting for the app push.
+fn securisation_html(api_url: &str) -> String {
+    home_html(api_url).replace(
+        "<body>",
+        "<body><h1>Confirmez cette connexion dans votre application</h1>",
+    )
+}
+
+/// A signed-in home may link to the securisation page as well: the text says nothing about where
+/// the request ended.
+fn home_linking_to_securisation_html(api_url: &str) -> String {
+    home_html(api_url).replace("<body>", r#"<body><a href="/securisation">Sécurité</a>"#)
+}
+
+/// The login with an accepted password, then `GET /` either redirected to `/securisation` or
+/// answered by a signed-in home linking to it. The app push is approved at once, and the
+/// validation leads back to `GET /`.
+async fn mount_securisation_login(server: &MockServer, home_lands_on_securisation: bool) {
+    let api = format!("{}/services/api/v1.7", server.uri());
+    Mock::given(method("GET"))
+        .and(path("/connexion/"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("Set-Cookie", "__brs_mit=mit-sec; Path=/")
+                .set_body_string(r#"<input name="form[_token]" value="csrf-sec">"#),
+        )
+        .mount(server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/connexion/clavier-virtuel"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(format!(
+            r#"{}<div data-matrix-random-challenge="c"></div>"#,
+            pad_html(&SHUFFLED, &PAD_KEYS, &default_svgs())
+        )))
+        .mount(server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/connexion/saisie-mot-de-passe"))
+        .respond_with(ResponseTemplate::new(302).insert_header("Location", "/"))
+        .mount(server)
+        .await;
+    let home = if home_lands_on_securisation {
+        ResponseTemplate::new(302).insert_header("Location", "/securisation")
+    } else {
+        ResponseTemplate::new(200).set_body_string(home_linking_to_securisation_html(&api))
+    };
+    Mock::given(method("GET"))
+        .and(path("/"))
+        .respond_with(home)
+        .mount(server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/securisation"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(securisation_html(&api)))
+        .mount(server)
+        .await;
+    let challenge_attr = json!({
+        "challenges": [{"parameters": {"formScreen": {"actions": {"check": {"api": {"params": {"resourceId": "res-7", "formState": "fs-9"}}}}}}}]
+    })
+    .to_string()
+    .replace('"', "&quot;");
+    let validation_html = securisation_html(&api).replace(
+        "<h1>",
+        &format!(
+            r#"<div class="brs-otp-webtoapp" data-strong-authentication-payload="{challenge_attr}"></div><input name="form[_token]" value="val-tok"><h1>"#
+        ),
+    );
+    Mock::given(method("GET"))
+        .and(path("/securisation/validation"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(validation_html))
+        .mount(server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path_regex(format!(
+            r"^/services/api/v1\.7/(fr-FR/)?_user_/_{USER_HASH}_/session/challenge/(startwebtoapp|checkwebtoapp)/res-7$"
+        )))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "success": true })))
+        .mount(server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/securisation/validation"))
+        .respond_with(ResponseTemplate::new(302).insert_header("Location", "/"))
+        .mount(server)
+        .await;
+}
+
+async fn initiate_securisation_login(bourso: &NativeBourso) -> Value {
+    bourso
+        .call(
+            Method::POST,
+            "/initiate",
+            Some(json!({ "customerId": "12345678", "password": "1234" })),
+        )
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_login_that_lands_on_securisation_asks_for_the_app_push() {
+    let server = MockServer::start().await;
+    mount_securisation_login(&server, true).await;
+    let bourso = bourso_for_server(&server);
+
+    let init = initiate_securisation_login(&bourso).await;
+
+    assert_eq!(init["mfaRequired"], true);
+    assert_eq!(init["mfaType"], "APP_PUSH");
+    assert!(init["sessionState"].is_null());
+    assert_eq!(bourso.pending_len().await, 1);
+    let requests = server.received_requests().await.unwrap();
+    assert!(
+        requests
+            .iter()
+            .any(|r| r.url.path().contains("/startwebtoapp/")),
+        "the app push was never asked"
+    );
+}
+
+/// What `/initiate` answers when one page of the login fails, once it was served `after` times.
+async fn login_failing_at(
+    (verb, step, after): (&str, &str, u64),
+    failure: ResponseTemplate,
+) -> (StatusCode, String) {
+    let server = MockServer::start().await;
+    mount_securisation_login(&server, true).await;
+    if after > 0 {
+        Mock::given(method(verb))
+            .and(path(step))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("Set-Cookie", "__brs_mit=mit-sec; Path=/")
+                    .set_body_string(r#"<input name="form[_token]" value="csrf-sec">"#),
+            )
+            .up_to_n_times(after)
+            .with_priority(1)
+            .mount(&server)
+            .await;
+    }
+    Mock::given(method(verb))
+        .and(path(step))
+        .respond_with(failure)
+        .with_priority(2)
+        .mount(&server)
+        .await;
+    bourso_for_server(&server)
+        .call(
+            Method::POST,
+            "/initiate",
+            Some(json!({ "customerId": "12345678", "password": "1234" })),
+        )
+        .await
+        .unwrap_err()
+}
+
+#[tokio::test]
+async fn an_outage_at_any_step_of_the_login_is_not_a_format_change() {
+    // Read as a format change, it would end a session whose password is stored.
+    for step in [
+        ("GET", "/connexion/", 0),
+        // The page is read again once its cookie is set.
+        ("GET", "/connexion/", 1),
+        ("GET", "/connexion/clavier-virtuel", 0),
+        ("POST", "/connexion/saisie-mot-de-passe", 0),
+        ("GET", "/", 0),
+        ("GET", "/securisation/validation", 0),
+    ] {
+        for status in [408, 429, 503] {
+            let (logs, _capture) = capture_logs();
+            assert_eq!(
+                login_failing_at(step, ResponseTemplate::new(status)).await,
+                (StatusCode::BAD_GATEWAY, "UPSTREAM_UNAVAILABLE".to_owned()),
+                "{step:?} {status}"
+            );
+            let named = format!("HTTP {status} on {}", step.1);
+            assert!(logs.text().contains(&named), "{step:?} {status}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_refused_password_on_an_error_page_is_still_a_refused_password() {
+    // Read as an outage, it would stay stored and be sent again at every sync.
+    let page = ResponseTemplate::new(503).set_body_string("Identifiant ou mot de passe invalide");
+
+    assert_eq!(
+        login_failing_at(("POST", "/connexion/saisie-mot-de-passe", 0), page).await,
+        (StatusCode::UNAUTHORIZED, "INVALID_CREDENTIALS".to_owned())
+    );
+}
+
+#[tokio::test]
+async fn a_signed_in_home_with_a_parked_account_list_asks_for_the_app_push() {
+    // Without the push, the session is stored and every sync reads it as expired.
+    for home in [home_html, home_linking_to_securisation_html] {
+        let server = MockServer::start().await;
+        mount_securisation_login(&server, false).await;
+        let api = format!("{}/services/api/v1.7", server.uri());
+        Mock::given(method("GET"))
+            .and(path("/"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(home(&api)))
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/dashboard/liste-comptes"))
+            .respond_with(
+                ResponseTemplate::new(302).insert_header("Location", "/securisation/validation"),
+            )
+            .mount(&server)
+            .await;
+        let bourso = bourso_for_server(&server);
+
+        let init = initiate_securisation_login(&bourso).await;
+
+        assert_eq!(init["mfaRequired"], true);
+        assert_eq!(bourso.pending_len().await, 1);
+    }
+}
+
+#[tokio::test]
+async fn an_outage_on_the_confirmation_is_not_a_format_change() {
+    for status in [408, 429, 503] {
+        let server = MockServer::start().await;
+        mount_securisation_login(&server, true).await;
+        Mock::given(method("POST"))
+            .and(path("/securisation/validation"))
+            .respond_with(ResponseTemplate::new(status))
+            .with_priority(1)
+            .expect(1)
+            .mount(&server)
+            .await;
+        let bourso = bourso_for_server(&server);
+        let init = initiate_securisation_login(&bourso).await;
+        let process_id = init["processId"].as_str().expect("an app push attempt");
+
+        let (logs, _capture) = capture_logs();
+        let (_, code) = bourso
+            .call(
+                Method::POST,
+                "/complete",
+                Some(json!({ "processId": process_id })),
+            )
+            .await
+            .unwrap_err();
+
+        assert_eq!(code, "UPSTREAM_UNAVAILABLE", "HTTP {status}");
+        let named = format!("HTTP {status} on /securisation/validation");
+        assert!(logs.text().contains(&named), "HTTP {status}");
+    }
+}
+
+#[tokio::test]
+async fn only_a_redirect_of_the_account_list_to_securisation_asks_for_the_app_push() {
+    // An outage is for the sync to report, and /securisation-info is another page.
+    let list = || Mock::given(method("GET")).and(path("/dashboard/liste-comptes"));
+    for account_list in [
+        list().respond_with(ResponseTemplate::new(503)),
+        list().respond_with_err(|_: &Request| std::io::Error::other("connection lost")),
+        list().respond_with(
+            ResponseTemplate::new(302).insert_header("Location", "/securisation-info"),
+        ),
+    ] {
+        let server = MockServer::start().await;
+        mount_securisation_login(&server, false).await;
+        account_list.expect(1).mount(&server).await;
+
+        let init = initiate_securisation_login(&bourso_for_server(&server)).await;
+
+        assert_eq!(init["mfaRequired"], false);
+    }
+}
+
+#[tokio::test]
+async fn a_silent_account_list_leaves_the_login_its_time() {
+    // The backend gives up after 45 s, and the login would be lost although it went through.
+    let server = MockServer::start().await;
+    mount_securisation_login(&server, false).await;
+    Mock::given(method("GET"))
+        .and(path("/dashboard/liste-comptes"))
+        .respond_with(ResponseTemplate::new(200).set_delay(Duration::from_secs(60)))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let mut config = BoursoConfig::with_base_url(server.uri());
+    assert!(config.parked_check_timeout <= Duration::from_secs(10));
+    config.parked_check_timeout = Duration::from_millis(100);
+    let bourso = NativeBourso::with_config(config);
+
+    let init = tokio::time::timeout(
+        Duration::from_secs(20),
+        initiate_securisation_login(&bourso),
+    )
+    .await
+    .expect("the login waited for the silent list");
+
+    assert_eq!(init["mfaRequired"], false);
+}
+
+#[tokio::test]
+async fn an_outage_of_the_account_list_is_not_a_format_change() {
+    for status in [408, 429, 503] {
+        let server = MockServer::start().await;
+        mount_standard_accounts(&server, DASHBOARD_HTML, default_trading_summary()).await;
+        Mock::given(method("GET"))
+            .and(path("/dashboard/liste-comptes"))
+            .respond_with(ResponseTemplate::new(status))
+            .with_priority(1)
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let (_, code) = bourso_for_server(&server)
+            .call(
+                Method::POST,
+                "/accounts",
+                Some(json!({ "sessionState": valid_session_state("127.0.0.1") })),
+            )
+            .await
+            .unwrap_err();
+
+        assert_eq!(code, "UPSTREAM_UNAVAILABLE", "HTTP {status}");
+    }
+}
+
+#[tokio::test]
+async fn a_validation_that_leaves_the_account_list_parked_is_refused() {
+    let server = MockServer::start().await;
+    mount_securisation_login(&server, false).await;
+    Mock::given(method("GET"))
+        .and(path("/dashboard/liste-comptes"))
+        .respond_with(ResponseTemplate::new(302).insert_header("Location", "/securisation"))
+        .mount(&server)
+        .await;
+    let bourso = bourso_for_server(&server);
+    let init = initiate_securisation_login(&bourso).await;
+    let process_id = init["processId"].as_str().expect("an app push attempt");
+
+    assert_eq!(
+        bourso
+            .call(
+                Method::POST,
+                "/complete",
+                Some(json!({ "processId": process_id })),
+            )
+            .await
+            .unwrap_err(),
+        (
+            StatusCode::BAD_GATEWAY,
+            "UPSTREAM_FORMAT_CHANGED".to_owned()
+        )
+    );
+}
+
+#[tokio::test]
+async fn a_signed_in_home_that_links_to_securisation_needs_no_second_factor() {
+    let server = MockServer::start().await;
+    mount_securisation_login(&server, false).await;
+    let bourso = bourso_for_server(&server);
+
+    let init = initiate_securisation_login(&bourso).await;
+
+    assert_eq!(init["mfaRequired"], false);
+    assert!(init["sessionState"].as_str().is_some());
+    assert_eq!(bourso.pending_len().await, 0);
+}
+
+#[tokio::test]
+async fn a_validation_that_leaves_the_session_on_securisation_is_refused() {
+    // Its cookies would be stored, then read as expired by every sync.
+    let server = MockServer::start().await;
+    mount_securisation_login(&server, true).await;
+    let bourso = bourso_for_server(&server);
+    let init = initiate_securisation_login(&bourso).await;
+    let process_id = init["processId"].as_str().expect("an app push attempt");
+
+    assert_eq!(
+        bourso
+            .call(
+                Method::POST,
+                "/complete",
+                Some(json!({ "processId": process_id })),
+            )
+            .await
+            .unwrap_err(),
+        (
+            StatusCode::BAD_GATEWAY,
+            "UPSTREAM_FORMAT_CHANGED".to_owned()
+        )
+    );
+}
+
+#[tokio::test]
+async fn a_stored_session_parked_on_securisation_reads_as_expired() {
+    let server = MockServer::start().await;
+    mount_standard_accounts(&server, DASHBOARD_HTML, default_trading_summary()).await;
+    // Only the home: the account list is still served, so the home check alone has to refuse the
+    // session.
+    Mock::given(method("GET"))
+        .and(path("/"))
+        .respond_with(ResponseTemplate::new(302).insert_header("Location", "/securisation"))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    let api = format!("{}/services/api/v1.7", server.uri());
+    Mock::given(method("GET"))
+        .and(path("/securisation"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(securisation_html(&api)))
+        .mount(&server)
+        .await;
+
+    assert_eq!(
+        bourso_for_server(&server)
+            .call(
+                Method::POST,
+                "/accounts",
+                Some(json!({ "sessionState": valid_session_state("127.0.0.1") })),
+            )
+            .await
+            .unwrap_err(),
+        (StatusCode::UNAUTHORIZED, "SESSION_EXPIRED".to_owned())
+    );
+}
+
+#[tokio::test]
+async fn a_home_that_links_to_securisation_is_still_signed_in() {
+    let server = MockServer::start().await;
+    mount_standard_accounts(&server, DASHBOARD_HTML, default_trading_summary()).await;
+    let api = format!("{}/services/api/v1.7", server.uri());
+    Mock::given(method("GET"))
+        .and(path("/"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_string(home_linking_to_securisation_html(&api)),
+        )
+        .with_priority(1)
+        .mount(&server)
+        .await;
+
+    let accounts = bourso_for_server(&server)
+        .call(
+            Method::POST,
+            "/accounts",
+            Some(json!({ "sessionState": valid_session_state("127.0.0.1") })),
+        )
+        .await
+        .unwrap();
+    assert_eq!(accounts["accounts"].as_array().map(Vec::len), Some(3));
+}
+
+#[tokio::test]
+async fn a_validation_that_reaches_the_signed_in_home_returns_the_session() {
+    // The login lands on /securisation once; after the validation, `GET /` serves the signed-in
+    // home, which links to /securisation. An error page on the confirmation does not undo it.
+    for confirmation in [302, 503] {
+        let server = MockServer::start().await;
+        mount_securisation_login(&server, false).await;
+        Mock::given(method("GET"))
+            .and(path("/"))
+            .respond_with(ResponseTemplate::new(302).insert_header("Location", "/securisation"))
+            .up_to_n_times(1)
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/securisation/validation"))
+            .respond_with(ResponseTemplate::new(confirmation).insert_header("Location", "/"))
+            .with_priority(1)
+            .expect(1)
+            .mount(&server)
+            .await;
+        let bourso = bourso_for_server(&server);
+        let init = initiate_securisation_login(&bourso).await;
+        let process_id = init["processId"].as_str().expect("an app push attempt");
+
+        let completed = bourso
+            .call(
+                Method::POST,
+                "/complete",
+                Some(json!({ "processId": process_id })),
+            )
+            .await
+            .unwrap();
+
+        assert!(completed["sessionState"].as_str().is_some());
+        assert_eq!(bourso.pending_len().await, 0);
+    }
+}
+
+/// A signed-in session where `page` alone redirects to /securisation, from the first read or after
+/// switching to the personal identity.
+async fn accounts_with_a_parked_page(page: &str, after_switch: bool) -> (StatusCode, String) {
+    let server = MockServer::start().await;
+    mount_standard_accounts(&server, DASHBOARD_HTML, default_trading_summary()).await;
+    let api = format!("{}/services/api/v1.7", server.uri());
+    Mock::given(method("GET"))
+        .and(path("/securisation"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(securisation_html(&api)))
+        .mount(&server)
+        .await;
+    if page == "/" {
+        // Signed in when the sync starts.
+        Mock::given(method("GET"))
+            .and(path("/"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(home_html(&api)))
+            .up_to_n_times(1)
+            .with_priority(1)
+            .mount(&server)
+            .await;
+    }
+    Mock::given(method("GET"))
+        .and(path(page))
+        .respond_with(ResponseTemplate::new(302).insert_header("Location", "/securisation"))
+        .with_priority(2)
+        .mount(&server)
+        .await;
+    if after_switch {
+        Mock::given(method("GET"))
+            .and(path("/dashboard/liste-comptes"))
+            .respond_with(
+                ResponseTemplate::new(302).insert_header("Location", "/connexion/lister-identites"),
+            )
+            .up_to_n_times(1)
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        let selector = identity_selector_html(&[
+            identity_card(PERSONAL_TOKEN, "Camille Exemple", ""),
+            identity_card(BUSINESS_TOKEN, "Camille Exemple", "Entrepreneur individuel"),
+        ]);
+        Mock::given(method("GET"))
+            .and(path("/connexion/lister-identites"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(selector))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(format!(
+                "/connexion/changer-identite/{PERSONAL_TOKEN}"
+            )))
+            .respond_with(ResponseTemplate::new(302).insert_header("Location", "/"))
+            .expect(1)
+            .mount(&server)
+            .await;
+    }
+    bourso_for_server(&server)
+        .call(
+            Method::POST,
+            "/accounts",
+            Some(json!({ "sessionState": valid_session_state("127.0.0.1") })),
+        )
+        .await
+        .unwrap_err()
+}
+
+#[tokio::test]
+async fn an_account_list_parked_on_securisation_reads_as_expired() {
+    assert_eq!(
+        accounts_with_a_parked_page("/dashboard/liste-comptes", false).await,
+        (StatusCode::UNAUTHORIZED, "SESSION_EXPIRED".to_owned())
+    );
+}
+
+#[tokio::test]
+async fn an_investment_page_parked_on_securisation_skips_that_account_only() {
+    // The login does not look at that page: an expired session would end every sync, login after
+    // login.
+    let server = MockServer::start().await;
+    mount_standard_accounts(&server, DASHBOARD_HTML, default_trading_summary()).await;
+    Mock::given(method("GET"))
+        .and(path_regex("/trading/accounts/summary/"))
+        .respond_with(
+            ResponseTemplate::new(302).insert_header("Location", "/securisation/validation"),
+        )
+        .with_priority(1)
+        .mount(&server)
+        .await;
+
+    let accounts = bourso_for_server(&server)
+        .call(
+            Method::POST,
+            "/accounts",
+            Some(json!({ "sessionState": valid_session_state("127.0.0.1") })),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(accounts["accounts"].as_array().map(Vec::len), Some(2));
+    assert!(
+        accounts["skipped"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["kind"] == "ACCOUNT_UNREADABLE"),
+        "{}",
+        accounts["skipped"]
+    );
+}
+
+#[tokio::test]
+async fn a_home_parked_on_securisation_after_the_switch_reads_as_expired() {
+    assert_eq!(
+        accounts_with_a_parked_page("/", true).await,
+        (StatusCode::UNAUTHORIZED, "SESSION_EXPIRED".to_owned())
+    );
+}
+
+#[tokio::test]
+async fn an_account_list_parked_on_securisation_after_the_switch_reads_as_expired() {
+    assert_eq!(
+        accounts_with_a_parked_page("/dashboard/liste-comptes", true).await,
+        (StatusCode::UNAUTHORIZED, "SESSION_EXPIRED".to_owned())
+    );
 }
 
 #[tokio::test]

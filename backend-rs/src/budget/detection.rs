@@ -3,7 +3,8 @@
 //! high-confidence fixed amount, price-change tracking and transaction back-links. An IGNORED
 //! series is never resurrected and auto-confirmation only promotes a SUGGESTED one. An income, or a
 //! series the member follows, may stray from its rhythm or amount ([`Latitude`]). A payment made once a
-//! year is looked for further back, and only suggested ([`analyse_yearly`]).
+//! year is looked for further back, and only suggested ([`analyse_yearly`]). A dividend is no recurring
+//! payment, unless the member already has a series of it ([`without_new_dividends`]).
 //!
 //! Java computes the ratios and the score in double; they are computed here in Decimal, which
 //! agrees except where a value lands within rounding noise of a threshold.
@@ -22,7 +23,7 @@ use super::repo;
 use crate::AppState;
 use crate::db::{AsDbHandle, DbHandle};
 use crate::error::AppResult;
-use crate::ledger::model::{AccountType, RecurringCadence, Transaction};
+use crate::ledger::model::{AccountType, RecurringCadence, Transaction, TransactionType};
 use crate::ledger::sync_values::{java_is_blank, java_trim};
 use crate::ledger::{accounts, members, merchants, transfers};
 
@@ -947,8 +948,10 @@ struct Findings {
     candidates: Vec<Detected>,
     /// The [`unlinked_copies`] that are in no candidate.
     copies: BTreeMap<i64, i64>,
-    /// The series with a payment whose rate is not known yet.
+    /// The series with a payment that was not read: a dividend, or one whose rate is not known yet.
     left_out_of: HashSet<i64>,
+    /// The date of the last dividend, by account and payee.
+    last_dividends: HashMap<(i64, String), NaiveDate>,
 }
 
 impl Findings {
@@ -956,6 +959,63 @@ impl Findings {
     fn lack_the_last_of(&self, series: &Series, c: &Candidate) -> bool {
         self.left_out_of.contains(&series.id) && series.last_seen_date > Some(c.last_seen)
     }
+
+    /// Dividends start no series. Neither does the older income of a payee whose last payment is a
+    /// dividend in the same account: only the recent dividends are recognised, so it most likely is one
+    /// too, unless its type says otherwise. A wage of that payee comes in another account.
+    fn are_dividends(&self, group: &[Transaction]) -> bool {
+        let before_a_dividend = |t: &Transaction| {
+            let last = |name| self.last_dividends.get(&(t.account_id, name));
+            names(t)
+                .into_iter()
+                .filter_map(last)
+                .any(|date| *date >= t.date)
+        };
+        group.iter().all(is_dividend)
+            || group.iter().all(may_be_dividend) && group.last().is_some_and(before_a_dividend)
+    }
+}
+
+fn is_dividend(t: &Transaction) -> bool {
+    t.tx_type == Some(TransactionType::Dividend)
+}
+
+/// A dividend, or a credit that may be one nobody recognised.
+fn may_be_dividend(t: &Transaction) -> bool {
+    let untold = matches!(t.tx_type, None | Some(TransactionType::Deposit));
+    is_dividend(t) || untold && t.amount.is_sign_positive()
+}
+
+/// The names a payment's series may bear.
+fn names(t: &Transaction) -> [String; 2] {
+    [identity_key(t), normalise(payee_label(t).as_deref())]
+}
+
+/// The dividend calendar already announces the dividends, from the shares held. Only those of a payee
+/// the member has a series of (`answered`, labels by id) are read, so that it still follows them. Its
+/// payments tell: a fee or an interest of the same payee is another series, which the dividends would
+/// make irregular. Without any, as when it was typed by hand, its label does.
+fn without_new_dividends(
+    transactions: Vec<Transaction>,
+    mut answered: HashMap<i64, String>,
+) -> Vec<Transaction> {
+    let mut followed = HashSet::new();
+    let mut paid = HashSet::new();
+    for t in &transactions {
+        if let Some(id) = t.recurring_series_id.filter(|id| answered.contains_key(id)) {
+            paid.insert(id);
+            if may_be_dividend(t) {
+                followed.extend(names(t));
+            }
+        }
+    }
+    answered.retain(|id, _| !paid.contains(id));
+    followed.extend(answered.values().map(|label| normalise(Some(label))));
+    followed.remove("");
+    transactions
+        .into_iter()
+        .filter(|t| !is_dividend(t) || names(t).iter().any(|n| followed.contains(n)))
+        .collect()
 }
 
 /// Looks at the last 400 days, and 800 for what is paid once a year.
@@ -972,12 +1032,6 @@ async fn find(state: &AppState, member_id: i64, today: NaiveDate) -> AppResult<F
         .map(|t| (t.id, t.recurring_series_id))
         .collect();
     let transactions = repo::known_in_eur(&*state.ledger.prices, today, transactions).await;
-    let known: HashSet<i64> = transactions.iter().map(|t| t.id).collect();
-    let left_out_of: HashSet<i64> = booked
-        .into_iter()
-        .filter(|(id, _)| !known.contains(id))
-        .filter_map(|(_, series)| series)
-        .collect();
     let categories: Vec<i64> = transactions.iter().filter_map(|t| t.category_id).collect();
     let categories = transfers::transfer_category_ids(&state.db, &categories).await?;
     let visible = accounts::find_visible_by_member(&state.db, member_id).await?;
@@ -991,8 +1045,23 @@ async fn find(state: &AppState, member_id: i64, today: NaiveDate) -> AppResult<F
         AccountType::PeerLoan,
         AccountType::CreditCard,
     ]);
+    // With the dividends: one may be the other leg of a transfer.
+    let transfers = internal_transfers(&transactions, &categories, &loans);
+    let answered = recurring::answered(&state.db, member_id).await?;
+    let mut last_dividends = HashMap::new();
+    for t in transactions.iter().filter(|t| is_dividend(t)) {
+        // By date, so the last one stays.
+        last_dividends.extend(names(t).map(|name| ((t.account_id, name), t.date)));
+    }
+    let transactions = without_new_dividends(transactions, answered);
+    let known: HashSet<i64> = transactions.iter().map(|t| t.id).collect();
+    let left_out_of: HashSet<i64> = booked
+        .into_iter()
+        .filter(|(id, _)| !known.contains(id))
+        .filter_map(|(_, series)| series)
+        .collect();
     let context = Context {
-        transfers: internal_transfers(&transactions, &categories, &loans),
+        transfers,
         paid_back,
         followed: recurring::followed(&state.db, member_id).await?,
         today,
@@ -1010,6 +1079,7 @@ async fn find(state: &AppState, member_id: i64, today: NaiveDate) -> AppResult<F
         candidates,
         copies,
         left_out_of,
+        last_dividends,
     })
 }
 
@@ -1019,7 +1089,10 @@ pub async fn detect(state: &AppState, member_id: i64, today: NaiveDate) -> AppRe
     // SQLite's writer is held for the writes alone.
     let findings = find(state, member_id, today).await?;
     let candidates = &findings.candidates;
-    if candidates.is_empty() && findings.copies.is_empty() {
+    if candidates.is_empty()
+        && findings.copies.is_empty()
+        && !recurring::has_dividend_suggestions(&state.db, member_id).await?
+    {
         return Ok(0);
     }
     let mut upserted = 0;
@@ -1028,6 +1101,8 @@ pub async fn detect(state: &AppState, member_id: i64, today: NaiveDate) -> AppRe
     // the others are linked. Two detections at once would also start the same series twice.
     members::lock_no_key(&mut conn, member_id).await?;
     let mut series = recurring::lock_by_label(&mut conn.as_handle(), member_id).await?;
+    let deleted = recurring::delete_dividend_suggestions(&mut conn.as_handle(), member_id).await?;
+    series.retain(|_, s| !deleted.contains(&s.id));
     let mut labels: HashSet<String> = series.keys().cloned().collect();
     let stored: HashSet<i64> = series.values().map(|s| s.id).collect();
     let existing = assign(&mut series, candidates, today);
@@ -1035,8 +1110,9 @@ pub async fn detect(state: &AppState, member_id: i64, today: NaiveDate) -> AppRe
     let detected: Vec<_> = candidates
         .iter()
         .zip(existing)
-        .filter(|((c, _), existing)| {
-            existing.is_some() || labels.insert(recurring::label_key(&c.label))
+        .filter(|((c, group), existing)| {
+            existing.is_some()
+                || !findings.are_dividends(group) && labels.insert(recurring::label_key(&c.label))
         })
         .collect();
     let held = held_back(&series, &detected, today);
@@ -1049,7 +1125,10 @@ pub async fn detect(state: &AppState, member_id: i64, today: NaiveDate) -> AppRe
         let suggested = existing
             .as_ref()
             .is_none_or(|s| s.status == RecurringStatus::Suggested);
-        let auto_confirm = suggested && candidate.auto_confirm && !held.contains(&i);
+        let auto_confirm = suggested
+            && candidate.auto_confirm
+            && !held.contains(&i)
+            && !findings.are_dividends(group);
         if upsert(
             state,
             &mut conn.as_handle(),
